@@ -300,7 +300,7 @@ export class ResidentDialogueUZU {
     }
 
     const msg = userMessage || '';
-    const askBond = /友達|仲間|家族|隣|一緒|知り合い|相棒|親|子|誰と|人間関係|縁|仲/.test(msg);
+    const askBond = /友達|仲間|家族|隣人|一緒|知り合い|相棒|子ども|子供|親子|親しい|両親|わが子|誰と|人間関係|縁|仲良し|仲が|仲良/.test(msg);
     const askWeather = /天気|雨|雪|霧|嵐|空|晴れ|森|木|林|季節|寒|暑/.test(msg);
     const askPast = /昔|過去|親|先代|記憶|年齢|歳|いく|誰|名前|男|女/.test(msg);
 
@@ -318,7 +318,7 @@ export class ResidentDialogueUZU {
             ? `${v.p}ね、${partnerTxt}とよく一緒なんだ！ ${p.place_desc}ですれ違うと安心する${v.yo}。`
             : g === 'elder'
             ? (isMale ? `最近は${partnerTxt}とよく顔を合わせるわい。${p.role_label}同士、石の運び方で通じるもんじゃ。` : `最近は${partnerTxt}とよく顔を合わせるよ。肩を並べるとほっとするもんだねぇ。`)
-            : `よく${partnerTxt}と顔を合わせる${v.neV}。${v.p}は「${p.role_label}」だけど、歩幅が合う相手がいると気が楽${v.nda}。`)
+            : `よく${partnerTxt}と顔を合わせる${v.neV}。${v.p}は「${p.role_label}」だけど、歩幅が合う相手がいると気が楽${v.d}。`)
           : `${partnerTxt}がいたけど、もう見かけなくなった${v.neV}。`)
         : `${v.p}はまだ誰かと深く結ばれてはいない${v.nda}。${p.role_label}として自分の歩幅で歩いてる${v.yo}。`;
       return {

@@ -328,6 +328,11 @@ mod tests {
             }
         }
         assert!(w.telemetry_packed[36] > 0.0, "Expected forest_tiles telemetry > 0");
+        assert!(
+            w.tree_compact_count <= w.cells / 2,
+            "Woodland should stay in natural groves, not carpet whole map: {}",
+            w.tree_compact_count
+        );
         assert!(w.matter_error < 1e-9, "Forest/weather must not perturb mineral matter conservation");
 
         // Advance several weather timer cycles and verify weather state changes occur

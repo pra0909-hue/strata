@@ -1810,6 +1810,8 @@ impl StrataWorld {
             _ => 0.002,
         };
 
+        let seed_f = (self.seed & 0xFFFF) as f32 * 0.013;
+
         let mut total_stress = 0.0f64;
         let mut struct_count = 0usize;
         let mut hottest_cell = 0usize;
@@ -1864,16 +1866,23 @@ impl StrataWorld {
                             self.struct_topo[i] = 0;
                         }
 
-                        // Living woodland ecology (decoupled from mineral f64 mass reservoir!)
+                        // Living woodland ecology (biome-gated natural groves, decoupled from mineral f64 mass!)
                         if self.water[i] <= 0.65 {
-                            if self.trails[i] > 0.45 {
+                            let grove_wave = (x as f32 * 0.21 + seed_f).sin() * (y as f32 * 0.19 - seed_f).cos() + 0.5;
+                            if self.trails[i] > 0.28 {
                                 self.forest[i] *= 0.965;
-                            } else if self.shared_scar[i] < 0.38 {
-                                let seed_boost = if forest_nb { 0.003 } else { 0.0 };
-                                let cap = if self.struct_topo[i] == 1 { 0.42 } else { 1.0 };
-                                self.forest[i] = (self.forest[i] + (forest_growth * self.fertility[i] + seed_boost)).min(cap);
-                            } else {
+                            } else if self.shared_scar[i] >= 0.38 {
                                 self.forest[i] *= 0.985;
+                            } else if self.struct_topo[i] == 1 && self.fertility[i] > 0.52 {
+                                self.forest[i] = (self.forest[i] + forest_growth * 0.45 * self.fertility[i]).min(0.36);
+                            } else if (grove_wave > 0.56 && self.fertility[i] > 0.42)
+                                || (forest_nb && grove_wave > 0.42 && self.fertility[i] > 0.48)
+                            {
+                                let seed_boost = if forest_nb { 0.002 } else { 0.0 };
+                                let cap = ((grove_wave - 0.36) * 1.45).clamp(0.0, 0.95);
+                                self.forest[i] = (self.forest[i] + forest_growth * self.fertility[i] + seed_boost).min(cap);
+                            } else {
+                                self.forest[i] *= 0.992;
                             }
                         } else {
                             self.forest[i] = 0.0;

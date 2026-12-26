@@ -381,11 +381,23 @@ async function boot() {
       }));
       el.querySelectorAll('.cloud-copy-btn').forEach(b => b.addEventListener('click', async () => {
         const share = `${location.origin}/?world=${b.dataset.id}`;
-        try { await navigator.clipboard.writeText(share); showToast(`公開URLコピー: ${share}`); }
-        catch (_) { showToast(share, 4500); }
+        const copied = await safeCopyClipboard(share);
+        showToast(copied ? `公開URLコピー: ${share}` : share, 4500);
       }));
     } catch (_) {
       el.innerHTML = '<div class="hint">ギャラリー取得に失敗しました。</div>';
+    }
+  }
+
+  async function safeCopyClipboard(text) {
+    if (!navigator.clipboard || typeof navigator.clipboard.writeText !== 'function') return false;
+    try {
+      return await Promise.race([
+        navigator.clipboard.writeText(text).then(() => true).catch(() => false),
+        new Promise(resolve => setTimeout(() => resolve(false), 350))
+      ]);
+    } catch (_) {
+      return false;
     }
   }
 
@@ -594,8 +606,8 @@ async function boot() {
   document.getElementById('btnShareUrl').addEventListener('click', async () => {
     const y = Math.floor(getTelemetry()[0]);
     const url = `${location.origin}${location.pathname}?seed=${currentSeed}&y=${y}`;
-    try { await navigator.clipboard.writeText(url); showToast(`共有URLをコピー: ${url}`); }
-    catch (_) { showToast(`共有URL: ?seed=${currentSeed}&y=${y}`, 4500); }
+    const copied = await safeCopyClipboard(url);
+    showToast(copied ? `共有URLをコピー: ${url}` : `共有URL: ?seed=${currentSeed}&y=${y}`, 4500);
   });
   const btnPublishCloud = document.getElementById('btnPublishCloud');
   if (btnPublishCloud) {
@@ -610,8 +622,8 @@ async function boot() {
         const title = `S${meta.seed} · 第${meta.year}年の都市`;
         const res = await vault.publishCloudWorld(title, meta, bytes);
         const share = res.url || `${location.origin}/?world=${res.id}`;
-        try { await navigator.clipboard.writeText(share); } catch (_) {}
         showToast(`クラウド公開完了: ${share}`, 5200);
+        void safeCopyClipboard(share);
         await refreshCloudGallery();
       } catch (err) {
         showToast(`公開失敗: ${err && err.message ? err.message : '通信エラー'}`, 4200);

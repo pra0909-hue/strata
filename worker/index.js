@@ -665,7 +665,7 @@ function synthesizeLocalResidentReply(req) {
     };
   }
 
-  const askBond = /友達|仲間|家族|隣|一緒|知り合い|相棒|親|子|誰と|人間関係|縁|仲/.test(msg);
+  const askBond = /友達|仲間|家族|隣人|一緒|知り合い|相棒|子ども|子供|親子|親しい|両親|わが子|誰と|人間関係|縁|仲良し|仲が|仲良/.test(msg);
   const askWeather = /天気|雨|雪|霧|嵐|空|晴れ|森|木|林|季節|寒|暑/.test(msg);
   const askWhere = /どこ|場所|景色|見え|周り|街|建物|塔|橋|川|風景/.test(msg);
   const askAction = /何して|なに|仕事|作|積|歩|暮らし|生活|役割/.test(msg);
@@ -730,7 +730,7 @@ function synthesizeLocalResidentReply(req) {
             : `${partnerTxt}とは長い付き合いだったけどね、もう姿が見えなくなっちまったよ。`);
       } else {
         reply = p.bond_partner_alive
-          ? `この辺りだと、よく${partnerTxt}と一緒になる${v.neV}。${v.pronoun}は「${p.role_label}」みたいな性分だけど、言葉がなくても歩幅が合う相手がいると気が楽${v.nda}。`
+          ? `この辺りだと、よく${partnerTxt}と一緒になる${v.neV}。${v.pronoun}は「${p.role_label}」みたいな性分だけど、言葉がなくても歩幅が合う相手がいると気が楽${v.d}。`
           : `前までは${partnerTxt}と顔を合わせてたんだが、もう街で見かけなくなった${v.neV}。人が入れ替わるのも早いもん${v.d}。`;
       }
       innerDelusion = `${partnerTxt}との縁を風の声が気にかけている気がする`;
