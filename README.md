@@ -1,40 +1,32 @@
-# STRATA — Autonomous Morphogenetic Riverbed City Engine (Rust / WASM)
+# STRATA — Autonomous 128×128 Morphogenetic Riverbed City (v0.4)
 
-**STRATA** is a zero-dependency, deterministic Rust/WASM simulation core and WebGL2 hardware-instanced quarter-view viewer built on **Riverbed Theory v2** and **SRP v6.0 (Epoch-Canonical Fixed-Point DeltaNet)**.
-
-There is **no mayor, no zoning tool, no happiness bar, and no hardcoded building types**. Urban morphology, multi-tile structural bonding, river bridges, buried geological strata, ecological speciation (`g_scar` sign-flip), and unstoppable Sovereign Catastrophes emerge strictly from non-verbal physical dynamics.
-
----
+STRATA is a hands-free, self-evolving urban morphogenesis simulator grounded in **Riverbed Theory (L0–L3, UZU, SRP v6.0)** with **zero mayor, zero zoning, and zero hardcoded building types**.
 
 ## Architecture
 
-```text
-crates/strata-core/   (Zero-dependency Pure Rust: rlib + cdylib)
-  ├── rng.rs          Mulberry32 split deterministic streams + exact discrete OU
-  ├── srp.rs          SRP v6.0 Epoch-Canonical Fixed-Point Integer DeltaNet (i64, B=16, H=64, OOV 0-bit)
-  ├── guard.rs        Markspace BoundaryGuard (P40 monotonic lockout, P42 atomicity, Welford monitor)
-  ├── world.rs        128x128 (16,384 tiles) x 2,048 citizens SoA core + Flow-Lenia + Biomaker CA
-  └── wasm_ffi.rs     Zero-copy C-ABI / WASM linear-memory FFI (Browser / Unity / Unreal portable)
+- **Zero-dependency Rust/WASM Core** (`crates/strata-core`, compiled to `web/strata_core.wasm`, ~105 KB):
+  - `srp.rs`: **SRP v6.0 Epoch-Canonical Fixed-Point `i64` DeltaNet** (`B=16`, `H=64`, bit-exact shuffle invariance, 0-bit OOV isolation).
+  - `guard.rs`: **Markspace `RiverbedBoundaryGuard`** (P40 monotonic sovereign catastrophe lockout, P42 atomicity, Welford anomaly monitor).
+  - `world.rs`: `128×128` SoA grid with **Flow-Lenia `f64` exact matter conservation** (`~10⁻¹⁰` error), **Biomaker-CA** structural bonding/bridging/vascular transport, **v0.3 Spatial Topology Emergence** (Enclosed Courtyards, Express Corridors, Vertical Megastructures, Organic Street Preservation), and zero-copy packed GPU buffers.
+- **True 3D Free-Orbit WebGL2 Renderer** (`web/index.html`):
+  - Full 360° yaw / pitch / zoom / pan perspective camera with exact 3D ray-plane tile picking (`screenToGrid3D`), presets (`クォーター` / `低空スカイライン` / `地層断面` / `自動周回`), 360° geological cutaway strata skirt, circadian lighting, and procedural Web Audio soundscape.
+- **Ultra-Low-Frequency L3 Archaeological Chronicle** (`worker/index.js` + `POST /api/chronicle`):
+  - Triggers once every 10 simulation years, on Sovereign Collapse, or manually via `年代記を発掘`.
+  - Compresses world telemetry into a compact `EraDigest` JSON and generates zero-jargon post-hoc archaeological field notes and folkloric rumors (Gemini-backed when `GEMINI_API_KEY` is configured on Cloudflare Workers, with a deterministic state-driven fallback).
 
-web/
-  ├── strata_core.wasm  Compiled release WebAssembly binary (~40-60 KB)
-  └── index.html        Zero-copy WebGL2 Hardware-Instanced Isometric Quarter-View Viewer (60 FPS)
-```
-
-## Quick Commands
+## Build & Test
 
 ```bash
-# 1. Run full Rust deterministic & invariant verification suite
 cargo test --release
-
-# 2. Run 128x128 (16,384 tiles) x 2,048 citizens native benchmark
-cargo run --release --bin strata-bench
-
-# 3. Build release WebAssembly binary
 cargo build --release --target wasm32-unknown-unknown --lib
 cp target/wasm32-unknown-unknown/release/strata_core.wasm web/strata_core.wasm
+node --check worker/index.js
 ```
 
-## Commercial Scaling Boundary (Unity / Unreal / WebGPU)
+## Deploy (Cloudflare Workers)
 
-`crates/strata-core/src/wasm_ffi.rs` exposes a flat C-ABI (`#[no_mangle] pub extern "C"`) over contiguous `f32`/`f64` Structure-of-Arrays buffers (`tile_packed`, `struct_packed`, `agent_packed`, `telemetry_packed`). Swapping the browser WebGL2 viewer for Unity HDRP/URP, Unreal Engine 5, or WebGPU requires **zero changes to `strata-core`**.
+Configured via `wrangler.jsonc` (`strata-city`, static assets `./web` + Worker API `/api/*`):
+
+```bash
+npx wrangler deploy
+```

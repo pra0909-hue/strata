@@ -1,0 +1,27 @@
+name: STRATA Core CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  rust-wasm-check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain with wasm32 target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+
+      - name: Run deterministic unit tests (SRP v6.0, Markspace Guard, Flow-Lenia conservation)
+        run: cargo test --release
+
+      - name: Build zero-dependency WASM core
+        run: cargo build --release --target wasm32-unknown-unknown --lib
+
+      - name: Verify worker syntax
+        run: node --check worker/index.js
