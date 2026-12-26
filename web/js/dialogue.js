@@ -1,0 +1,474 @@
+import {
+  escHtml,
+  formatDayClock,
+  describeTimeOfDay,
+  describeWeather,
+  describeRole,
+  describeBondKind,
+  describeDialect,
+  describeRumorTone,
+  getFocusSex,
+  describeAgeCohort,
+  describePlace,
+  describeSomatic,
+  describeTemperament,
+  decodeRecentSensations
+} from "./describe.js";
+
+function isHostedWorkerEnv() {
+  const b64 = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '__STRATA') : '__STRATA';
+  return (location.protocol === 'http:' || location.protocol === 'https:') && b64.startsWith('__STRATA');
+}
+
+export class ResidentDialogueUZU {
+  constructor(archive) {
+    this.archive = archive || null;
+    this.messages = [];
+    this.prevDelusion = '';
+    this.inFlight = false;
+    this.currentCitizenId = 0;
+    this.currentHops = 0;
+    this.lastSpokenYear = 0;
+    this.lastSpokenDay = 0;
+    this.lastSpokenSec = 0;
+    this.hasSpoken = false;
+    this.pendingInheritanceNotice = false;
+    this.lastVortexEvapSeen = false;
+    this.lastSource = 'uzu-local-L3';
+    this.apiKey = '';
+    this.model = 'gemini-helium';
+    try {
+      this.apiKey = localStorage.getItem('strata_gemini_key') || '';
+      const savedModel = localStorage.getItem('strata_gemini_model');
+      if (savedModel === 'gemini-helium' || savedModel === 'gemini-3.5-flash-lite') this.model = savedModel;
+    } catch (_) {}
+  }
+
+  setApiKey(k, model) {
+    this.apiKey = (k || '').trim();
+    if (model === 'gemini-helium' || model === 'gemini-3.5-flash-lite') this.model = model;
+    try {
+      if (this.apiKey) localStorage.setItem('strata_gemini_key', this.apiKey);
+      else localStorage.removeItem('strata_gemini_key');
+      localStorage.setItem('strata_gemini_model', this.model);
+    } catch (_) {}
+    this.updateEngineLabel();
+  }
+
+  updateEngineLabel() {
+    const el = document.getElementById('chatEngineLabel');
+    if (!el) return;
+    if (this.apiKey) el.textContent = `応答: ${this.model} (BYOK有効)`;
+    else el.textContent = `応答: ${this.lastSource}（非言語→五感翻訳）`;
+  }
+
+  exportState() {
+    return {
+      messages: this.messages.slice(-36),
+      prevDelusion: this.prevDelusion,
+      currentCitizenId: this.currentCitizenId,
+      currentHops: this.currentHops,
+      lastSpokenYear: this.lastSpokenYear,
+      lastSpokenDay: this.lastSpokenDay,
+      lastSpokenSec: this.lastSpokenSec,
+      hasSpoken: this.hasSpoken,
+      lastSource: this.lastSource
+    };
+  }
+
+  importState(s) {
+    if (!s || typeof s !== 'object') return;
+    this.messages = Array.isArray(s.messages) ? s.messages.slice(-36) : [];
+    this.prevDelusion = String(s.prevDelusion || '');
+    this.currentCitizenId = Number(s.currentCitizenId || 0);
+    this.currentHops = Number(s.currentHops || 0);
+    this.lastSpokenYear = Number(s.lastSpokenYear || 0);
+    this.lastSpokenDay = Number(s.lastSpokenDay || 0);
+    this.lastSpokenSec = Number(s.lastSpokenSec || 0);
+    this.hasSpoken = Boolean(s.hasSpoken);
+    this.lastSource = String(s.lastSource || 'uzu-local-L3');
+    this.updateEngineLabel();
+    this.render();
+  }
+
+  bindNewResident(f, t) {
+    this.currentCitizenId = Math.floor(f[1]);
+    this.currentHops = Math.floor(f[4]);
+    this.prevDelusion = '';
+    this.messages = [];
+    this.hasSpoken = false;
+    this.pendingInheritanceNotice = false;
+    this.lastVortexEvapSeen = false;
+    this.lastSpokenYear = Math.floor(t[0]);
+    this.lastSpokenDay = Math.floor(f[45] || 1);
+    this.lastSpokenSec = f[46] || 0;
+    const place = describePlace(f);
+    const sex = getFocusSex(f);
+    const role = describeRole(f[63] || 0);
+    if (this.archive) this.archive.recordLineageStart(f, t);
+    this.pushSystem(`住民 #${this.currentCitizenId}（${describeAgeCohort(f[8], sex)}・${Math.floor(f[8])}歳・${role}・第${Math.floor(f[3])}世代）にフォーカス — ${place}`);
+  }
+
+  onClear() {
+    this.currentCitizenId = 0;
+    this.messages = [];
+    this.prevDelusion = '';
+    this.hasSpoken = false;
+    this.render();
+  }
+
+  pushSystem(text) {
+    this.messages.push({ role: 'sys', text });
+    if (this.messages.length > 40) this.messages.shift();
+    this.render();
+  }
+
+  syncWithCore(f, t) {
+    if (f[0] < 0.5) return;
+    const id = Math.floor(f[1]);
+    const hops = Math.floor(f[4]);
+    const evMask = Math.floor(f[47] || 0);
+
+    if (this.currentCitizenId !== 0 && id !== this.currentCitizenId && hops > this.currentHops) {
+      const causeWord = ['', '老衰', '飢え', '大崩落'][Math.floor(f[41])] || '寿命';
+      const sex = getFocusSex(f);
+      this.currentCitizenId = id;
+      this.currentHops = hops;
+      this.pendingInheritanceNotice = true;
+      const oldDel = this.prevDelusion;
+      this.prevDelusion = `先代（${Math.floor(f[42])}歳没）が語り残した「風の声」の噂が気にかかっている`;
+      if (this.archive) this.archive.recordLineageHop(f, t, oldDel);
+      this.pushSystem(`先代（${Math.floor(f[42])}歳・${causeWord}で他界、石積み${Math.floor(f[43])}基）から直系の子孫 #${id}（${describeAgeCohort(f[8], sex)}・${Math.floor(f[8])}歳・第${Math.floor(f[3])}世代）へ継承されました`);
+    } else if (this.archive) {
+      this.archive.updateCurrentNode(f, this.prevDelusion);
+    }
+
+    if ((evMask & (1 << 8)) && !this.lastVortexEvapSeen) {
+      this.lastVortexEvapSeen = true;
+      this.pushSystem('27秒の記憶渦が蒸発 — ふと気が逸れて立ち止まった');
+    } else if (!(evMask & (1 << 8))) {
+      this.lastVortexEvapSeen = false;
+    }
+  }
+
+  buildPerception(f, t) {
+    const year = Math.floor(t[0]);
+    const season = Math.floor(t[1]);
+    const day = Math.floor(f[45] || 1);
+    const daySec = f[46] || 0;
+    const catNames = ['', '大崩落', '濃密な瘴気', '大火', '地盤陥没'];
+    const seasonNames = ['', '増水期', '濃霧の夏', '乾風の秋', '凍結の冬'];
+    const actNames = ['路地を歩いている', '石材を積み足している', '立ち止まって周囲をうかがっている', '崩落から必死に逃げている', '焚き火や軒先で体を休めている'];
+    const stateIdx = Math.floor(f[11]);
+
+    let timeGapYears = 0;
+    let timeGapLabel = '初めて';
+    if (this.hasSpoken) {
+      const prevTotal = this.lastSpokenYear + (this.lastSpokenDay - 1) / 365 + this.lastSpokenSec / (365 * 86400);
+      const curTotal = year + (day - 1) / 365 + daySec / (365 * 86400);
+      timeGapYears = Math.max(0, curTotal - prevTotal);
+      if (timeGapYears >= 1.5) timeGapLabel = `${Math.round(timeGapYears)}年ぶり`;
+      else if (timeGapYears * 365 >= 1.5) timeGapLabel = `${Math.round(timeGapYears * 365)}日ぶり`;
+      else if (timeGapYears * 365 * 24 >= 1.0) timeGapLabel = `${Math.round(timeGapYears * 365 * 24)}時間ぶり`;
+      else timeGapLabel = '数秒前';
+    }
+
+    let ancestorLegacy = '';
+    if (f[4] > 0.5 && f[42] > 0.5) {
+      const causeWord = ['', '老衰', '飢え', '大崩落'][Math.floor(f[41])] || '寿命';
+      ancestorLegacy = `先代（${Math.floor(f[42])}歳で${causeWord}により他界、生前に${Math.floor(f[43])}回石を積んだ）から風の声の噂を聞いた`;
+    }
+
+    const rHint = (this.archive && this.archive.latestRumorHint()) || this.prevDelusion;
+    const sex = getFocusSex(f);
+    const ageNum = Number(f[8].toFixed(1));
+    const ageGroup = ageNum < 15 ? 'child' : ageNum < 30 ? 'youth' : ageNum < 55 ? 'adult' : 'elder';
+    const partnerAge = f.length > 60 ? Math.floor(f[60]) : -1;
+    const partnerSexRaw = f.length > 61 ? Math.floor(f[61]) : -1;
+
+    return {
+      citizen_id: Math.floor(f[1]),
+      lineage_id: Math.floor(f[2]),
+      generation: Math.floor(f[3]),
+      generation_hops: Math.floor(f[4]),
+      age_years: ageNum,
+      sex,
+      age_group: ageGroup,
+      year,
+      day_of_year: day,
+      time_of_day_label: describeTimeOfDay(daySec),
+      season_label: seasonNames[season] || '転換期',
+      weather_label: describeWeather(Math.floor(t[34] || 0)),
+      place_desc: describePlace(f),
+      nearby_people: Math.floor(f[36]),
+      nearby_megas: Math.floor(f[34]),
+      nearby_courtyards: Math.floor(f[32]),
+      nearby_bridges: Math.floor(f[31]),
+      nearby_water: Math.floor(f[30]),
+      near_forest: Math.floor(f[62] || 0),
+      local_scar: Number(f[37].toFixed(2)),
+      local_strata: Number(f[38].toFixed(2)),
+      action_state: actNames[stateIdx] || '歩いている',
+      structures_built: Math.floor(f[25]),
+      collapses_survived: Math.floor(f[26]),
+      g_scar: Number(f[12].toFixed(2)),
+      crowd_pref: Number(f[13].toFixed(2)),
+      gut_tone: Number(f[10].toFixed(2)),
+      energy: Number(f[9].toFixed(2)),
+      somatic_state: describeSomatic(f[10], f[9]),
+      temperament_hint: describeTemperament(f[12], f[13], [f[16], f[17], f[18]]),
+      recent_sensations: decodeRecentSensations(f[47]),
+      time_gap_years: Number(timeGapYears.toFixed(2)),
+      time_gap_label: timeGapLabel,
+      ancestor_legacy: ancestorLegacy,
+      prev_delusion: this.prevDelusion,
+      in_catastrophe: t[16] > 0.5,
+      catastrophe_label: catNames[Math.floor(t[17])] || '',
+      vortex_active: f[27] > 0.5,
+      just_inherited: this.pendingInheritanceNotice,
+      dialect_label: describeDialect(f[48] || 0),
+      is_night: (f[54] || 0) > 0.45,
+      carrying_rumor: (f[50] || 0) > 0.12,
+      rumor_tone_hint: describeRumorTone(f[51] || 0),
+      nearby_rumor_carriers: Math.floor(f[55] || 0),
+      city_rumor_carriers: Math.floor(f[53] || 0),
+      rumor_echo_hint: String(rHint || '').slice(0, 120),
+      role_label: describeRole(Math.floor(f[63] || 0)),
+      bond_partner_id: Math.floor(f[57] || 0),
+      bond_kind_label: describeBondKind(Math.floor(f[58] || 0)),
+      bond_partner_age: partnerAge,
+      bond_partner_sex_label: partnerSexRaw === 1 ? '男性' : partnerSexRaw === 0 ? '女性' : '',
+      bond_partner_alive: partnerAge >= 0
+    };
+  }
+
+  fallbackLocalReply(userMessage, p) {
+    const age = Math.floor(p.age_years);
+    const isMale = p.sex === 'male';
+    const g = p.age_group || (age < 15 ? 'child' : age < 30 ? 'youth' : age < 55 ? 'adult' : 'elder');
+    const v = {
+      child_m: { p: 'ぼく', d: 'だよ', nda: 'んだ', neV: 'ね', yo: 'よ', listen: '……うん、聞こえてるよ！', huh: 'えっ、なに？' },
+      child_f: { p: 'わたし', d: 'だよ', nda: 'の', neV: 'ね', yo: 'よ', listen: '……うん、聞こえてるよ。', huh: 'えっ、だあれ？' },
+      youth_m: { p: '俺', d: 'だぜ', nda: 'んだぜ', neV: 'な', yo: 'ぜ', listen: '……ああ、聞こえてるぜ。', huh: 'なんだよ、' },
+      youth_f: { p: 'あたし', d: 'よ', nda: 'のよ', neV: 'よね', yo: 'よ', listen: '……ええ、聞こえてるわよ。', huh: 'なに、急に？' },
+      adult_m: { p: '俺', d: 'だ', nda: 'んだ', neV: 'な', yo: 'よ', listen: '……ああ、聞こえてるよ。', huh: 'なんだ、' },
+      adult_f: { p: '私', d: 'よ', nda: 'のよ', neV: 'わね', yo: 'わ', listen: '……ええ、聞こえているわ。', huh: 'まあ、どなた？' },
+      elder_m: { p: 'わし', d: 'じゃ', nda: 'のじゃ', neV: 'のう', yo: 'わい', listen: '……うむ、ちゃんと聞こえておるぞ。', huh: 'むっ、何者じゃ。' },
+      elder_f: { p: 'あたし', d: 'だよ', nda: 'のさ', neV: 'ねぇ', yo: 'よ', listen: '……ああ、ちゃんと聞こえてるよ。', huh: 'おやまあ、' }
+    }[`${g}_${isMale ? 'm' : 'f'}`];
+
+    if (p.in_catastrophe) {
+      const cat = p.catastrophe_label || '大崩落';
+      const reply = g === 'child'
+        ? (isMale ? `……うわっ、今はむりだよ！${cat}がすぐそこまで来てる、石がガタガタ揺れてるんだ！` : `……やだ、今は話しかけないで！${cat}がすぐそこまで来てるの、こわいよ！`)
+        : g === 'elder'
+        ? (isMale ? `……今は口を利いておる場合じゃない！${cat}が迫っておるぞ！` : `……今はだめだよ、${cat}がすぐそこまで来てるのさ！`)
+        : (isMale ? `……今は話しかけるな！${cat}が迫ってるんだ、足元の石が軋んでる！` : `……今は無理よ！${cat}が迫ってるの、風上へ逃げないと！`);
+      return {
+        reply,
+        inner_delusion: '崩落の轟音の中で奇妙な声が響いていた',
+        writeback: { valence: -0.4, arousal: 0.95, scent_delta: 0, fear_delta: 0.14 },
+        source: 'uzu-offline-L3'
+      };
+    }
+    if (p.just_inherited && p.ancestor_legacy) {
+      const reply = g === 'child'
+        ? `……えっ、まえの人から聞いた「風の声」なの？ ${v.p}、まだ${age}歳だけど${p.dialect_label}の${p.place_desc}にいる${v.yo}。`
+        : g === 'elder'
+        ? (isMale ? `……ほぉ、先代が言い残した「風の声」がわしの代にも届くとはのう。もう${age}歳、${p.place_desc}におるわい。` : `……おやまあ、先代が言ってた「風の声」が本当に届くとはねぇ。あたしも${age}歳だよ。今は${p.place_desc}にいるよ。`)
+        : `……その声、先代から聞いた「風の声」${isMale ? 'か' : 'かしら'}？ ${v.p}は今年${age}歳${v.d}。今は${p.dialect_label}の${p.place_desc}にいる${v.yo}。`;
+      return {
+        reply,
+        inner_delusion: '先代が語り残した風の声が自分にも届いた',
+        writeback: { valence: 0.15, arousal: 0.5, scent_delta: 0.06, fear_delta: 0.04 },
+        source: 'uzu-offline-L3'
+      };
+    }
+    if (p.time_gap_years >= 2) {
+      const yrs = Math.round(p.time_gap_years);
+      const reply = g === 'child'
+        ? `……わっ、${yrs}年ぶり！？ ${v.p}もう${age}歳になった${v.nda}！ ${p.place_desc}の屋根の並びもすっかり変わった${v.neV}。`
+        : g === 'elder'
+        ? (isMale ? `……おお、${yrs}年ぶりかのう。わしもすっかり${age}歳じゃ。${p.place_desc}の景色も昔とは別物じゃよ。` : `……おや、${yrs}年ぶりかねぇ。あたしも${age}歳になったよ。${p.place_desc}の屋根もすっかり変わったねぇ。`)
+        : `……${yrs}年ぶり${isMale ? 'か' : 'ね'}？ ${v.p}ももう${age}歳${v.d}。今は${p.place_desc}にいるけど、屋根の並びもすっかり別物になった${v.yo}。`;
+      return {
+        reply,
+        inner_delusion: '何年も経ってから同じ声が戻ってきた',
+        writeback: { valence: 0.15, arousal: 0.4, scent_delta: 0.07, fear_delta: 0.0 },
+        source: 'uzu-offline-L3'
+      };
+    }
+
+    const msg = userMessage || '';
+    const askBond = /友達|仲間|家族|隣|一緒|知り合い|相棒|親|子|誰と|人間関係|縁|仲/.test(msg);
+    const askWeather = /天気|雨|雪|霧|嵐|空|晴れ|森|木|林|季節|寒|暑/.test(msg);
+    const askPast = /昔|過去|親|先代|記憶|年齢|歳|いく|誰|名前|男|女/.test(msg);
+
+    const partnerTxt = p.bond_partner_id && p.bond_kind_label
+      ? (p.bond_partner_alive
+        ? `${p.bond_kind_label}の#${p.bond_partner_id}${p.bond_partner_age >= 0 ? `（${p.bond_partner_age}歳・${p.bond_partner_sex_label}）` : ''}`
+        : `かつての${p.bond_kind_label}だった#${p.bond_partner_id}`)
+      : '';
+    const forestBit = p.near_forest >= 2 ? `すぐ脇に${p.near_forest}区画ほど雑木林が揺れてる${v.yo}。` : p.near_forest === 1 ? `近くに木立がある${v.neV}。` : '';
+
+    if (askBond) {
+      const reply = partnerTxt
+        ? (p.bond_partner_alive
+          ? (g === 'child'
+            ? `${v.p}ね、${partnerTxt}とよく一緒なんだ！ ${p.place_desc}ですれ違うと安心する${v.yo}。`
+            : g === 'elder'
+            ? (isMale ? `最近は${partnerTxt}とよく顔を合わせるわい。${p.role_label}同士、石の運び方で通じるもんじゃ。` : `最近は${partnerTxt}とよく顔を合わせるよ。肩を並べるとほっとするもんだねぇ。`)
+            : `よく${partnerTxt}と顔を合わせる${v.neV}。${v.p}は「${p.role_label}」だけど、歩幅が合う相手がいると気が楽${v.nda}。`)
+          : `${partnerTxt}がいたけど、もう見かけなくなった${v.neV}。`)
+        : `${v.p}はまだ誰かと深く結ばれてはいない${v.nda}。${p.role_label}として自分の歩幅で歩いてる${v.yo}。`;
+      return {
+        reply,
+        inner_delusion: partnerTxt ? `${partnerTxt}との縁を気にしている気配がある` : '一人きりの足音を見透かされた気がした',
+        writeback: { valence: partnerTxt ? 0.14 : 0.0, arousal: 0.3, scent_delta: 0.06, fear_delta: 0.0 },
+        source: 'uzu-offline-L3'
+      };
+    }
+
+    if (askWeather) {
+      const reply = g === 'child'
+        ? `今日の空は「${p.weather_label}」${v.d}！ ${p.season_label}の匂いがする${v.yo}。${forestBit}`
+        : g === 'elder'
+        ? (isMale ? `今日の空模様は「${p.weather_label}」じゃ。${p.season_label}らしくなってきたのう。${forestBit}` : `今日の空は「${p.weather_label}」だよ。${p.season_label}の空気が染みてくるねぇ。${forestBit}`)
+        : `今は「${p.weather_label}」${v.d}。${p.time_of_day_label}の${p.place_desc}で${p.season_label}の湿度がわかる${v.yo}。${forestBit}`;
+      return {
+        reply,
+        inner_delusion: `${p.weather_label}の下で同じ風を感じている気がした`,
+        writeback: { valence: 0.05, arousal: 0.25, scent_delta: 0.05, fear_delta: 0.0 },
+        source: 'uzu-offline-L3'
+      };
+    }
+
+    if (askPast) {
+      const reply = `${v.p}はこの家系の第${p.generation}世代で、今年${age}歳${v.d}。名前なんて立派なものはここじゃ誰も呼ばない。どの道を歩いてどんな石を積んだかだけが残る${v.nda}。`;
+      return {
+        reply,
+        inner_delusion: '自分の生い立ちを聞き出された気がした',
+        writeback: { valence: 0.08, arousal: 0.35, scent_delta: 0.05, fear_delta: 0.0 },
+        source: 'uzu-offline-L3'
+      };
+    }
+    const nightBit = p.is_night ? '焚き火の明かりで暖まりながら、' : '';
+    const weatherBit = p.weather_label !== '快晴' ? `「${p.weather_label}」の中、` : '';
+    const rumorBit = p.nearby_rumor_carriers >= 2
+      ? `そういえば近所で「${p.rumor_echo_hint || '風の声'}」の噂が広まってる${v.yo}。`
+      : '';
+    const irritable = p.gut_tone < -0.20;
+    const reply = irritable
+      ? `${v.huh}風の隙間から変な声がする${v.neV}。${weatherBit}${nightBit}${p.place_desc}で${p.action_state}ところ${v.d}けど、${p.somatic_state}${v.yo}。${rumorBit}`
+      : `${v.listen}${weatherBit}${nightBit}${p.time_of_day_label}の${p.dialect_label}・${p.place_desc}で${p.action_state}ところ${v.d}。近くに${p.nearby_people}人ほどいる${v.yo}。${rumorBit}`;
+    return {
+      reply,
+      inner_delusion: irritable ? '体の調子が悪い日に限って奇妙な声が聞こえる' : `${p.place_desc}の風に混ざる声に耳が反応した`,
+      writeback: { valence: irritable ? -0.1 : 0.1, arousal: 0.3, scent_delta: 0.04, fear_delta: irritable ? 0.05 : 0.0 },
+      source: 'uzu-offline-L3'
+    };
+  }
+
+  async send(userMessage, f, t, wasm, worldPtr, sound) {
+    const text = (userMessage || '').trim();
+    if (!text || this.inFlight || f[0] < 0.5) return false;
+    this.inFlight = true;
+
+    const perception = this.buildPerception(f, t);
+    const history = this.messages
+      .filter(m => m.role === 'user' || m.role === 'resident')
+      .slice(-6)
+      .map(m => ({ role: m.role, text: m.text }));
+
+    this.messages.push({ role: 'user', text, meta: `Y${String(perception.year).padStart(3,'0')} ${formatDayClock(f[46] || 0)}` });
+    this.render();
+
+    const btn = document.getElementById('btnChatSend');
+    if (btn) { btn.disabled = true; btn.textContent = '...'; }
+
+    let resData = null;
+    if (isHostedWorkerEnv()) {
+      try {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            user_message: text,
+            api_key: this.apiKey || undefined,
+            model: this.apiKey ? this.model : undefined,
+            chat_history: history,
+            perception
+          })
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (json && json.reply) resData = json;
+        }
+      } catch (_) {}
+    }
+    if (!resData) resData = this.fallbackLocalReply(text, perception);
+
+    this.prevDelusion = resData.inner_delusion || this.prevDelusion;
+    this.lastSource = resData.source || 'uzu-local-L3';
+    this.hasSpoken = true;
+    this.pendingInheritanceNotice = false;
+    this.lastSpokenYear = perception.year;
+    this.lastSpokenDay = perception.day_of_year;
+    this.lastSpokenSec = f[46] || 0;
+
+    const wb = resData.writeback || {};
+    wasm.world_focus_receive_voice(
+      worldPtr,
+      Number(wb.valence || 0),
+      Number(wb.arousal || 0.25),
+      Number(wb.scent_delta || 0),
+      Number(wb.fear_delta || 0)
+    );
+    wasm.world_focus_clear_events(worldPtr);
+    this.lastVortexEvapSeen = false;
+    if (sound && sound.playWhisperChime) sound.playWhisperChime();
+
+    const fAfter = new Float64Array(wasm.memory.buffer, wasm.world_focus_ptr(worldPtr), wasm.world_focus_len());
+    if (this.archive && Math.floor(fAfter[49] || 0) > 0 && perception.in_catastrophe === false) {
+      this.archive.recordRumorWave(
+        Math.floor(fAfter[49]),
+        perception.year,
+        perception.citizen_id,
+        this.prevDelusion || text,
+        fAfter[51] || 0
+      );
+      this.archive.updateCurrentNode(fAfter, this.prevDelusion);
+    }
+
+    this.messages.push({
+      role: 'resident',
+      text: resData.reply,
+      delusion: resData.inner_delusion || '',
+      meta: `#${perception.citizen_id} (${Math.floor(perception.age_years)}歳・${describeAgeCohort(perception.age_years, perception.sex)}) · ${this.lastSource}`
+    });
+    if (this.messages.length > 44) this.messages.shift();
+    this.updateEngineLabel();
+    this.render();
+
+    if (btn) { btn.disabled = false; btn.textContent = '送る'; }
+    this.inFlight = false;
+    return true;
+  }
+
+  render() {
+    const el = document.getElementById('chatLog');
+    if (!el) return;
+    el.innerHTML = this.messages.map(m => {
+      if (m.role === 'sys') return `<div class="chat-sys">${escHtml(m.text)}</div>`;
+      if (m.role === 'user') {
+        return `<div class="chat-msg user"><div class="chat-msg-meta"><span>風の声（あなた）</span><span>${escHtml(m.meta || '')}</span></div><div>${escHtml(m.text)}</div></div>`;
+      }
+      return `<div class="chat-msg resident">
+        <div class="chat-msg-meta"><span>${escHtml(m.meta || '住民')}</span></div>
+        <div>${escHtml(m.text)}</div>
+        ${m.delusion ? `<div class="chat-delusion">胸の内の思い込み: 「${escHtml(m.delusion)}」</div>` : ''}
+      </div>`;
+    }).join('');
+    el.scrollTop = el.scrollHeight;
+  }
+}

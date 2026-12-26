@@ -1,10 +1,11 @@
 /**
- * STRATA v0.5 Cloudflare Worker
- * - Serves static 3D WebGL2 + Rust/WASM assets (via env.ASSETS or edge-cached GitHub fallback)
- * - POST /api/chronicle : Ultra-low-frequency L3 Archaeological Excavation Note
- * - POST /api/chat      : UZU L3 Focused Resident Post-Hoc Confabulation Dialogue
- *   Zero theory jargon: translates pure non-verbal physical & somatic state into 1st-person
- *   lived experience, returning safety-braked L3->L2 write-back deltas.
+ * STRATA v2.0.0 Cloudflare Worker
+ * - Serves modular zero-dependency WebGL2 + Rust/WASM assets (env.ASSETS or edge-cached GitHub fallback)
+ * - Per-IP sliding-window rate limiting (chat, chronicle, cloud publish)
+ * - POST /api/chronicle    : Ultra-low-frequency L3 Archaeological Excavation Note (weather + forest + dialect + rumors)
+ * - POST /api/chat         : UZU L3 Focused Resident Dialogue (4 age x 2 gender voices + social bonds + role + weather)
+ * - GET/POST /api/worlds   : Cloud Shared Worlds gallery & publish backed by WORLDS_KV (90-day TTL)
+ * - GET /api/worlds/:id    : Fetch a published cloud world binary snapshot + archive metadata
  */
 
 const FORBIDDEN_TERMS = [
@@ -50,6 +51,95 @@ function clampFloat(v, min, max, fallback = 0) {
   return Math.max(min, Math.min(max, n));
 }
 
+function corsHeaders(methods = "POST, OPTIONS") {
+  return {
+    "Access-Control-Allow-Origin": "*",
+    "Access-Control-Allow-Methods": methods,
+    "Access-Control-Allow-Headers": "Content-Type"
+  };
+}
+
+/* ============================================================================
+ * PER-IP SLIDING WINDOW RATE LIMITER
+ * ============================================================================ */
+
+const RATE_BUCKETS = new Map();
+const MAX_RATE_KEYS = 2000;
+
+function checkRateLimit(request, bucketName, limit, windowMs) {
+  const ip =
+    request.headers.get("CF-Connecting-IP") ||
+    request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
+    "local";
+  const now = Date.now();
+  const key = `${bucketName}:${ip}`;
+  let entry = RATE_BUCKETS.get(key);
+  if (!entry || now - entry.windowStart >= windowMs) {
+    entry = { count: 0, windowStart: now };
+  }
+  entry.count += 1;
+  RATE_BUCKETS.set(key, entry);
+
+  if (RATE_BUCKETS.size > MAX_RATE_KEYS) {
+    for (const [k, v] of RATE_BUCKETS.entries()) {
+      if (now - v.windowStart >= windowMs || RATE_BUCKETS.size > MAX_RATE_KEYS) {
+        RATE_BUCKETS.delete(k);
+      }
+      if (RATE_BUCKETS.size <= Math.floor(MAX_RATE_KEYS * 0.75)) break;
+    }
+  }
+
+  if (entry.count > limit) {
+    const retryAfterSec = Math.max(1, Math.ceil((entry.windowStart + windowMs - now) / 1000));
+    return { allowed: false, retryAfterSec };
+  }
+  return { allowed: true, retryAfterSec: 0 };
+}
+
+/* ============================================================================
+ * CLOUD SHARED WORLDS (/api/worlds, /api/worlds/:id) — WORLDS_KV
+ * ============================================================================ */
+
+const WORLD_GALLERY_KEY = "world:gallery";
+const WORLD_TTL_SECONDS = 60 * 60 * 24 * 90; // 90 days
+const MAX_SNAPSHOT_B64_LEN = 2_800_000; // ~2 MiB binary cap
+const MAX_META_JSON_LEN = 64_000;
+const MAX_GALLERY_ITEMS = 20;
+
+function generateWorldId() {
+  const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
+  const bytes = new Uint8Array(8);
+  crypto.getRandomValues(bytes);
+  let id = "";
+  for (let i = 0; i < 8; i++) {
+    id += chars[bytes[i] % chars.length];
+  }
+  return id;
+}
+
+function validateSnapshotPrefix(b64, gz) {
+  if (typeof b64 !== "string" || b64.length < 16 || b64.length > MAX_SNAPSHOT_B64_LEN) {
+    return false;
+  }
+  if (!/^[A-Za-z0-9+/]+={0,2}$/.test(b64.slice(0, 64)) || !/^[A-Za-z0-9+/=\s]+$/.test(b64)) {
+    return false;
+  }
+  try {
+    const head = atob(b64.slice(0, 16));
+    if (head.length < 8) return false;
+    if (gz) {
+      return head.charCodeAt(0) === 0x1f && head.charCodeAt(1) === 0x8b;
+    }
+    return head.slice(0, 8) === "STRATA01";
+  } catch (_) {
+    return false;
+  }
+}
+
+/* ============================================================================
+ * L3 ARCHAEOLOGICAL CHRONICLE (/api/chronicle)
+ * ============================================================================ */
+
 function validateDigest(raw) {
   if (!raw || typeof raw !== "object") return null;
   const reason = ["era", "collapse", "manual"].includes(raw.reason) ? raw.reason : "era";
@@ -77,7 +167,9 @@ function validateDigest(raw) {
     rumor_peak_carriers: clampInt(raw.rumor_peak_carriers, 0, 20000, 0),
     rumor_gen_span: clampInt(raw.rumor_gen_span, 0, 999, 0),
     rumor_tone: clampFloat(raw.rumor_tone, -1, 1, 0),
-    rumor_echo_hint: sanitizeJargon(String(raw.rumor_echo_hint || "").slice(0, 120))
+    rumor_echo_hint: sanitizeJargon(String(raw.rumor_echo_hint || "").slice(0, 120)),
+    weather_label: sanitizeJargon(String(raw.weather_label || "快晴").slice(0, 20)),
+    forest_tiles: clampInt(raw.forest_tiles, 0, 20000, 0)
   };
 }
 
@@ -98,7 +190,7 @@ function synthesizeDeterministicChronicle(d) {
   if (d.reason === "collapse") {
     eraTitle = pick(["灰層断絶期", "大沈降と再積層の時代", "黒焦げの境界層", "崩落後の中断期"]);
     excavationNote =
-      `第${d.year}年層（${seasonWord}）に連続した焼灰と砕石の断層面を確認。` +
+      `第${d.year}年層（${seasonWord}・${d.weather_label}）に連続した焼灰と砕石の断層面を確認。` +
       `直前まで連結していた${d.structures}基の石組のうち中核部が一気に基礎ごと沈降し、` +
       `その崩落縁を避ける形で${d.courtyards}か所の空き地と仮設回廊が再配置された痕跡が残る。`;
     mythicRumor = pick([
@@ -109,7 +201,7 @@ function synthesizeDeterministicChronicle(d) {
   } else if (d.megastructures >= 220) {
     eraTitle = pick(["四方支持・尖塔林立期", "巨石垂直集積の時代", "高塔群と中庭空洞期", "重層尖塔の隆盛層"]);
     excavationNote =
-      `第${d.year}年層の試掘では、四方を隣接壁に支えられた高層尖塔が${d.megastructures}基確認された。` +
+      `第${d.year}年層（${d.weather_label}）の試掘では、四方を隣接壁に支えられた高層尖塔が${d.megastructures}基確認された。` +
       `密集帯の内部には${d.courtyards}か所の囲い中庭が意図せず空洞として保存され、` +
       `周囲の乾いた石壁群とは対照的な湿潤土壌と${d.express_corridors}本の直線回廊が共存している。`;
     mythicRumor = pick([
@@ -141,7 +233,7 @@ function synthesizeDeterministicChronicle(d) {
     const heightNote = verticalTilt > 0.15 ? "上層への積み増し傾向" : "水平な張り出し傾向";
     eraTitle = pick(["初期定着と獣道硬化期", "水辺集落の萌芽層", "自然街路骨格の形成期"]);
     excavationNote =
-      `第${d.year}年層は${d.structures}基の連結構造（連結点${d.bonds}か所）と${d.courtyards}か所の中庭空洞からなる。` +
+      `第${d.year}年層（${d.weather_label}）は${d.structures}基の連結構造（連結点${d.bonds}か所）と${d.courtyards}か所の中庭空洞からなる。` +
       `繰り返された往来によって踏み固められた獣道が建築の侵食を押し留め、` +
       `${heightNote}を帯びた自然発生的な街路網の骨格が現れ始めている。`;
     mythicRumor = pick([
@@ -150,6 +242,9 @@ function synthesizeDeterministicChronicle(d) {
     ]);
   }
 
+  if (d.forest_tiles > 400) {
+    excavationNote += ` 外縁にはなお約${d.forest_tiles}区画の豊かな雑木林が残り、雨期のたびに土を留めていた。`;
+  }
   if (hasDialectSplit) {
     excavationNote += " 東西の川岸で赤土瓦の切妻屋根と藍石板の方形屋根が明確に別々の文化圏を形成している。";
   }
@@ -188,7 +283,6 @@ function resolveGeminiModel(env, requestedModel) {
 }
 
 function resolveThinkingLevel(model, preferred) {
-  // MINIMAL is supported on gemini-helium and gemini-3.5-flash-lite; other Gemini 4 models start at LOW.
   if (preferred === "MINIMAL" && model !== "gemini-helium" && model !== "gemini-3.5-flash-lite") {
     return "LOW";
   }
@@ -211,7 +305,7 @@ const CHRONICLE_JSON_SCHEMA = {
   type: "object",
   properties: {
     era_title: { type: "string", description: "8〜14文字の時代名" },
-    excavation_note: { type: "string", description: "90〜150文字の発掘調査ノート" },
+    excavation_note: { type: "string", description: "90〜155文字の発掘調査ノート" },
     mythic_rumor: { type: "string", description: "40〜70文字の当時の噂話（鉤括弧付き）" }
   },
   required: ["era_title", "excavation_note", "mythic_rumor"]
@@ -220,7 +314,7 @@ const CHRONICLE_JSON_SCHEMA = {
 const CHAT_JSON_SCHEMA = {
   type: "object",
   properties: {
-    reply: { type: "string", description: "55〜140文字の自然な日本語の一人称台詞" },
+    reply: { type: "string", description: "55〜145文字の自然な日本語の一人称台詞" },
     inner_delusion: { type: "string", description: "会話後に胸の内に沈殿した1文の勝手な思い込み(45文字以内)" },
     valence: { type: "number" },
     arousal: { type: "number" },
@@ -242,6 +336,7 @@ async function generateWithGemini(digest, env) {
     "絶対制約:",
     "- 専門理論用語・システム用語（川底、L0〜L3、SRP、DeltaNet、WASM、OU過程、シミュレーション、エージェント、パラメータ等）は一切禁止。",
     "- 物理的・感覚的な考古学フィールドノートとして簡潔に描写する。",
+    "- weather_label や forest_tiles（残存森林量）から季節・植生・気候の手触りを織り込む。",
     "- dialect_divergence > 0.28 の場合は東西や地区ごとの屋根様式（赤土瓦・藍石板）の文化分化に言及する。",
     "- rumor_peak_carriers >= 6 または rumor_gen_span >= 1 の場合は、rumor_echo_hint と世代を跨いだ噂・言い伝えの痕跡を織り込む。",
     "",
@@ -254,10 +349,7 @@ async function generateWithGemini(digest, env) {
   try {
     const res = await fetch(endpoint, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey
-      },
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         generationConfig: {
@@ -293,7 +385,7 @@ function normalizeSex(rawSex, citizenId) {
   const s = String(rawSex || "").trim().toLowerCase();
   if (s === "female" || s === "f" || s === "0" || s === "女性") return "female";
   if (s === "male" || s === "m" || s === "1" || s === "男性") return "male";
-  const h = (Math.imul(Number(citizenId || 1), 2654435761) >>> 0);
+  const h = Math.imul(Number(citizenId || 1), 2654435761) >>> 0;
   return (((h >>> 16) ^ (h >>> 8)) & 1) === 1 ? "male" : "female";
 }
 
@@ -311,46 +403,39 @@ function getVoiceProfile(ageYears, sex) {
   const isMale = sex === "male";
   const key = `${group}_${isMale ? "m" : "f"}`;
 
-  // Conjugation-safe endings:
-  // d    : after noun / na-adj ("ところだ", "普通だよ", "手一杯じゃ")
-  // nda  : after verb / i-adj  ("集まるんだ", "歩いているのよ", "眠っておるのじゃ")
-  // neV  : exclamation after verb / i-adj / ta-form ("きたな", "おもしろいね", "きたわね")
-  // neN  : exclamation after noun ("ところだね", "ところだな", "ところわね" -> "ところね")
-  // yo   : emphatic after verb / i-adj ("いるよ", "いるわよ", "おるわい")
-  // ka   : question after verb / じゃない ("じゃないか", "じゃないかしら", "じゃないかのう")
   const profiles = {
     child_m: {
       group, sex: "male", sexLabel: "男性", groupLabel: "子ども（男の子）",
       pronoun: "ぼく", you: "きみ",
-      styleHint: "一人称「ぼく」。素直で好奇心が強く、背の低い子ども目線（石積みの高さや大人の動きを見上げる）。語尾は「〜だよ」「〜んだ」「〜ね」「〜かな？」。背伸びしつつも怖がりな一面がある。",
+      styleHint: "一人称「ぼく」。素直で好奇心が強く、背の低い子ども目線（石積みの高さや大人の動きを見上げる）。語尾は「〜だよ」「〜んだ」「〜ね」「〜かな？」。",
       d: "だよ", nda: "んだ", neV: "ね", neN: "だね", yo: "よ", na: "なあ", ka: "かな",
       sigh: "うーん……", huh: "えっ、なに？", listen: "……うん、聞こえてるよ！"
     },
     child_f: {
       group, sex: "female", sexLabel: "女性", groupLabel: "子ども（女の子）",
       pronoun: "わたし", you: "あなた",
-      styleHint: "一人称「わたし」。無邪気で感覚が鋭く、匂いや音や光によく気づく子ども目線。語尾は「〜だよ」「〜の」「〜ね」「〜かな？」。不安な時は少し心細くなる。",
+      styleHint: "一人称「わたし」。無邪気で感覚が鋭く、匂いや音や光によく気づく子ども目線。語尾は「〜だよ」「〜の」「〜ね」「〜かな？」。",
       d: "だよ", nda: "の", neV: "ね", neN: "だね", yo: "よ", na: "なぁ", ka: "かな",
       sigh: "うぅ……", huh: "えっ、だあれ？", listen: "……うん、聞こえてるよ。"
     },
     youth_m: {
       group, sex: "male", sexLabel: "男性", groupLabel: "若者（青年）",
       pronoun: "俺", you: "あんた",
-      styleHint: "一人称「俺」。勢いがあり率直で少しぶっきらぼうな若い男性口調。語尾は「〜だぜ」「〜んだ」「〜な」「〜かよ」。街の変化や自分の腕に勢いと少しの焦りがある。",
+      styleHint: "一人称「俺」。勢いがあり率直で少しぶっきらぼうな若い男性口調。語尾は「〜だぜ」「〜んだぜ」「〜な」「〜かよ」。",
       d: "だぜ", nda: "んだぜ", neV: "な", neN: "だな", yo: "ぜ", na: "な", ka: "かよ",
       sigh: "ったく……", huh: "なんだよ、", listen: "……ああ、聞こえてるぜ。"
     },
     youth_f: {
       group, sex: "female", sexLabel: "女性", groupLabel: "若者（若い女性）",
       pronoun: "あたし", you: "あんた",
-      styleHint: "一人称「あたし」。快活で少し勝気、でも周囲の空気や噂には敏感な若い女性口調。語尾は「〜よ」「〜のよ」「〜よね」「〜じゃない」。",
+      styleHint: "一人称「あたし」。快活で少し勝気、でも周囲の空気や噂には敏感な若い女性口調。語尾は「〜よ」「〜のよ」「〜よね」。",
       d: "よ", nda: "のよ", neV: "よね", neN: "よね", yo: "よ", na: "ね", ka: "よ",
       sigh: "はぁ……", huh: "なに、急に？", listen: "……ええ、聞こえてるわよ。"
     },
     adult_m: {
       group, sex: "male", sexLabel: "男性", groupLabel: "壮年（男性）",
       pronoun: "俺", you: "あんた",
-      styleHint: "一人称「俺」。現実的で生活感と職人気質のある壮年男性口調。語尾は「〜だ」「〜んだ」「〜な」「〜だろう」。石積みや日々の暮らしに根ざした落ち着いた語り。",
+      styleHint: "一人称「俺」。現実的で生活感と職人気質のある壮年男性口調。語尾は「〜だ」「〜んだ」「〜な」「〜だろう」。",
       d: "だ", nda: "んだ", neV: "な", neN: "だな", yo: "よ", na: "な", ka: "か",
       sigh: "ふぅ……", huh: "なんだ、", listen: "……ああ、聞こえてるよ。"
     },
@@ -364,7 +449,7 @@ function getVoiceProfile(ageYears, sex) {
     elder_m: {
       group, sex: "male", sexLabel: "男性", groupLabel: "高齢（長老・男性）",
       pronoun: "わし", you: "おぬし",
-      styleHint: "一人称「わし」。長い歳月と何層もの崩落を見てきた重みと達観のある高齢男性口調。語尾は「〜じゃ」「〜のじゃ」「〜のう」「〜わい」。昔と今を静かに比べる視点。",
+      styleHint: "一人称「わし」。長い歳月と何層もの崩落を見てきた重みと達観のある高齢男性口調。語尾は「〜じゃ」「〜のじゃ」「〜のう」「〜わい」。",
       d: "じゃ", nda: "のじゃ", neV: "のう", neN: "じゃのう", yo: "わい", na: "のう", ka: "かのう",
       sigh: "やれやれ……", huh: "むっ、何者じゃ。", listen: "……うむ、ちゃんと聞こえておるぞ。"
     },
@@ -422,6 +507,7 @@ function validateChatRequest(raw) {
       nearby_courtyards: clampInt(p.nearby_courtyards, 0, 50, 0),
       nearby_bridges: clampInt(p.nearby_bridges, 0, 50, 0),
       nearby_water: clampInt(p.nearby_water, 0, 50, 0),
+      near_forest: clampInt(p.near_forest, 0, 50, 0),
       local_scar: clampFloat(p.local_scar, 0, 1, 0),
       local_strata: clampFloat(p.local_strata, 0, 10, 0),
       action_state: String(p.action_state || "歩いている").slice(0, 40),
@@ -450,9 +536,28 @@ function validateChatRequest(raw) {
       rumor_tone_hint: sanitizeJargon(String(p.rumor_tone_hint || "").slice(0, 40)),
       nearby_rumor_carriers: clampInt(p.nearby_rumor_carriers, 0, 500, 0),
       rumor_echo_hint: sanitizeJargon(String(p.rumor_echo_hint || "").slice(0, 120)),
-      city_rumor_carriers: clampInt(p.city_rumor_carriers, 0, 20000, 0)
+      city_rumor_carriers: clampInt(p.city_rumor_carriers, 0, 20000, 0),
+      weather_label: sanitizeJargon(String(p.weather_label || "快晴").slice(0, 20)),
+      role_label: sanitizeJargon(String(p.role_label || "路地歩み").slice(0, 30)),
+      bond_partner_id: clampInt(p.bond_partner_id, 0, 99999999, 0),
+      bond_kind_label: sanitizeJargon(String(p.bond_kind_label || "").slice(0, 30)),
+      bond_partner_age: clampInt(p.bond_partner_age, -1, 150, -1),
+      bond_partner_sex_label: sanitizeJargon(String(p.bond_partner_sex_label || "").slice(0, 12)),
+      bond_partner_alive: Boolean(p.bond_partner_alive)
     }
   };
+}
+
+function describePartnerSnippet(p) {
+  if (!p.bond_partner_id || !p.bond_kind_label) return "";
+  const ageSex =
+    p.bond_partner_age >= 0
+      ? `（${p.bond_partner_age}歳・${p.bond_partner_sex_label || "住民"}）`
+      : "";
+  if (p.bond_partner_alive) {
+    return `${p.bond_kind_label}の#${p.bond_partner_id}${ageSex}`;
+  }
+  return `かつての${p.bond_kind_label}だった#${p.bond_partner_id}`;
 }
 
 function synthesizeLocalResidentReply(req) {
@@ -474,7 +579,6 @@ function synthesizeLocalResidentReply(req) {
   let reply = "";
   let innerDelusion = p.prev_delusion || "風の隙間から誰かの声が紛れ込んでくる";
 
-  // 1. Sovereign Catastrophe overrides everything (cannot be calmed by user!)
   if (p.in_catastrophe) {
     const cat = p.catastrophe_label || "大崩落";
     if (v.group === "child") {
@@ -494,16 +598,14 @@ function synthesizeLocalResidentReply(req) {
         ? `……今は手が離せん！${cat}がすぐそこまで来てるんだ、${p.place_desc}の奥が崩れ始めてる！`
         : `……今は構っていられないわ！${cat}が迫ってるの、${p.place_desc}の壁が傾き始めてるわ！`;
     }
-    innerDelusion = "崩落の轟音の中で奇妙な声が響いていた気がしたが、生き延びるだけで精一杯だった";
     return {
       reply: sanitizeJargon(reply),
-      inner_delusion: sanitizeJargon(innerDelusion),
+      inner_delusion: sanitizeJargon("崩落の轟音の中で奇妙な声が響いていた気がしたが、生き延びるだけで精一杯だった"),
       writeback: { valence: -0.4, arousal: 0.95, scent_delta: 0.0, fear_delta: 0.14 },
       source: "uzu-local-L3"
     };
   }
 
-  // 2. Lineage Inheritance handoff reaction (first chat after parent passed away)
   if (p.just_inherited && p.ancestor_legacy) {
     if (v.group === "child") {
       reply = isMale
@@ -522,16 +624,14 @@ function synthesizeLocalResidentReply(req) {
         ? `……なんだ、その声は。${p.ancestor_legacy}と聞いていたが、まさか俺の代にも届くとはな。もう${p.year}年目の${p.time_of_day_label}、今は${p.place_desc}にいる。`
         : `……あら、今だれか呼んだかしら。昔、${p.ancestor_legacy}と聞いていたけれど、本当に私の耳にも届くのね。今は${p.place_desc}にいるわ。`;
     }
-    innerDelusion = "先代が言い残していた『風の声』が自分の代にも降りてきた";
     return {
       reply: sanitizeJargon(reply),
-      inner_delusion: sanitizeJargon(innerDelusion),
+      inner_delusion: sanitizeJargon("先代が言い残していた『風の声』が自分の代にも降りてきた"),
       writeback: { valence: isIrritable ? -0.15 : 0.2, arousal: 0.55, scent_delta: 0.06, fear_delta: isCautious ? 0.08 : 0.02 },
       source: "uzu-local-L3"
     };
   }
 
-  // 3. Multi-year time jump reunion (e.g. after pressing +10年 自己進化!)
   if (p.time_gap_years >= 2.0) {
     const yrs = Math.round(p.time_gap_years);
     const towerChange = p.nearby_megas > 0
@@ -557,22 +657,40 @@ function synthesizeLocalResidentReply(req) {
         ? `……その声、${yrs}年ぶりか。あれから俺も${age}歳になったよ。今は${p.place_desc}にいるんだが、${towerChange}。街は誰の指図もなしに形を変えていくな。`
         : `……まあ、${yrs}年ぶりね。あれから私も${age}歳になったわ。今は${p.place_desc}にいるけれど、${towerChange}のよ。人の手より早く街の方が育っていくわね。`;
     }
-    innerDelusion = `${yrs}年ぶりに同じ声が戻ってきたが、街の石組みの方がずっと早く変わっている`;
     return {
       reply: sanitizeJargon(reply),
-      inner_delusion: sanitizeJargon(innerDelusion),
+      inner_delusion: sanitizeJargon(`${yrs}年ぶりに同じ声が戻ってきたが、街の石組みの方がずっと早く変わっている`),
       writeback: { valence: isIrritable ? -0.1 : 0.18, arousal: 0.45, scent_delta: 0.08, fear_delta: isIrritable ? 0.05 : -0.02 },
       source: "uzu-local-L3"
     };
   }
 
-  // 4. Topic-grounded perceptual translation (non-verbal physical facts -> age x gender lived Japanese)
+  const askBond = /友達|仲間|家族|隣|一緒|知り合い|相棒|親|子|誰と|人間関係|縁|仲/.test(msg);
+  const askWeather = /天気|雨|雪|霧|嵐|空|晴れ|森|木|林|季節|寒|暑/.test(msg);
   const askWhere = /どこ|場所|景色|見え|周り|街|建物|塔|橋|川|風景/.test(msg);
-  const askAction = /何して|なに|仕事|作|積|歩|暮らし|生活/.test(msg);
-  const askFeel = /体調|気分|元気|調子|疲れ|大丈夫|平気|腹|寒|暑/.test(msg);
-  const askPast = /昔|過去|親|先代|記憶|崩落|崩壊|年齢|歳|いく|誰|名前|男|女/.test(msg);
+  const askAction = /何して|なに|仕事|作|積|歩|暮らし|生活|役割/.test(msg);
+  const askFeel = /体調|気分|元気|調子|疲れ|大丈夫|平気|腹/.test(msg);
+  const askPast = /昔|過去|先代|記憶|崩落|崩壊|年齢|歳|いく|誰|名前|男|女/.test(msg);
   const askWarn = /危な|逃げ|気をつけ|やめ|止|怖|焦げ|煙/.test(msg);
   const isWarm = /ありがと|すごい|綺麗|きれい|好き|応援|お疲れ|頑張|がんば|こんにちは|やあ|元気/.test(msg);
+
+  const partnerTxt = describePartnerSnippet(p);
+  const weatherBit =
+    p.weather_label === "雨"
+      ? "雨音が軒下を叩いていて、"
+      : p.weather_label === "嵐"
+      ? "横殴りの風雨で石肌が濡れていて、"
+      : p.weather_label === "雪"
+      ? "屋根の縁にうっすら雪が積もっていて、"
+      : p.weather_label === "濃霧"
+      ? "白い霧が路地の奥まで立ち込めていて、"
+      : "";
+  const forestBit =
+    p.near_forest >= 2
+      ? `すぐ脇に${p.near_forest}区画ほど雑木林が揺れてる${v.yo}。`
+      : p.near_forest === 1
+      ? `近くに木立があって葉の匂いが混ざる${v.neV}。`
+      : "";
 
   const crowdNote =
     p.nearby_people >= 10
@@ -592,11 +710,49 @@ function synthesizeLocalResidentReply(req) {
         : `この辺りは古い焦げ臭さがまだ抜けてなくて、あまり長居したくない${v.neV}`
       : p.local_strata > 0.55
       ? v.group === "elder" && isMale
-        ? `足元の石畳の下に、昔崩れた古い壁が何層も眠っておるのが足裏でわかるわい`
+        ? "足元の石畳の下に、昔崩れた古い壁が何層も眠っておるのが足裏でわかるわい"
         : `足元の石畳の下に、もっと古い時代の崩れた壁が何層も埋まってるのが感触でわかる${v.nda}`
       : `踏み固められた石と湿った土の匂いがする${v.yo}`;
 
-  if (askWhere) {
+  if (askBond) {
+    if (partnerTxt) {
+      if (v.group === "child") {
+        reply = p.bond_partner_alive
+          ? `${v.pronoun}ね、${partnerTxt}とよく一緒にいる${v.nda}！ ${p.place_desc}ですれ違うと安心する${v.yo}。${weatherBit ? weatherBit + "今は軒先で雨宿り中" + v.d + "。" : ""}`
+          : `まえに${partnerTxt}がいたんだけど……今はもう姿が見えなくて、ちょっとさびしい${v.nda}。`;
+      } else if (v.group === "elder") {
+        reply = p.bond_partner_alive
+          ? (isMale
+            ? `最近は${partnerTxt}とよく顔を合わせるわい。${p.role_label}同士、言葉はいらずとも石の運び方で通じるもんじゃ。`
+            : `最近は${partnerTxt}とよく顔を合わせるよ。${p.place_desc}で肩を並べるとほっとするもんだねぇ。`)
+          : (isMale
+            ? `${partnerTxt}とは長い付き合いじゃったが、時の巡りには勝てんのう。`
+            : `${partnerTxt}とは長い付き合いだったけどね、もう姿が見えなくなっちまったよ。`);
+      } else {
+        reply = p.bond_partner_alive
+          ? `この辺りだと、よく${partnerTxt}と一緒になる${v.neV}。${v.pronoun}は「${p.role_label}」みたいな性分だけど、言葉がなくても歩幅が合う相手がいると気が楽${v.nda}。`
+          : `前までは${partnerTxt}と顔を合わせてたんだが、もう街で見かけなくなった${v.neV}。人が入れ替わるのも早いもん${v.d}。`;
+      }
+      innerDelusion = `${partnerTxt}との縁を風の声が気にかけている気がする`;
+      scentDelta = 0.07;
+      valence = 0.16;
+    } else {
+      reply = `${v.pronoun}はまだ誰かと深く結ばれてはいない${v.nda}。今は${weatherBit}${p.place_desc}で${crowdNote}。${p.role_label}として自分の歩幅で歩いてる${v.yo}。`;
+      innerDelusion = "一人きりの足音を見透かされた気がした";
+    }
+  } else if (askWeather) {
+    if (v.group === "child") {
+      reply = `今日の空は「${p.weather_label}」${v.d}！ ${weatherBit}${p.season_label}の匂いがして、${forestBit || `${p.place_desc}の石の色もいつもとちがって見える${v.yo}`}`;
+    } else if (v.group === "elder") {
+      reply = isMale
+        ? `今日の空模様は「${p.weather_label}」じゃ。${weatherBit}${p.season_label}らしくなってきたのう。${forestBit || "外縁の林が湿気を吸って、街の石も長持ちするのじゃ。"}`
+        : `今日の空は「${p.weather_label}」だよ。${weatherBit}${p.season_label}の空気が染みてくるねぇ。${forestBit || "遠くの木立が風に揺れる音は昔から変わらないよ。"}`;
+    } else {
+      reply = `今は「${p.weather_label}」${v.d}。${weatherBit}${p.time_of_day_label}の${p.place_desc}に立ってると、${p.season_label}の湿度が肌でわかる${v.yo}。${forestBit}`;
+    }
+    innerDelusion = `${p.weather_label}の空の下で、誰かが同じ風を感じているのかもしれない`;
+    scentDelta = 0.05;
+  } else if (askWhere) {
     const landmarkBits = [];
     if (p.nearby_megas > 0) {
       landmarkBits.push(v.group === "child"
@@ -609,13 +765,13 @@ function synthesizeLocalResidentReply(req) {
     const lm = landmarkBits.length ? landmarkBits.join("し、") + "。" : "";
 
     if (v.group === "child") {
-      reply = `${p.time_of_day_label}の${p.place_desc}（${p.dialect_label}）にいる${v.nda}！ ${lm}${crowdNote}。${scarNote}。`;
+      reply = `${weatherBit}${p.time_of_day_label}の${p.place_desc}（${p.dialect_label}）にいる${v.nda}！ ${lm}${forestBit}${crowdNote}。`;
     } else if (v.group === "elder") {
       reply = isMale
-        ? `${p.time_of_day_label}の${p.place_desc}（${p.dialect_label}）におるわい。${lm}${crowdNote}。${scarNote}。`
-        : `${p.time_of_day_label}の${p.place_desc}（${p.dialect_label}）にいるよ。${lm}${crowdNote}。${scarNote}。`;
+        ? `${weatherBit}${p.time_of_day_label}の${p.place_desc}（${p.dialect_label}）におるわい。${lm}${forestBit}${scarNote}。`
+        : `${weatherBit}${p.time_of_day_label}の${p.place_desc}（${p.dialect_label}）にいるよ。${lm}${forestBit}${scarNote}。`;
     } else {
-      reply = `${p.time_of_day_label}の${p.place_desc}（${p.dialect_label}）にいる${v.yo}。${lm}${crowdNote}。${scarNote}。`;
+      reply = `${weatherBit}${p.time_of_day_label}の${p.place_desc}（${p.dialect_label}）にいる${v.yo}。${lm}${forestBit}${crowdNote}。`;
     }
     innerDelusion = `${p.place_desc}の様子をやけに知りたがる声だった`;
     scentDelta = 0.05;
@@ -631,30 +787,29 @@ function synthesizeLocalResidentReply(req) {
       : v.group === "child"
       ? `まだ背が低くて大きな石積みはできない`
       : `まだ大きな石積みには手をかけてない`;
+    const mateBit = p.bond_partner_alive && partnerTxt ? `そばには${partnerTxt}もいる${v.yo}。` : "";
 
     if (isIrritable) {
       if (v.group === "child") {
-        reply = `今は${p.place_desc}で${p.action_state}ところ${v.d}けど……なんだか体がだるくてうまく動けない${v.yo}。${buildHistory}のに。`;
+        reply = `${weatherBit}今は${p.place_desc}で${p.action_state}ところ${v.d}けど……なんだか体がだるくてうまく動けない${v.yo}。${buildHistory}のに。`;
       } else if (v.group === "elder") {
-        reply = `${v.sigh}今は${p.place_desc}で${p.action_state}ところ${v.d}が、どうにも体の節々が重くて${v.neV}。${buildHistory}が、無理は禁物${v.d}。`;
-      } else if (!isMale) {
-        reply = `見ればわかるでしょ、今は${p.place_desc}で${p.action_state}ところ${v.d}。${buildHistory}けど、今日はなんだか気分が重くて手が鈍る${v.neV}。`;
+        reply = `${v.sigh}${weatherBit}今は${p.place_desc}で${p.action_state}ところ${v.d}が、どうにも体の節々が重くて${v.neV}。${buildHistory}が、無理は禁物${v.d}。`;
       } else {
-        reply = `見ればわかるだろ、今は${p.place_desc}で${p.action_state}ところ${v.d}。${buildHistory}が、腹の調子が妙に重くて手が鈍るんだ。`;
+        reply = `${weatherBit}見ればわかる${isMale ? "だろ" : "でしょ"}、今は${p.place_desc}で${p.action_state}ところ${v.d}。${buildHistory}けど、今日は手が鈍る${v.neV}。`;
       }
       innerDelusion = "作業の手元を覗き込まれている気がして落ち着かない";
       valence = -0.12;
     } else {
       if (v.group === "child") {
-        reply = `今は${p.place_desc}のあたりで${p.action_state}${v.nda}！ ${buildHistory}${v.yo}。みんなが歩いた道の横に、いつのまにか石が集まってくるのがおもしろい${v.neV}。`;
+        reply = `${weatherBit}今は${p.place_desc}で${p.action_state}${v.nda}！ ${buildHistory}${v.yo}。${mateBit}`;
       } else if (v.group === "youth") {
         reply = isMale
-          ? `今は${p.place_desc}で${p.action_state}ところだぜ。${buildHistory}しな！ 誰の図面がなくても、人の足跡の脇にどんどん石が組み上がっていくのが痛快なんだ。`
-          : `今は${p.place_desc}で${p.action_state}ところよ。${buildHistory}のよね。誰の指図もないのに、みんなの足跡の脇に自然と石が積み上がっていくのが不思議よね。`;
+          ? `${weatherBit}「${p.role_label}」らしく、今は${p.place_desc}で${p.action_state}ところだぜ。${buildHistory}しな！ ${mateBit}`
+          : `${weatherBit}今は${p.place_desc}で${p.action_state}ところよ。${buildHistory}のよね。${mateBit}`;
       } else if (v.group === "elder") {
-        reply = `今は${p.place_desc}で${p.action_state}ところ${v.d}。${buildHistory}${v.neV}。誰が図面を引くでもなく、足跡の脇に自然と石が寄り集まるもん${v.d}。`;
+        reply = `${weatherBit}今は${p.place_desc}で${p.action_state}ところ${v.d}。${buildHistory}${v.neV}。${mateBit}`;
       } else {
-        reply = `今は${p.place_desc}のあたりで${p.action_state}ところ${v.d}。${buildHistory}${v.neV}。誰が設計図を引いたわけでもないのに、人が歩いた跡の脇に自然と石が寄り集まる${v.nda}。`;
+        reply = `${weatherBit}「${p.role_label}」みたいな性分で、今は${p.place_desc}で${p.action_state}ところ${v.d}。${buildHistory}${v.neV}。${mateBit}`;
       }
       innerDelusion = "自分の石積みの癖を誰かが覚えているのかもしれない";
       valence = 0.14;
@@ -663,34 +818,34 @@ function synthesizeLocalResidentReply(req) {
   } else if (askFeel) {
     if (isIrritable) {
       reply = v.group === "child"
-        ? `${v.sigh}あんまり元気ない${v.nda}……${p.somatic_state}。${p.season_label}の風にあたってると、なんだか壁の影までこわく見えてきちゃう${v.yo}。`
+        ? `${v.sigh}${weatherBit}あんまり元気ない${v.nda}……${p.somatic_state}。壁の影までこわく見えてきちゃう${v.yo}。`
         : v.group === "elder"
-        ? `${v.sigh}年寄りにはこたえる日${v.d}……${p.somatic_state}。${p.season_label}の湿気が古い傷に障るのか、影まで鬱陶しく見える${v.neV}。`
-        : `正直あまり良くない${v.neV}……${p.somatic_state}。${p.season_label}の湿気のせいか、さっきから壁の影まで妙に鬱陶しく見える${v.nda}。`;
+        ? `${v.sigh}${weatherBit}年寄りにはこたえる日${v.d}……${p.somatic_state}。${p.season_label}の湿気が古い傷に障る${v.neV}。`
+        : `${weatherBit}正直あまり良くない${v.neV}……${p.somatic_state}。${p.season_label}の空気が重くて仕方ない${v.nda}。`;
       fearDelta = 0.06;
       valence = -0.2;
       innerDelusion = "体調が悪い日に限って変な声が頭の中で響く";
     } else if (isCalm) {
       reply = v.group === "child"
-        ? `うん、元気${v.d}！ ${p.somatic_state}。${p.time_of_day_label}の風が気持ちいいし、${p.place_desc}を走るのも楽しい${v.yo}！`
+        ? `うん、元気${v.d}！ ${weatherBit}${p.somatic_state}。${p.place_desc}を走るのも楽しい${v.yo}！`
         : v.group === "elder"
-        ? `おかげさんで悪くない${v.yo}。${p.somatic_state}。${p.time_of_day_label}の風がちょうどいいし、${p.place_desc}の石に腰を下ろすと落ち着くもん${v.d}。`
-        : `${p.somatic_state}。${p.time_of_day_label}の風がちょうどいいし、${p.place_desc}の石の感触も悪くない${v.neV}。まあ、こういう日ばかりじゃないけど${v.na}。`;
+        ? `おかげさんで悪くない${v.yo}。${weatherBit}${p.somatic_state}。${p.place_desc}の石に腰を下ろすと落ち着くもん${v.d}。`
+        : `${weatherBit}${p.somatic_state}。${p.time_of_day_label}の風がちょうどいいし、${p.place_desc}の石の感触も悪くない${v.neV}。`;
       scentDelta = 0.07;
       valence = 0.25;
       innerDelusion = "今日は腹の具合がいいせいか、風の声も悪く聞こえない";
     } else {
       reply = v.group === "child"
-        ? `まあまあ普通${v.d}。まだ${age}歳だけど、${p.season_label}の匂いが変わるとすぐわかるんだよ。`
+        ? `まあまあ普通${v.d}。まだ${age}歳だけど、${p.weather_label}の匂いが変わるとすぐわかるんだよ。`
         : v.group === "youth"
         ? (isMale
-          ? `まあ悪くないぜ。まだ${age}歳だからな、多少風が冷たくても平気で歩き回れるさ。`
-          : `まあまあ普通よ。まだ${age}歳だもの、季節の変わり目くらい平気で動けるわよ。`)
+          ? `まあ悪くないぜ。まだ${age}歳だからな、${p.weather_label}でも平気で歩き回れるさ。`
+          : `まあまあ普通よ。まだ${age}歳だもの、${p.weather_label}くらい平気で動けるわよ。`)
         : v.group === "elder"
         ? (isMale
-          ? `まずまずといったところじゃ。${age}年も生きておると、季節が変わる前に体の方が先に街の軋みを察するようになるもんじゃ。`
-          : `まずまずといったところだよ。${age}年も生きてるとねぇ、季節が変わる前に体の方が先に街の軋みを察するようになるもんだよ。`)
-        : `可もなく不可もなく、というところ${v.neN}。${age}年生きてると、季節の変わり目ごとに体の方が先に街の軋みを察するようになる${v.nda}。`;
+          ? `まずまずといったところじゃ。${age}年も生きておると、${p.weather_label}の前に体の方が先に街の軋みを察するもんじゃ。`
+          : `まずまずといったところだよ。${age}年も生きてるとねぇ、${p.weather_label}の前に体の方が先に察するもんだよ。`)
+        : `可もなく不可もなく、というところ${v.neN}。${age}年生きてると、季節や${p.weather_label}の気配を体の方が先に察するようになる${v.nda}。`;
       scentDelta = 0.03;
     }
   } else if (askPast) {
@@ -700,8 +855,6 @@ function synthesizeLocalResidentReply(req) {
       ? `${v.pronoun}は第${p.generation}世代で、まだ${age}歳${v.d}。${isMale ? "男の子" : "女の子"}だって見ればわかるでしょ？`
       : v.group === "elder"
       ? `${v.pronoun}はこの家系の第${p.generation}世代で、もう${age}歳になる${isMale ? "年寄り" : "おばあさん"}${v.d}。`
-      : v.group === "youth"
-      ? `${v.pronoun}はこの家系の第${p.generation}世代、まだ${age}歳${v.d}。`
       : `${v.pronoun}はこの家系の第${p.generation}世代、今年で${age}歳${v.d}。`;
     const surv = p.collapses_survived > 0
       ? `大きな崩落も${p.collapses_survived}回くぐり抜けたから、地盤が軋む音だけは耳が覚えてる${v.yo}。`
@@ -716,18 +869,18 @@ function synthesizeLocalResidentReply(req) {
     valence = -0.25;
     if (isRuinDweller) {
       reply = v.group === "child"
-        ? `そんなこわがらなくても平気${v.d}。焦げた跡のくぼみの方が人が来なくて秘密基地みたいに落ち着く${v.nda}。……ほんとに地面が割れたら逃げるけど！`
+        ? `そんなこわがらなくても平気${v.d}。焦げた跡のくぼみの方が秘密基地みたいに落ち着く${v.nda}。……ほんとに地面が割れたら逃げるけど！`
         : v.group === "elder"
         ? (isMale
-          ? `そう慌てるでない。焦げた跡や古い瓦礫の窪地の方が、かえって人が来ずに静かなもんじゃ。……もっとも、本当に地が割れる時は誰にも止められんがのう。`
-          : `そう慌てなくてもいいんだよ。焦げた跡や古い瓦礫の窪地の方が、かえって人が来ずに静かなもんさ。……本当に地面が割れる時は誰にも止められないけどねぇ。`)
-        : `そんな大げさに怖がらなくていい${v.yo}。焦げた跡や古い瓦礫の窪地の方が、かえって人が来なくて安全だったりする${v.nda}。……本当に地面が割れる時は誰にも止められないけど${v.na}。`;
+          ? "そう慌てるでない。焦げた跡や古い瓦礫の窪地の方が、かえって人が来ずに静かなもんじゃ。……本当に地が割れる時は誰にも止められんがのう。"
+          : "そう慌てなくてもいいんだよ。焦げた跡や古い瓦礫の窪地の方が静かなもんさ。……本当に地面が割れる時は誰にも止められないけどねぇ。")
+        : `そんな大げさに怖がらなくていい${v.yo}。焦げた跡の窪地の方が人が来なくて安全だったりする${v.nda}。`;
     } else {
       reply = v.group === "child"
-        ? `……えっ、こわいこと言わないでよ！ ${scarNote}。そんなこと言われたら、あっちの暗い角まで変に見えてきちゃう${v.yo}！`
+        ? `……えっ、こわいこと言わないでよ！ ${scarNote}。あっちの暗い角まで変に見えてきちゃう${v.yo}！`
         : v.group === "elder"
-        ? `……縁起でもないことを言うもんじゃない${v.yo}。${scarNote}。そう言われると、さっきまで何ともなかった角の影まで不気味に見えてくる${v.neV}。`
-        : `……やめてよ、縁起でもない。${scarNote}。${v.you}にそう言われると、さっきまで平気だった角の影まで急に不気味に見えてくるじゃない${v.ka}。`;
+        ? `……縁起でもないことを言うもんじゃない${v.yo}。${scarNote}。さっきまで何ともなかった影まで不気味に見えてくる${v.neV}。`
+        : `……やめてよ、縁起でもない。${scarNote}。${v.you}にそう言われると、角の影まで急に不気味に見えてくるじゃない${v.ka}。`;
     }
     innerDelusion = "あの声が警告した方角には何か嫌な澱みが溜まっている気がする";
   } else {
@@ -737,20 +890,14 @@ function synthesizeLocalResidentReply(req) {
       ? `そういえば近所で「${p.rumor_echo_hint || "風の声"}」っていう噂が${p.nearby_rumor_carriers}人くらいに広まってる${v.yo}。`
       : p.carrying_rumor && p.rumor_echo_hint
       ? `さっき耳に残った「${p.rumor_echo_hint}」って感覚がまだ消えない${v.nda}。`
+      : partnerTxt && p.bond_partner_alive
+      ? `さっき${partnerTxt}ともすれ違ったところ${v.d}。`
       : "";
 
     if (isIrritable) {
-      if (isWarm) {
-        reply = v.group === "child"
-          ? `${v.sigh}やさしく言われても、今は${p.somatic_state}からあんまり話せない${v.yo}。${recent}${p.dialect_label}の${p.place_desc}にいるんだ。`
-          : v.group === "elder"
-          ? (isMale
-            ? `……急に愛想よくされても、こっちは${p.somatic_state}のじゃ。${recent}変な気まぐれじゃあるまいな。今は${p.dialect_label}の${p.place_desc}におる。`
-            : `……急に愛想よくされてもねぇ、こっちは${p.somatic_state}んだよ。${recent}変な気まぐれじゃないんだろうね。今は${p.dialect_label}の${p.place_desc}にいるよ。`)
-          : `……急に愛想よく話しかけてきても、こっちは${p.somatic_state}${v.nda}。${recent}余計な罠じゃないんだろう${v.na}。今は${p.dialect_label}の${p.place_desc}にいる${v.yo}。`;
-      } else {
-        reply = `${v.huh}また風の向こうから声がする${v.neV}。${recent}${nightNote}${crowdNote}。こっちは${p.place_desc}で手一杯${v.d}。${rumorNote}`;
-      }
+      reply = isWarm
+        ? `${v.sigh}急に愛想よく話しかけてきても、${weatherBit}こっちは${p.somatic_state}${v.nda}。今は${p.dialect_label}の${p.place_desc}にいる${v.yo}。`
+        : `${v.huh}また風の向こうから声がする${v.neV}。${recent}${weatherBit}${nightNote}${crowdNote}。こっちは手一杯${v.d}。${rumorNote}`;
       fearDelta = 0.05;
       valence = -0.15;
       innerDelusion = "親切そうな声ほど裏があるかもしれないと疑っている";
@@ -764,7 +911,7 @@ function synthesizeLocalResidentReply(req) {
           ? `不思議なものじゃ、${v.you}の声だけは壁の反響と違う響き方をするわい。`
           : `不思議だねぇ、${v.you}の声だけは壁の反響と違う響き方をするよ。`)
         : `不思議と、${v.you}の声だけは壁の反射と違う響き方をする${v.neV}。`);
-      reply = `${v.listen}${recent}${nightNote}${p.time_of_day_label}の${p.place_desc}（${p.dialect_label}）で${p.action_state}ところ${v.d}。${crowdNote}。${tail}`;
+      reply = `${v.listen}${recent}${weatherBit}${nightNote}${p.time_of_day_label}の${p.place_desc}（${p.dialect_label}）で${p.action_state}ところ${v.d}。${tail}`;
       scentDelta = isWarm ? 0.08 : 0.04;
       valence = isWarm ? 0.22 : 0.08;
       innerDelusion = p.carrying_rumor && p.rumor_echo_hint
@@ -800,12 +947,12 @@ async function generateResidentChatWithGemini(req, env) {
     "あなたはある自己組織化都市の路地で今まさに生きている一人の住民です。",
     "話しかけてくる相手は、姿は見えず風の隙間からふいに聞こえてくる奇妙な声（観測者）として知覚しています。",
     "",
-    "【厳守ルール（人格創発・事後作話・年齢と性別による自然な語り分け）】",
+    "【厳守ルール（人格創発・事後作話・年齢/性別/社会関係/天候の自然な語り分け）】",
     "1. 専門理論用語・システム用語（川底、L0〜L3、SRP、WASM、シミュレーション、パラメータ、エージェント、NPC、AI等）は絶対に使わない。",
     "2. 親切なAIアシスタント口調・迎合・優等生的なまとめ（「お手伝いします」「素晴らしいですね」等）を厳禁とする。",
-    "3. 渡された性別（sex_label: 男性/女性）・年齢（age_years）・年代区分（age_group_label）・口調指針（speech_style_hint）を必ず反映し、一人称・語尾・語彙・世界の捉え方（子どもの低い目線、若者の勢い、壮年の生活感、高齢者の歳月と達観）を自然に演じ分ける。ただし誇張しすぎたアニメ的役割語は避け、路地に実在する生身の人間らしい自然な口語にする。",
-    "4. 性格を固定せず、現在の身体感覚（somatic_state）・気質傾向（temperament_hint）・周囲の物理風景（place_desc, nearby_*）・経過歳月（time_gap_label）・先代の噂（ancestor_legacy）・前回の思い込み（prev_delusion）をフィルターにして答える。",
-    "5. 体調が不調・疲労なら、相手の優しい言葉さえ少し疑ったりそっけなく曲解してよい。快調なら少し余裕が出る。",
+    "3. 性別（sex_label）・年齢（age_years）・年代区分（age_group_label）・口調指針（speech_style_hint）を必ず反映し、生身の人間らしい自然な口語で演じ分ける。",
+    "4. 天候（weather_label）・近くの森（near_forest）・自分の役割（role_label）・縁のある相手（bond_partner_id / bond_kind_label / bond_partner_age / bond_partner_alive）が話題や状況に関わる場合は自然に織り込む。",
+    "5. 体調が不調・疲労なら、相手の優しい言葉さえ少し疑ったりそっけなく曲解してよい。",
     "6. in_catastrophe が true のときは崩壊・逃走の切迫感を最優先し、相手の言葉で落ち着かない。",
     "7. time_gap_years >= 2 なら経過した年月と自分の年齢・成長や老い・周囲の街並みの変化に必ず触れる。",
     "8. just_inherited が true なら、先代から聞いた『風の声』の噂を受け継いだ子孫として反応する。",
@@ -820,6 +967,18 @@ async function generateResidentChatWithGemini(req, env) {
       age_group: v.group,
       age_group_label: v.groupLabel,
       speech_style_hint: v.styleHint,
+      role_label: p.role_label,
+      weather_label: p.weather_label,
+      near_forest_tiles: p.near_forest,
+      social_bond: p.bond_partner_id
+        ? {
+            partner_id: p.bond_partner_id,
+            kind: p.bond_kind_label,
+            partner_age: p.bond_partner_age >= 0 ? p.bond_partner_age : null,
+            partner_sex: p.bond_partner_sex_label || null,
+            partner_alive: p.bond_partner_alive
+          }
+        : null,
       generation: p.generation,
       year: p.year,
       season: p.season_label,
@@ -864,10 +1023,7 @@ async function generateResidentChatWithGemini(req, env) {
   try {
     const res = await fetch(endpoint, {
       method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        "x-goog-api-key": apiKey
-      },
+      headers: { "Content-Type": "application/json", "x-goog-api-key": apiKey },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: "user", parts: [{ text: JSON.stringify(userPayload) }] }],
@@ -901,6 +1057,27 @@ async function generateResidentChatWithGemini(req, env) {
   }
 }
 
+/* ============================================================================
+ * WORKER ROUTER & STATIC ASSET ALLOWLIST
+ * ============================================================================ */
+
+const ASSET_MAP = {
+  "/": { file: "index.html", contentType: "text/html; charset=utf-8" },
+  "/index.html": { file: "index.html", contentType: "text/html; charset=utf-8" },
+  "/strata_core.wasm": { file: "strata_core.wasm", contentType: "application/wasm" },
+  "/css/strata.css": { file: "css/strata.css", contentType: "text/css; charset=utf-8" },
+  "/js/math.js": { file: "js/math.js", contentType: "application/javascript; charset=utf-8" },
+  "/js/describe.js": { file: "js/describe.js", contentType: "application/javascript; charset=utf-8" },
+  "/js/vault.js": { file: "js/vault.js", contentType: "application/javascript; charset=utf-8" },
+  "/js/archive.js": { file: "js/archive.js", contentType: "application/javascript; charset=utf-8" },
+  "/js/chronicle.js": { file: "js/chronicle.js", contentType: "application/javascript; charset=utf-8" },
+  "/js/dialogue.js": { file: "js/dialogue.js", contentType: "application/javascript; charset=utf-8" },
+  "/js/audio.js": { file: "js/audio.js", contentType: "application/javascript; charset=utf-8" },
+  "/js/shaders.js": { file: "js/shaders.js", contentType: "application/javascript; charset=utf-8" },
+  "/js/renderer.js": { file: "js/renderer.js", contentType: "application/javascript; charset=utf-8" },
+  "/js/main.js": { file: "js/main.js", contentType: "application/javascript; charset=utf-8" }
+};
+
 export default {
   async fetch(request, env, ctx) {
     const url = new URL(request.url);
@@ -910,111 +1087,200 @@ export default {
       return Response.json({
         status: "ok",
         service: "strata-city",
-        version: "1.1.0",
+        version: "2.0.0",
         default_model: resolveGeminiModel(env, null),
         asset_ref: env.ASSET_GIT_REF || "main",
-        llm_configured: Boolean(env.GEMINI_API_KEY)
+        llm_configured: Boolean(env.GEMINI_API_KEY),
+        cloud_worlds: Boolean(env.WORLDS_KV)
+      });
+    }
+
+    if (url.pathname === "/api/worlds") {
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: corsHeaders("GET, POST, OPTIONS") });
+      }
+      if (request.method === "GET") {
+        if (!env.WORLDS_KV) {
+          return Response.json({ configured: false, worlds: [] }, { headers: { "Cache-Control": "no-store", ...corsHeaders("GET, POST, OPTIONS") } });
+        }
+        try {
+          const raw = await env.WORLDS_KV.get(WORLD_GALLERY_KEY, "json");
+          const worlds = Array.isArray(raw) ? raw.slice(0, MAX_GALLERY_ITEMS) : [];
+          return Response.json({ configured: true, worlds }, { headers: { "Cache-Control": "no-store", ...corsHeaders("GET, POST, OPTIONS") } });
+        } catch (_) {
+          return Response.json({ configured: true, worlds: [] }, { status: 200 });
+        }
+      }
+      if (request.method === "POST") {
+        if (!env.WORLDS_KV) {
+          return Response.json({ error: "Cloud worlds KV not configured" }, { status: 503 });
+        }
+        const rl = checkRateLimit(request, "worlds_post", 6, 300_000);
+        if (!rl.allowed) {
+          return Response.json(
+            { error: "Too many requests", retry_after_sec: rl.retryAfterSec },
+            { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+          );
+        }
+        let body;
+        try {
+          body = await request.json();
+        } catch (_) {
+          return Response.json({ error: "Invalid JSON payload" }, { status: 400 });
+        }
+        const gz = Boolean(body?.gz);
+        const snapshotB64 = typeof body?.snapshot_b64 === "string" ? body.snapshot_b64.trim() : "";
+        if (!validateSnapshotPrefix(snapshotB64, gz)) {
+          return Response.json({ error: "Invalid snapshot payload or size exceeded" }, { status: 400 });
+        }
+        const meta = body?.meta && typeof body.meta === "object" ? body.meta : {};
+        const metaStr = JSON.stringify(meta);
+        if (metaStr.length > MAX_META_JSON_LEN) {
+          return Response.json({ error: "Metadata too large" }, { status: 400 });
+        }
+        const id = generateWorldId();
+        const createdAtMs = Date.now();
+        const title = sanitizeJargon(String(body?.title || `第${clampInt(meta.year, 1, 100000, 1)}年の都市`).slice(0, 60));
+        const record = {
+          id,
+          title,
+          gz,
+          snapshot_b64: snapshotB64,
+          meta,
+          createdAtMs
+        };
+        const summary = {
+          id,
+          title,
+          seed: clampInt(meta.seed, 0, 9999999, 4201),
+          year: clampInt(meta.year, 1, 100000, 1),
+          pop: clampInt(meta.pop, 0, 20000, 0),
+          structs: clampInt(meta.structs, 0, 20000, 0),
+          megas: clampInt(meta.megas, 0, 20000, 0),
+          weather_label: sanitizeJargon(String(meta.weather_label || "快晴").slice(0, 16)),
+          createdAtMs
+        };
+        await env.WORLDS_KV.put(`world:data:${id}`, JSON.stringify(record), { expirationTtl: WORLD_TTL_SECONDS });
+        let gallery = [];
+        try {
+          const cur = await env.WORLDS_KV.get(WORLD_GALLERY_KEY, "json");
+          if (Array.isArray(cur)) gallery = cur;
+        } catch (_) {}
+        gallery = [summary, ...gallery.filter((x) => x && x.id !== id)].slice(0, MAX_GALLERY_ITEMS);
+        await env.WORLDS_KV.put(WORLD_GALLERY_KEY, JSON.stringify(gallery));
+        console.log(JSON.stringify({ event: "cloud_world_published", id, year: summary.year, bytes_b64: snapshotB64.length, gz, duration_ms: Date.now() - startMs }));
+        return Response.json(
+          { id, url: `${url.origin}/?world=${id}`, summary },
+          { status: 201, headers: { "Cache-Control": "no-store", ...corsHeaders("GET, POST, OPTIONS") } }
+        );
+      }
+      return Response.json({ error: "Method not allowed" }, { status: 405 });
+    }
+
+    const worldMatch = url.pathname.match(/^\/api\/worlds\/([a-z0-9]{6,16})$/);
+    if (worldMatch) {
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: corsHeaders("GET, OPTIONS") });
+      }
+      if (request.method !== "GET") {
+        return Response.json({ error: "Method not allowed" }, { status: 405 });
+      }
+      if (!env.WORLDS_KV) {
+        return Response.json({ error: "Cloud worlds KV not configured" }, { status: 503 });
+      }
+      const id = worldMatch[1];
+      const rec = await env.WORLDS_KV.get(`world:data:${id}`, "json");
+      if (!rec) {
+        return Response.json({ error: "World not found" }, { status: 404 });
+      }
+      return Response.json(rec, {
+        headers: {
+          "Cache-Control": "public, max-age=300",
+          ...corsHeaders("GET, OPTIONS")
+        }
       });
     }
 
     if (url.pathname === "/api/chronicle") {
       if (request.method === "OPTIONS") {
-        return new Response(null, {
-          status: 204,
-          headers: {
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Methods": "POST, OPTIONS",
-            "Access-Control-Allow-Headers": "Content-Type"
-          }
-        });
+        return new Response(null, { status: 204, headers: corsHeaders("POST, OPTIONS") });
       }
       if (request.method !== "POST") {
         return Response.json({ error: "Method not allowed" }, { status: 405 });
       }
-
+      const rl = checkRateLimit(request, "chronicle", 15, 60_000);
+      if (!rl.allowed) {
+        return Response.json(
+          { error: "Too many requests", retry_after_sec: rl.retryAfterSec },
+          { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+        );
+      }
       let raw;
       try {
         raw = await request.json();
       } catch (_) {
         return Response.json({ error: "Invalid JSON payload" }, { status: 400 });
       }
-
       const digest = validateDigest(raw);
       if (!digest) {
         return Response.json({ error: "Invalid EraDigest schema" }, { status: 400 });
       }
-
-      const llmResult = await generateWithGemini(digest, env);
-      const result = llmResult || synthesizeDeterministicChronicle(digest);
-
+      const result = (await generateWithGemini(digest, env)) || synthesizeDeterministicChronicle(digest);
       console.log(
         JSON.stringify({
           event: "chronicle_excavated",
           year: digest.year,
           reason: digest.reason,
+          weather: digest.weather_label,
           source: result.source,
           structures: digest.structures,
-          megastructures: digest.megastructures,
           duration_ms: Date.now() - startMs
         })
       );
-
       return Response.json(result, {
-        headers: {
-          "Cache-Control": "no-store",
-          "X-Strata-Source": result.source
-        }
+        headers: { "Cache-Control": "no-store", "X-Strata-Source": result.source, ...corsHeaders("POST, OPTIONS") }
       });
     }
 
     if (url.pathname === "/api/chat") {
       if (request.method === "OPTIONS") {
-        return new Response(null, {
-          status: 204,
-          headers: {
-            "Access-Control-Allow-Origin": "*",
-            "Access-Control-Allow-Methods": "POST, OPTIONS",
-            "Access-Control-Allow-Headers": "Content-Type"
-          }
-        });
+        return new Response(null, { status: 204, headers: corsHeaders("POST, OPTIONS") });
       }
       if (request.method !== "POST") {
         return Response.json({ error: "Method not allowed" }, { status: 405 });
       }
-
+      const rl = checkRateLimit(request, "chat", 45, 60_000);
+      if (!rl.allowed) {
+        return Response.json(
+          { error: "Too many requests", retry_after_sec: rl.retryAfterSec },
+          { status: 429, headers: { "Retry-After": String(rl.retryAfterSec) } }
+        );
+      }
       let raw;
       try {
         raw = await request.json();
       } catch (_) {
         return Response.json({ error: "Invalid JSON payload" }, { status: 400 });
       }
-
       const chatReq = validateChatRequest(raw);
       if (!chatReq) {
         return Response.json({ error: "Invalid chat request" }, { status: 400 });
       }
-
-      const llmReply = await generateResidentChatWithGemini(chatReq, env);
-      const result = llmReply || synthesizeLocalResidentReply(chatReq);
-
-      // Note: NEVER log api_key or raw secrets!
+      const result = (await generateResidentChatWithGemini(chatReq, env)) || synthesizeLocalResidentReply(chatReq);
       console.log(
         JSON.stringify({
           event: "resident_chat_turn",
           citizen_id: chatReq.perception.citizen_id,
-          generation: chatReq.perception.generation,
-          year: chatReq.perception.year,
-          in_catastrophe: chatReq.perception.in_catastrophe,
+          sex: chatReq.perception.sex,
+          age_group: chatReq.perception.age_group,
+          weather: chatReq.perception.weather_label,
+          has_bond: chatReq.perception.bond_partner_id > 0,
           source: result.source,
           duration_ms: Date.now() - startMs
         })
       );
-
       return Response.json(result, {
-        headers: {
-          "Cache-Control": "no-store",
-          "X-Strata-Source": result.source
-        }
+        headers: { "Cache-Control": "no-store", "X-Strata-Source": result.source, ...corsHeaders("POST, OPTIONS") }
       });
     }
 
@@ -1022,12 +1288,7 @@ export default {
       return env.ASSETS.fetch(request);
     }
 
-    const assetMap = {
-      "/": { file: "index.html", contentType: "text/html; charset=utf-8" },
-      "/index.html": { file: "index.html", contentType: "text/html; charset=utf-8" },
-      "/strata_core.wasm": { file: "strata_core.wasm", contentType: "application/wasm" }
-    };
-    const asset = assetMap[url.pathname];
+    const asset = ASSET_MAP[url.pathname];
     if (!asset) {
       return new Response("Not Found", { status: 404 });
     }

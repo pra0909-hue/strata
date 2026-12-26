@@ -1,0 +1,955 @@
+import {
+  escHtml,
+  formatDayClock,
+  describeWeather,
+  weatherEmoji,
+  describeRole,
+  describeBondKind,
+  describeDialect,
+  getFocusSex,
+  describeAgeCohort,
+  describePlace
+} from "./describe.js";
+import { StrataVault, base64ToBytes } from "./vault.js";
+import { StrataArchiveTracker } from "./archive.js";
+import { ArchaeologicalChronicleL3 } from "./chronicle.js";
+import { ResidentDialogueUZU } from "./dialogue.js";
+import { StrataSoundscape } from "./audio.js";
+import { StrataRenderer } from "./renderer.js";
+
+async function loadStrataWasm() {
+  const inline = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '') : '';
+  let bytes;
+  if (inline && !inline.startsWith('__STRATA')) {
+    bytes = base64ToBytes(inline);
+  } else {
+    const resp = await fetch('./strata_core.wasm');
+    if (!resp.ok) throw new Error(`strata_core.wasm HTTP ${resp.status}`);
+    bytes = new Uint8Array(await resp.arrayBuffer());
+  }
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  return instance.exports;
+}
+
+function isHostedWorkerEnv() {
+  const b64 = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '__STRATA') : '__STRATA';
+  return (location.protocol === 'http:' || location.protocol === 'https:') && b64.startsWith('__STRATA');
+}
+
+async function boot() {
+  const bootStatus = document.getElementById('bootStatus');
+  const wasm = await loadStrataWasm();
+  const sound = new StrataSoundscape();
+  const vault = new StrataVault();
+  const archive = new StrataArchiveTracker();
+  const chronicle = new ArchaeologicalChronicleL3();
+  const residentChat = new ResidentDialogueUZU(archive);
+
+  const GRID_N = 128;
+  const STRUCT_STRIDE = wasm.world_struct_stride ? wasm.world_struct_stride() : 16;
+  const AGENT_STRIDE = wasm.world_agent_stride ? wasm.world_agent_stride() : 8;
+  const STRUCT_COMPACT_STRIDE = wasm.world_struct_compact_stride ? wasm.world_struct_compact_stride() : 20;
+  const TREE_COMPACT_STRIDE = wasm.world_tree_compact_stride ? wasm.world_tree_compact_stride() : 8;
+  const DRAMA_STRIDE = wasm.world_drama_stride ? wasm.world_drama_stride() : 5;
+  const FOCUS_LEN = wasm.world_focus_len();
+
+  let toastTimer = null;
+  function showToast(msg, ms = 3200) {
+    const el = document.getElementById('toastBanner');
+    if (!el) return;
+    el.textContent = msg;
+    el.classList.add('visible');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => el.classList.remove('visible'), ms);
+  }
+
+  let currentSeed = 4201;
+  let worldPtr = wasm.world_create(currentSeed, GRID_N);
+  let focusActive = false;
+
+  async function runChunkedTicks(totalTicks, label) {
+    const chunk = 48;
+    let done = 0;
+    while (done < totalTicks) {
+      const n = Math.min(chunk, totalTicks - done);
+      wasm.world_step_n(worldPtr, n);
+      done += n;
+      if (label) bootStatus.textContent = `${label} (${Math.round(done / totalTicks * 100)}%)`;
+      await new Promise(r => setTimeout(r, 0));
+    }
+  }
+
+  function readSnapshotBytes() {
+    const len = wasm.world_snapshot_save(worldPtr);
+    if (!len) return null;
+    const ptr = wasm.world_snapshot_ptr(worldPtr);
+    return new Uint8Array(wasm.memory.buffer, ptr, len).slice();
+  }
+
+  function loadSnapshotBytes(u8) {
+    if (!u8 || !u8.length) return 1;
+    const dstPtr = wasm.world_snapshot_alloc(worldPtr, u8.length);
+    if (!dstPtr) return 2;
+    new Uint8Array(wasm.memory.buffer, dstPtr, u8.length).set(u8);
+    return wasm.world_snapshot_load(worldPtr, u8.length);
+  }
+
+  function getTelemetry() {
+    return new Float64Array(wasm.memory.buffer, wasm.world_telemetry_ptr(worldPtr), wasm.world_telemetry_len());
+  }
+  function getFocus() {
+    return new Float64Array(wasm.memory.buffer, wasm.world_focus_ptr(worldPtr), FOCUS_LEN);
+  }
+
+  function buildMetaSnapshot() {
+    const t = getTelemetry();
+    const f = getFocus();
+    return {
+      seed: currentSeed,
+      year: Math.floor(t[0]),
+      pop: Math.floor(t[2]),
+      structs: Math.floor(t[3]),
+      megas: Math.floor(t[26] || 0),
+      weather_label: describeWeather(Math.floor(t[34] || 0)),
+      focusActive: focusActive && f[0] > 0.5,
+      chronicle: chronicle.exportState(),
+      archive: archive.exportState(),
+      chat: residentChat.exportState()
+    };
+  }
+
+  function applyLoadedMeta(meta) {
+    if (!meta) return;
+    currentSeed = meta.seed || currentSeed;
+    chronicle.importState(meta.chronicle);
+    archive.importState(meta.archive, getTelemetry()[32] || 0);
+    residentChat.importState(meta.chat);
+    focusActive = Boolean(meta.focusActive && getFocus()[0] > 0.5);
+  }
+
+  // Boot Priority: 1) ?world=<id>, 2) ?seed=&y=, 3) IndexedDB autosave (+ catch-up), 4) Fresh seed 4201
+  let restoredMsg = '';
+  let booted = false;
+  const urlParams = new URLSearchParams(location.search);
+  const qWorld = (urlParams.get('world') || '').trim();
+  const qSeed = Number(urlParams.get('seed'));
+  const qYear = Number(urlParams.get('y'));
+
+  if (qWorld && /^[a-z0-9]{6,16}$/.test(qWorld) && isHostedWorkerEnv()) {
+    bootStatus.textContent = `クラウド世界 #${qWorld} を読み込み中...`;
+    try {
+      const cw = await vault.fetchCloudWorld(qWorld);
+      if (loadSnapshotBytes(cw.snapshot) === 0) {
+        applyLoadedMeta(cw.meta);
+        restoredMsg = `クラウド世界復元: ${cw.title || qWorld} (SEED ${currentSeed})`;
+        booted = true;
+      } else {
+        restoredMsg = `クラウド世界 #${qWorld} の復元形式が無効なため通常起動します`;
+      }
+    } catch (_) {
+      restoredMsg = `クラウド世界 #${qWorld} が見つからないため通常起動します`;
+    }
+  }
+
+  if (!booted && Number.isFinite(qSeed) && qSeed >= 1 && qSeed <= 9999999 && urlParams.has('seed')) {
+    currentSeed = Math.floor(qSeed);
+    wasm.world_destroy(worldPtr);
+    worldPtr = wasm.world_create(currentSeed, GRID_N);
+    const targetY = Math.max(4, Math.min(80, Number.isFinite(qYear) && qYear > 0 ? Math.floor(qYear) : 5));
+    await runChunkedTicks(targetY * 4 * 60, `共有URLシード ${currentSeed} を第${targetY}年まで復元中`);
+    restoredMsg = `共有世界 SEED ${currentSeed}（Y${String(targetY).padStart(3,'0')}）を読み込みました`;
+    booted = true;
+  }
+
+  if (!booted) {
+    bootStatus.textContent = 'Checking local vault snapshot...';
+    const saved = await vault.load('autosave');
+    if (saved && saved.snapshot && loadSnapshotBytes(saved.snapshot) === 0) {
+      currentSeed = saved.rec.seed || currentSeed;
+      applyLoadedMeta(saved.rec.meta);
+      const elapsedSec = Math.max(0, Math.floor((Date.now() - (saved.rec.savedAtMs || Date.now())) / 1000));
+      if (elapsedSec >= 15) {
+        const catchupSec = Math.min(86400, elapsedSec);
+        const slices = Math.min(20, Math.max(1, Math.ceil(catchupSec / 3600)));
+        const dt = catchupSec / slices;
+        bootStatus.textContent = `離席中の歴史（+${catchupSec}秒）を進行中...`;
+        for (let i = 0; i < slices; i++) wasm.world_step_realtime(worldPtr, dt, 0.25);
+        const mins = Math.floor(catchupSec / 60);
+        restoredMsg = restoredMsg || `自動復元: SEED ${currentSeed} · 離席中の ${mins >= 1 ? `${mins}分` : `${catchupSec}秒`} が経過`;
+      } else {
+        restoredMsg = restoredMsg || `前回の世界を復元: SEED ${currentSeed} (Y${String(Math.floor(getTelemetry()[0])).padStart(3,'0')})`;
+      }
+      booted = true;
+    }
+  }
+
+  if (!booted) {
+    await runChunkedTicks(4 * 4 * 60, 'Warming up 128×128 Living World Core');
+  }
+  document.getElementById('seedTag').textContent = `SEED ${currentSeed}`;
+
+  const glCanvas = document.getElementById('glCanvas');
+  const hudCanvas = document.getElementById('hudCanvas');
+  const renderer = new StrataRenderer(glCanvas, hudCanvas, GRID_N, {
+    structStride: STRUCT_STRIDE,
+    agentStride: AGENT_STRIDE,
+    structCompactStride: STRUCT_COMPACT_STRIDE,
+    treeCompactStride: TREE_COMPACT_STRIDE,
+    dramaStride: DRAMA_STRIDE
+  });
+  window.addEventListener('resize', () => renderer.resize());
+
+  const cam = {
+    yaw: 0.785, targetYaw: 0.785,
+    pitch: 0.56, targetPitch: 0.56,
+    dist: 120, targetDist: 120,
+    tx: 0, tz: 0, targetTx: 0, targetTz: 0,
+    autoOrbit: false,
+    leftDragOrbit: true,
+    viewProj: new Float32Array(16),
+    invViewProj: null,
+    eye: [80, 70, 80]
+  };
+
+  let lens = 0, lightMode = 0, activeTool = 0, paused = false, jumping = false, showDrama = true;
+  let timeGear = 'year10s';
+  let sliceMax = GRID_N;
+  let selectedTile = null;
+
+  function uploadBuffers() {
+    renderer.uploadFromWasm(wasm, worldPtr);
+  }
+
+  function setTimeGear(gear) {
+    timeGear = gear;
+    document.querySelectorAll('.gear-btn').forEach(b => b.classList.toggle('active', b.dataset.gear === gear));
+  }
+
+  const drawer = document.getElementById('drawer');
+  const dToggle = document.getElementById('drawerToggle');
+
+  function setDrawerTab(tabName) {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabName));
+    document.getElementById('panelResident').classList.toggle('active', tabName === 'resident');
+    document.getElementById('panelArch').classList.toggle('active', tabName === 'arch');
+    document.getElementById('panelArchive').classList.toggle('active', tabName === 'archive');
+    drawer.classList.remove('collapsed');
+    dToggle.textContent = '観測・対話・保存 ▾';
+    if (tabName === 'archive') {
+      archive.renderAll(getTelemetry()[32] || 0);
+      refreshSlotList();
+      refreshCloudGallery();
+    }
+  }
+
+  function enterFocusMode(id) {
+    if (!id) return;
+    focusActive = true;
+    uploadBuffers();
+    const f = getFocus();
+    const t = getTelemetry();
+    residentChat.bindNewResident(f, t);
+
+    setTimeGear('rt1x');
+    cam.autoOrbit = false;
+    document.getElementById('btnAutoOrbit').classList.remove('active');
+    cam.targetTx = f[5] - GRID_N * 0.5;
+    cam.targetTz = f[6] - GRID_N * 0.5;
+    cam.targetDist = 26;
+    cam.targetPitch = 0.42;
+
+    document.getElementById('btnFocusPick').classList.add('active');
+    document.getElementById('btnFocusNext').style.display = 'inline-block';
+    document.getElementById('btnFocusClear').style.display = 'inline-block';
+    document.getElementById('focusEmptyBox').style.display = 'none';
+    document.getElementById('focusActiveWrap').style.display = 'flex';
+    setDrawerTab('resident');
+    updateUI();
+  }
+
+  function exitFocusMode() {
+    focusActive = false;
+    wasm.world_focus_clear(worldPtr);
+    residentChat.onClear();
+    uploadBuffers();
+    document.getElementById('btnFocusPick').classList.remove('active');
+    document.getElementById('btnFocusNext').style.display = 'none';
+    document.getElementById('btnFocusClear').style.display = 'none';
+    document.getElementById('focusEmptyBox').style.display = 'flex';
+    document.getElementById('focusActiveWrap').style.display = 'none';
+    cam.targetDist = 115;
+    cam.targetPitch = 0.56;
+    updateUI();
+  }
+
+  function restoreFocusChromeIfActive() {
+    const f = getFocus();
+    const on = focusActive && f[0] > 0.5;
+    document.getElementById('btnFocusPick').classList.toggle('active', on);
+    document.getElementById('btnFocusNext').style.display = on ? 'inline-block' : 'none';
+    document.getElementById('btnFocusClear').style.display = on ? 'inline-block' : 'none';
+    document.getElementById('focusEmptyBox').style.display = on ? 'none' : 'flex';
+    document.getElementById('focusActiveWrap').style.display = on ? 'flex' : 'none';
+    if (on) {
+      cam.targetTx = f[5] - GRID_N * 0.5;
+      cam.targetTz = f[6] - GRID_N * 0.5;
+    }
+  }
+
+  async function doAutosave() {
+    const bytes = readSnapshotBytes();
+    if (!bytes) return;
+    await vault.save('autosave', '自動保存', buildMetaSnapshot(), bytes);
+  }
+
+  async function refreshSlotList() {
+    const el = document.getElementById('slotList');
+    if (!el) return;
+    const rows = await vault.listManualSlots();
+    if (!rows.length) {
+      el.innerHTML = '<div class="hint">保存スロットはまだありません。</div>';
+      return;
+    }
+    el.innerHTML = rows.slice(0, 5).map(r => {
+      const dt = new Date(r.savedAtMs || 0);
+      const stamp = `${dt.getMonth()+1}/${dt.getDate()} ${String(dt.getHours()).padStart(2,'0')}:${String(dt.getMinutes()).padStart(2,'0')}`;
+      return `<div class="slot-row">
+        <span class="slot-meta">S${r.seed} · Y${String(r.year).padStart(3,'0')} · ${r.structs}棟 (${stamp})</span>
+        <span style="display:flex;gap:3px;flex-shrink:0;">
+          <button class="slot-load-btn" data-id="${escHtml(r.id)}" style="padding:2px 6px;font-size:9.5px;">復元</button>
+          <button class="slot-del-btn" data-id="${escHtml(r.id)}" style="padding:2px 6px;font-size:9.5px;">削除</button>
+        </span>
+      </div>`;
+    }).join('');
+    el.querySelectorAll('.slot-load-btn').forEach(b => b.addEventListener('click', async () => {
+      const loaded = await vault.load(b.dataset.id);
+      if (!loaded || loadSnapshotBytes(loaded.snapshot) !== 0) { showToast('スロット復元に失敗しました'); return; }
+      applyLoadedMeta(loaded.rec.meta || { seed: loaded.rec.seed });
+      document.getElementById('seedTag').textContent = `SEED ${currentSeed}`;
+      restoreFocusChromeIfActive();
+      uploadBuffers(); updateUI();
+      showToast(`スロット復元: SEED ${currentSeed} · Y${String(Math.floor(getTelemetry()[0])).padStart(3,'0')}`);
+    }));
+    el.querySelectorAll('.slot-del-btn').forEach(b => b.addEventListener('click', async () => {
+      await vault.remove(b.dataset.id);
+      refreshSlotList();
+    }));
+  }
+
+  async function refreshCloudGallery() {
+    const el = document.getElementById('cloudGalleryList');
+    if (!el) return;
+    if (!isHostedWorkerEnv()) {
+      el.innerHTML = '<div class="hint">単体プレビュー版ではクラウド共有は無効です。</div>';
+      return;
+    }
+    try {
+      const res = await vault.listCloudWorlds();
+      if (!res.configured) {
+        el.innerHTML = '<div class="hint">クラウド保管庫が未接続です。</div>';
+        return;
+      }
+      if (!res.worlds.length) {
+        el.innerHTML = '<div class="hint">まだ公開された世界はありません。「☁ クラウド公開」で共有できます。</div>';
+        return;
+      }
+      el.innerHTML = res.worlds.slice(0, 10).map(w => `
+        <div class="cloud-row">
+          <div class="cloud-meta">
+            <span class="cloud-title">${escHtml(w.title || w.id)}</span>
+            <span class="cloud-sub">#${escHtml(w.id)} · S${w.seed} · Y${String(w.year).padStart(3,'0')} · ${w.structs}棟 · ${escHtml(w.weather_label || '快晴')}</span>
+          </div>
+          <span style="display:flex;gap:3px;flex-shrink:0;">
+            <button class="cloud-load-btn" data-id="${escHtml(w.id)}" style="padding:2px 6px;font-size:9.5px;">開く</button>
+            <button class="cloud-copy-btn" data-id="${escHtml(w.id)}" style="padding:2px 6px;font-size:9.5px;">URL</button>
+          </span>
+        </div>
+      `).join('');
+      el.querySelectorAll('.cloud-load-btn').forEach(b => b.addEventListener('click', async () => {
+        const wid = b.dataset.id;
+        try {
+          const cw = await vault.fetchCloudWorld(wid);
+          if (loadSnapshotBytes(cw.snapshot) !== 0) throw new Error('bad snap');
+          applyLoadedMeta(cw.meta);
+          document.getElementById('seedTag').textContent = `SEED ${currentSeed}`;
+          restoreFocusChromeIfActive();
+          uploadBuffers(); updateUI(); doAutosave();
+          showToast(`クラウド世界 #${wid} を読み込みました`);
+        } catch (_) {
+          showToast(`クラウド世界 #${wid} の読み込みに失敗しました`);
+        }
+      }));
+      el.querySelectorAll('.cloud-copy-btn').forEach(b => b.addEventListener('click', async () => {
+        const share = `${location.origin}/?world=${b.dataset.id}`;
+        try { await navigator.clipboard.writeText(share); showToast(`公開URLコピー: ${share}`); }
+        catch (_) { showToast(share, 4500); }
+      }));
+    } catch (_) {
+      el.innerHTML = '<div class="hint">ギャラリー取得に失敗しました。</div>';
+    }
+  }
+
+  // Onboarding card (first-time guidance)
+  const onboardCard = document.getElementById('onboardingCard');
+  const onboardBtn = document.getElementById('btnDismissOnboard');
+  let onboarded = false;
+  try { onboarded = localStorage.getItem('strata_onboarded_v2') === '1'; } catch (_) {}
+  if (onboardCard && !onboarded) onboardCard.classList.add('visible');
+  if (onboardBtn && onboardCard) {
+    onboardBtn.addEventListener('click', () => {
+      onboardCard.classList.remove('visible');
+      try { localStorage.setItem('strata_onboarded_v2', '1'); } catch (_) {}
+    });
+  }
+
+  // Pointer & Multi-Touch Controls (1-finger orbit/pan, 2-finger pinch zoom & pan, double-tap focus)
+  let dragMode = null, dragMoved = false, lastX = 0, lastY = 0;
+  let lastTapTime = 0, lastTapX = 0, lastTapY = 0;
+  let pinchDist = 0, pinchMidX = 0, pinchMidY = 0;
+
+  glCanvas.addEventListener('contextmenu', e => e.preventDefault());
+  glCanvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType === 'touch') return;
+    dragMoved = false; lastX = e.clientX; lastY = e.clientY;
+    const wantOrbit = (e.button === 2) || e.shiftKey || (e.button === 0 && cam.leftDragOrbit && activeTool === 0);
+    dragMode = wantOrbit ? 'orbit' : 'pan';
+    glCanvas.classList.add('dragging');
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!dragMode || e.pointerType === 'touch') return;
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    if (Math.hypot(dx, dy) > 3) dragMoved = true;
+    if (dragMode === 'orbit') {
+      cam.autoOrbit = false;
+      document.getElementById('btnAutoOrbit').classList.remove('active');
+      cam.targetYaw -= dx * 0.0065;
+      cam.targetPitch = Math.max(0.14, Math.min(1.42, cam.targetPitch + dy * 0.0055));
+    } else if (!focusActive) {
+      const panScale = cam.dist * 0.0013;
+      const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+      cam.targetTx = Math.max(-55, Math.min(55, cam.targetTx - (dx * cy + dy * sy) * panScale));
+      cam.targetTz = Math.max(-55, Math.min(55, cam.targetTz + (dx * sy - dy * cy) * panScale));
+    }
+    lastX = e.clientX; lastY = e.clientY;
+  });
+  window.addEventListener('pointerup', (e) => {
+    if (!dragMode || e.pointerType === 'touch') return;
+    dragMode = null; glCanvas.classList.remove('dragging');
+    if (!dragMoved) handleTap(e.clientX, e.clientY);
+  });
+
+  function handleTap(sx, sy) {
+    const tile = renderer.screenToGrid3D(cam, sx, sy, sliceMax);
+    if (!tile) return;
+    selectedTile = tile;
+    if (activeTool > 0) {
+      const code = wasm.world_intervene(worldPtr, activeTool, tile.x, tile.y);
+      if (code === 0) sound.playPebbleChime(activeTool);
+    }
+    updateInspector();
+  }
+
+  glCanvas.addEventListener('touchstart', (e) => {
+    if (e.touches.length === 1) {
+      dragMoved = false;
+      lastX = e.touches[0].clientX;
+      lastY = e.touches[0].clientY;
+      dragMode = (cam.leftDragOrbit && activeTool === 0) ? 'orbit' : 'pan';
+    } else if (e.touches.length >= 2) {
+      dragMode = 'pinch';
+      dragMoved = true;
+      const a = e.touches[0], b = e.touches[1];
+      pinchDist = Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
+      pinchMidX = (a.clientX + b.clientX) * 0.5;
+      pinchMidY = (a.clientY + b.clientY) * 0.5;
+    }
+  }, { passive: true });
+
+  glCanvas.addEventListener('touchmove', (e) => {
+    if (e.touches.length === 1 && (dragMode === 'orbit' || dragMode === 'pan')) {
+      e.preventDefault();
+      const tx = e.touches[0].clientX, ty = e.touches[0].clientY;
+      const dx = tx - lastX, dy = ty - lastY;
+      if (Math.hypot(dx, dy) > 5) dragMoved = true;
+      if (dragMode === 'orbit') {
+        cam.autoOrbit = false;
+        document.getElementById('btnAutoOrbit').classList.remove('active');
+        cam.targetYaw -= dx * 0.0072;
+        cam.targetPitch = Math.max(0.14, Math.min(1.42, cam.targetPitch + dy * 0.006));
+      } else if (!focusActive) {
+        const panScale = cam.dist * 0.0014;
+        const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+        cam.targetTx = Math.max(-55, Math.min(55, cam.targetTx - (dx * cy + dy * sy) * panScale));
+        cam.targetTz = Math.max(-55, Math.min(55, cam.targetTz + (dx * sy - dy * cy) * panScale));
+      }
+      lastX = tx; lastY = ty;
+    } else if (e.touches.length >= 2) {
+      e.preventDefault();
+      const a = e.touches[0], b = e.touches[1];
+      const nd = Math.hypot(b.clientX - a.clientX, b.clientY - a.clientY);
+      const mx = (a.clientX + b.clientX) * 0.5;
+      const my = (a.clientY + b.clientY) * 0.5;
+      if (pinchDist > 8) {
+        cam.targetDist = Math.max(12, Math.min(240, cam.targetDist * (pinchDist / Math.max(8, nd))));
+      }
+      if (!focusActive) {
+        const dx = mx - pinchMidX, dy = my - pinchMidY;
+        const panScale = cam.dist * 0.0013;
+        const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+        cam.targetTx = Math.max(-55, Math.min(55, cam.targetTx - (dx * cy + dy * sy) * panScale));
+        cam.targetTz = Math.max(-55, Math.min(55, cam.targetTz + (dx * sy - dy * cy) * panScale));
+      }
+      pinchDist = nd; pinchMidX = mx; pinchMidY = my;
+    }
+  }, { passive: false });
+
+  glCanvas.addEventListener('touchend', (e) => {
+    if (e.touches.length === 0) {
+      if (!dragMoved && dragMode !== 'pinch') {
+        const now = Date.now();
+        if (now - lastTapTime < 320 && Math.hypot(lastX - lastTapX, lastY - lastTapY) < 28) {
+          const tile = renderer.screenToGrid3D(cam, lastX, lastY, sliceMax);
+          if (tile) enterFocusMode(wasm.world_focus_nearest(worldPtr, tile.x, tile.y));
+          lastTapTime = 0;
+        } else {
+          handleTap(lastX, lastY);
+          lastTapTime = now; lastTapX = lastX; lastTapY = lastY;
+        }
+      }
+      dragMode = null;
+    }
+  });
+
+  glCanvas.addEventListener('dblclick', (e) => {
+    const tile = renderer.screenToGrid3D(cam, e.clientX, e.clientY, sliceMax);
+    if (tile) enterFocusMode(wasm.world_focus_nearest(worldPtr, tile.x, tile.y));
+  });
+  glCanvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    cam.targetDist = Math.max(12, Math.min(240, cam.targetDist * (e.deltaY < 0 ? 0.89 : 1.12)));
+  }, { passive: false });
+  window.addEventListener('keydown', (e) => {
+    const tag = document.activeElement && document.activeElement.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+    if (e.key === 'q' || e.key === 'Q') cam.targetYaw -= 0.16;
+    if (e.key === 'e' || e.key === 'E') cam.targetYaw += 0.16;
+    if (e.key === 'r' || e.key === 'R') {
+      if (focusActive) { cam.targetYaw = 0.785; cam.targetPitch = 0.42; cam.targetDist = 26; }
+      else { cam.targetYaw = 0.785; cam.targetPitch = 0.56; cam.targetDist = 120; cam.targetTx = 0; cam.targetTz = 0; }
+    }
+  });
+
+  // UI bindings
+  dToggle.addEventListener('click', () => {
+    const c = drawer.classList.toggle('collapsed');
+    dToggle.textContent = c ? '観測・対話・保存 ▴' : '観測・対話・保存 ▾';
+  });
+  document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => setDrawerTab(b.dataset.tab)));
+
+  const btnDrama = document.getElementById('btnDramaToggle');
+  if (btnDrama) {
+    btnDrama.addEventListener('click', () => {
+      showDrama = !showDrama;
+      btnDrama.classList.toggle('active', showDrama);
+    });
+  }
+
+  document.getElementById('btnFocusPick').addEventListener('click', () => {
+    if (focusActive) { setDrawerTab('resident'); return; }
+    enterFocusMode(wasm.world_focus_pick_interesting(worldPtr));
+  });
+  document.getElementById('btnFocusFromPanel').addEventListener('click', () => enterFocusMode(wasm.world_focus_pick_interesting(worldPtr)));
+  document.getElementById('btnFocusNext').addEventListener('click', () => enterFocusMode(wasm.world_focus_pick_interesting(worldPtr)));
+  document.getElementById('btnFocusClear').addEventListener('click', exitFocusMode);
+
+  // BYOK Gemini key UI
+  const keyBox = document.getElementById('keyBox');
+  const keyInput = document.getElementById('geminiKeyInput');
+  const modelSelect = document.getElementById('geminiModelSelect');
+  if (residentChat.apiKey) keyInput.value = residentChat.apiKey;
+  if (modelSelect) modelSelect.value = residentChat.model;
+  residentChat.updateEngineLabel();
+  document.getElementById('btnToggleKey').addEventListener('click', () => keyBox.classList.toggle('open'));
+  document.getElementById('btnSaveKey').addEventListener('click', () => {
+    residentChat.setApiKey(keyInput.value, modelSelect ? modelSelect.value : 'gemini-helium');
+    keyBox.classList.remove('open');
+  });
+  document.getElementById('btnClearKey').addEventListener('click', () => {
+    keyInput.value = '';
+    residentChat.setApiKey('', modelSelect ? modelSelect.value : 'gemini-helium');
+    keyBox.classList.remove('open');
+  });
+
+  // Vault & Cloud Shared Worlds buttons
+  document.getElementById('btnSaveSlot').addEventListener('click', async () => {
+    const bytes = readSnapshotBytes();
+    if (!bytes) return;
+    const meta = buildMetaSnapshot();
+    const id = `slot_${Date.now()}`;
+    await vault.save(id, `S${meta.seed}-Y${meta.year}`, meta, bytes);
+    await doAutosave();
+    refreshSlotList();
+    showToast(`スロット保存完了 (Y${String(meta.year).padStart(3,'0')})`);
+  });
+  document.getElementById('btnShareUrl').addEventListener('click', async () => {
+    const y = Math.floor(getTelemetry()[0]);
+    const url = `${location.origin}${location.pathname}?seed=${currentSeed}&y=${y}`;
+    try { await navigator.clipboard.writeText(url); showToast(`共有URLをコピー: ${url}`); }
+    catch (_) { showToast(`共有URL: ?seed=${currentSeed}&y=${y}`, 4500); }
+  });
+  const btnPublishCloud = document.getElementById('btnPublishCloud');
+  if (btnPublishCloud) {
+    btnPublishCloud.addEventListener('click', async () => {
+      if (!isHostedWorkerEnv()) { showToast('単体プレビュー版ではクラウド公開できません'); return; }
+      const bytes = readSnapshotBytes();
+      if (!bytes) return;
+      btnPublishCloud.disabled = true;
+      btnPublishCloud.textContent = '☁ 公開中...';
+      try {
+        const meta = buildMetaSnapshot();
+        const title = `S${meta.seed} · 第${meta.year}年の都市`;
+        const res = await vault.publishCloudWorld(title, meta, bytes);
+        const share = res.url || `${location.origin}/?world=${res.id}`;
+        try { await navigator.clipboard.writeText(share); } catch (_) {}
+        showToast(`クラウド公開完了: ${share}`, 5200);
+        await refreshCloudGallery();
+      } catch (err) {
+        showToast(`公開失敗: ${err && err.message ? err.message : '通信エラー'}`, 4200);
+      } finally {
+        btnPublishCloud.disabled = false;
+        btnPublishCloud.textContent = '☁ クラウド公開';
+      }
+    });
+  }
+  const btnRefreshCloud = document.getElementById('btnRefreshCloud');
+  if (btnRefreshCloud) btnRefreshCloud.addEventListener('click', refreshCloudGallery);
+
+  document.getElementById('btnExportFile').addEventListener('click', async () => {
+    const bytes = readSnapshotBytes();
+    if (!bytes) return;
+    await vault.exportToFile(buildMetaSnapshot(), bytes);
+    showToast('.strata スナップショットを書き出しました');
+  });
+  const importInput = document.getElementById('importFileInput');
+  document.getElementById('btnImportFile').addEventListener('click', () => importInput.click());
+  importInput.addEventListener('change', async () => {
+    const f = importInput.files && importInput.files[0];
+    if (!f) return;
+    try {
+      const imp = await vault.importFromFile(f);
+      if (loadSnapshotBytes(imp.snapshot) !== 0) throw new Error('load failed');
+      applyLoadedMeta(imp.meta);
+      document.getElementById('seedTag').textContent = `SEED ${currentSeed}`;
+      restoreFocusChromeIfActive();
+      uploadBuffers(); updateUI(); doAutosave();
+      showToast(`.strata を読み込みました: SEED ${currentSeed}`);
+    } catch (_) { showToast('ファイルの読み込みに失敗しました'); }
+    importInput.value = '';
+  });
+
+  // Chat submit & chips
+  const chatInput = document.getElementById('chatInput');
+  document.getElementById('chatForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const msg = chatInput.value.trim();
+    if (!msg) return;
+    chatInput.value = '';
+    const ok = await residentChat.send(msg, getFocus(), getTelemetry(), wasm, worldPtr, sound);
+    uploadBuffers(); updateUI();
+    if (ok) doAutosave();
+  });
+  document.querySelectorAll('.chip-btn').forEach(b => b.addEventListener('click', async () => {
+    const prompt = b.dataset.prompt;
+    if (!prompt || !focusActive) return;
+    const ok = await residentChat.send(prompt, getFocus(), getTelemetry(), wasm, worldPtr, sound);
+    uploadBuffers(); updateUI();
+    if (ok) doAutosave();
+  }));
+
+  const btnDragMode = document.getElementById('btnDragMode');
+  btnDragMode.addEventListener('click', () => {
+    cam.leftDragOrbit = !cam.leftDragOrbit;
+    btnDragMode.textContent = cam.leftDragOrbit ? '左: 3D回転' : '左: 移動';
+    btnDragMode.classList.toggle('active', cam.leftDragOrbit);
+  });
+  const btnAutoOrbit = document.getElementById('btnAutoOrbit');
+  btnAutoOrbit.addEventListener('click', () => {
+    cam.autoOrbit = !cam.autoOrbit;
+    btnAutoOrbit.classList.toggle('active', cam.autoOrbit);
+  });
+  document.querySelectorAll('.cam-preset').forEach(b => b.addEventListener('click', () => {
+    const p = b.dataset.preset;
+    cam.autoOrbit = false; btnAutoOrbit.classList.remove('active');
+    if (p === 'iso') { cam.targetYaw = 0.785; cam.targetPitch = 0.56; cam.targetDist = focusActive ? 34 : 120; if (!focusActive) { cam.targetTx = 0; cam.targetTz = 0; } }
+    else if (p === 'skyline') { cam.targetYaw = 1.15; cam.targetPitch = 0.22; cam.targetDist = focusActive ? 20 : 62; if (!focusActive) { cam.targetTx = 0; cam.targetTz = 0; } }
+    else if (p === 'strata') {
+      sliceMax = 92; document.getElementById('sliceSlider').value = '92'; document.getElementById('sliceVal').textContent = '92';
+      cam.targetYaw = 0.55; cam.targetPitch = 0.34; cam.targetDist = 84;
+      if (!focusActive) { cam.targetTx = 14; cam.targetTz = 14; }
+    }
+  }));
+
+  const btnAudio = document.getElementById('btnAudio');
+  btnAudio.addEventListener('click', () => {
+    const on = sound.toggle();
+    btnAudio.textContent = on ? '🔊 環境音 ON' : '🔇 環境音';
+    btnAudio.classList.toggle('audio-on', on);
+  });
+  const btnPause = document.getElementById('btnPause');
+  btnPause.addEventListener('click', () => { paused = !paused; btnPause.textContent = paused ? '再開' : '一時停止'; btnPause.classList.toggle('active', paused); });
+  document.querySelectorAll('.gear-btn').forEach(b => b.addEventListener('click', () => setTimeGear(b.dataset.gear)));
+
+  const btnJump10 = document.getElementById('btnJump10');
+  btnJump10.addEventListener('click', async () => {
+    if (jumping) return;
+    jumping = true; btnJump10.disabled = true; btnJump10.textContent = '進化演算中...';
+    const prevId = focusActive ? Math.floor(getFocus()[1]) : 0;
+    await runChunkedTicks(10 * 4 * 60, null);
+    uploadBuffers();
+    const f = getFocus();
+    const t = getTelemetry();
+    archive.sampleYear(t);
+    archive.syncRumorMetrics(t, f);
+    if (focusActive && f[0] > 0.5) {
+      residentChat.syncWithCore(f, t);
+      if (Math.floor(f[1]) === prevId) {
+        residentChat.pushSystem(`10年が経過しました（YEAR ${String(Math.floor(t[0])).padStart(3,'0')} · 住民 #${prevId} は ${Math.floor(f[8])}歳に成長）`);
+      }
+    }
+    updateUI();
+    await doAutosave();
+    btnJump10.textContent = '＋10年 自己進化'; btnJump10.disabled = false; jumping = false;
+  });
+
+  document.getElementById('btnReseed').addEventListener('click', async () => {
+    if (jumping) return;
+    jumping = true;
+    if (focusActive) exitFocusMode();
+    wasm.world_destroy(worldPtr);
+    currentSeed = Math.floor(Math.random() * 90000) + 1000;
+    worldPtr = wasm.world_create(currentSeed, GRID_N);
+    chronicle.reset();
+    archive.reset();
+    await runChunkedTicks(4 * 4 * 60, null);
+    selectedTile = null;
+    document.getElementById('seedTag').textContent = `SEED ${currentSeed}`;
+    uploadBuffers(); updateUI(); await doAutosave();
+    jumping = false;
+  });
+  document.getElementById('btnExcavate').addEventListener('click', async () => {
+    const t = getTelemetry();
+    const srp = new Float32Array(wasm.memory.buffer, wasm.world_srp_axes_ptr(worldPtr), 6);
+    await chronicle.excavate(currentSeed, t, srp, 'manual', archive.latestRumorHint());
+    doAutosave();
+  });
+  document.querySelectorAll('.lens-btn').forEach(b => b.addEventListener('click', () => {
+    lens = Number(b.dataset.lens);
+    document.querySelectorAll('.lens-btn').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+  }));
+  document.querySelectorAll('.light-btn').forEach(b => b.addEventListener('click', () => {
+    lightMode = Number(b.dataset.light);
+    document.querySelectorAll('.light-btn').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+  }));
+  document.querySelectorAll('.tool-btn').forEach(b => b.addEventListener('click', () => {
+    activeTool = Number(b.dataset.tool);
+    document.querySelectorAll('.tool-btn').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    glCanvas.classList.toggle('tool-active', activeTool > 0);
+  }));
+  const sliceSlider = document.getElementById('sliceSlider'), sliceVal = document.getElementById('sliceVal');
+  sliceSlider.addEventListener('input', () => { sliceMax = Number(sliceSlider.value); sliceVal.textContent = String(sliceMax); });
+
+  function updateInspector() {
+    const box = document.getElementById('tileInspector');
+    if (!selectedTile) return;
+    const ptr = wasm.world_inspect_tile(worldPtr, selectedTile.x, selectedTile.y);
+    const d = new Float64Array(wasm.memory.buffer, ptr, 16);
+    const sIdx = (selectedTile.y * GRID_N + selectedTile.x) * STRUCT_STRIDE;
+    const dial = renderer.lastStructsView ? renderer.lastStructsView[sIdx + 12] : 0;
+    const rAura = renderer.lastStructsView ? renderer.lastStructsView[sIdx + 13] : 0;
+    let html = `<div style="display:flex;justify-content:space-between;margin-bottom:4px;font-weight:600;color:#e6ebf2;">
+      <span>区画 (${d[0].toFixed(0)}, ${d[1].toFixed(0)})</span>
+      <span style="font-family:monospace;color:#b392ff;">土壌:${d[2].toFixed(2)} / 地層:${d[3].toFixed(2)}</span>
+    </div>`;
+    html += `<div style="font-family:monospace;font-size:10px;color:#9ea8b8;margin-bottom:4px;">
+      獣道:${d[4].toFixed(2)} / 警戒痕:${d[5].toFixed(2)} / 噂気配:${rAura.toFixed(2)}
+    </div>`;
+    html += `<div style="font-size:10px;color:#c4b5fd;margin-bottom:4px;">様式: ${describeDialect(dial)}</div>`;
+    if (d[8] > 0.5) {
+      html += `<div style="font-size:10px;color:#cbd3df;margin-bottom:4px;">${d[8] > 1.5 ? '【アーチ架橋】' : '【連結構造】'} 保存質量:${d[9].toFixed(2)}</div>`;
+      const genes = [['垂直性 v',d[10],'#7cc4b5'],['透過性 p',d[11],'#8ab4f8'],['代謝力 m',d[12],'#e09160'],['共鳴性 r',d[13],'#b392ff'],['連結性 c',d[14],'#6dd5ed'],['剛性 b',d[15],'#e0635a']];
+      for (const [k, v, col] of genes) {
+        html += `<div class="bar-row"><span class="bar-name">${k}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(v*100)}%;background:${col};"></div></div><span class="bar-num">${v.toFixed(2)}</span></div>`;
+      }
+    } else html += `<div class="hint" style="margin-bottom:5px;">構造なし（街路・閉鎖中庭・森林・未開地）</div>`;
+    html += `<button id="btnFocusNearTile" class="focus-btn" style="width:100%;margin-top:5px;padding:4px 8px;">👤 この付近の住民にフォーカス</button>`;
+    box.innerHTML = html;
+    const nearBtn = document.getElementById('btnFocusNearTile');
+    if (nearBtn) nearBtn.addEventListener('click', () => enterFocusMode(wasm.world_focus_nearest(worldPtr, selectedTile.x, selectedTile.y)));
+  }
+
+  const srpNames = ['垂直傾性','透過傾性','代謝傾性','共鳴傾性','連結傾性','剛性傾性'];
+  const catNames = ['', '臨界構造決壊', '瘴気氾濫', '臨界大火', '地盤陥没'];
+  const verdicts = ['NORMAL', 'FLAGGED', 'RESTRICTED'];
+  const focusStateNames = ['歩行中', '石積み中', 'ためらい', '逃走中', '休息中'];
+
+  function updateUI() {
+    const t = getTelemetry();
+    const f = getFocus();
+    const srp = new Float32Array(wasm.memory.buffer, wasm.world_srp_axes_ptr(worldPtr), 6);
+
+    sound.update(t, srp, cam.dist, t[33] || 0);
+    archive.sampleYear(t);
+    archive.syncRumorMetrics(t, f);
+    chronicle.maybeAutoTrigger(currentSeed, t, srp, archive.latestRumorHint());
+
+    const dayNum = String(Math.floor(f[45] || 1)).padStart(3, '0');
+    const clockStr = formatDayClock(f[46] || 0);
+    const wKind = Math.floor(t[34] || 0);
+    document.getElementById('clockLabel').textContent = `YEAR ${String(Math.floor(t[0])).padStart(3,'0')} · D${dayNum} · ${clockStr}`;
+    document.getElementById('weatherTopLabel').textContent = `${weatherEmoji(wKind)} ${describeWeather(wKind)}`;
+    document.getElementById('forestTopLabel').textContent = `🌲 ${Math.floor(t[36] || 0)}`;
+    document.getElementById('popLabel').textContent = `住民 ${Math.floor(t[2])}`;
+    document.getElementById('structLabel').textContent = `構造 ${Math.floor(t[3])}`;
+    document.getElementById('bridgeLabel').textContent = `架橋 ${Math.floor(t[5])}`;
+    document.getElementById('rumorTopLabel').textContent = `噂 ${Math.floor(t[28] || 0)}`;
+    document.getElementById('budgetLabel').textContent = `余力 ${Math.floor(t[15])}/3`;
+
+    const yawDeg = Math.round(((cam.yaw * 180 / Math.PI) % 360 + 360) % 360);
+    const pitchDeg = Math.round(cam.pitch * 180 / Math.PI);
+    document.getElementById('camLabel').textContent = `YAW ${yawDeg}° · PITCH ${pitchDeg}°`;
+
+    const locked = t[16] > 0.5;
+    document.getElementById('sovereignBanner').classList.toggle('visible', locked);
+    document.getElementById('lockTag').classList.toggle('visible', locked);
+    glCanvas.classList.toggle('locked', locked && activeTool > 0);
+    if (locked) document.getElementById('sovereignText').textContent = `${catNames[Math.floor(t[17])] || '臨界決壊'} 進行中 — 介入不可`;
+    document.querySelectorAll('.tool-btn').forEach(b => { if (Number(b.dataset.tool) > 0) b.disabled = locked || t[15] < 1; });
+
+    if (focusActive && f[0] > 0.5) {
+      residentChat.syncWithCore(f, t);
+      const stIdx = Math.floor(f[11]);
+      const fSex = getFocusSex(f);
+      document.getElementById('focusTitle').textContent = `住民 #${Math.floor(f[1])} · ${describeAgeCohort(f[8], fSex)} · ${Math.floor(f[8])}歳 · 第${Math.floor(f[3])}世代`;
+      const pill = document.getElementById('focusStatePill');
+      pill.textContent = focusStateNames[stIdx] || '歩行中';
+      pill.classList.toggle('flee', stIdx === 3 || locked);
+      document.getElementById('focusEnvText').textContent =
+        `現在地: ${describePlace(f)}（周囲: 尖塔${Math.floor(f[34])} · 中庭${Math.floor(f[32])} · 橋${Math.floor(f[31])} · 木立${Math.floor(f[62] || 0)} · 近隣${Math.floor(f[36])}人）`;
+      const hopTxt = f[4] > 0.5 ? ` · 継承${Math.floor(f[4])}代` : '';
+      document.getElementById('focusLineageMeta').textContent = `家系 #${Math.floor(f[2])}${hopTxt} · 石積み ${Math.floor(f[25])}回`;
+      const vTtl = f[27];
+      document.getElementById('focusVortexMeta').textContent = vTtl > 0.1 ? `記憶渦 ${Math.ceil(vTtl)}s` : '記憶渦 静穏';
+      document.getElementById('focusDialectMeta').textContent = `様式: ${describeDialect(f[48] || 0)}`;
+      document.getElementById('focusRumorMeta').textContent = (f[50] || 0) > 0.10
+        ? `噂保持: 強${Math.round((f[50]||0)*100)}% (近隣${Math.floor(f[55]||0)}人)`
+        : `噂保持: なし (街内${Math.floor(f[53]||0)}人)`;
+      const roleEl = document.getElementById('focusRoleMeta');
+      const bondEl = document.getElementById('focusBondMeta');
+      if (roleEl) roleEl.textContent = `役割: ${describeRole(f[63] || 0)}`;
+      if (bondEl) {
+        const pid = Math.floor(f[57] || 0);
+        const bKind = describeBondKind(f[58] || 0);
+        if (pid > 0 && bKind) {
+          const pAge = Math.floor(f[60] ?? -1);
+          const pSex = f[61] === 1 ? '♂' : f[61] === 0 ? '♀' : '';
+          bondEl.textContent = pAge >= 0 ? `縁: ${bKind} #${pid} (${pAge}歳${pSex})` : `縁: 旧${bKind} #${pid}`;
+        } else {
+          bondEl.textContent = '縁: なし';
+        }
+      }
+    }
+
+    document.getElementById('statCourtyards').textContent = `${Math.floor(t[24] || 0)}`;
+    document.getElementById('statCorridors').textContent = `${Math.floor(t[25] || 0)}`;
+    document.getElementById('statMegas').textContent = `${Math.floor(t[26] || 0)}`;
+    document.getElementById('statBonds').textContent = `${Math.floor(t[4])} / ${Math.floor(t[5])}`;
+    document.getElementById('statMassErr').textContent = t[8].toExponential(1);
+    document.getElementById('statCulture').textContent = `${(t[32] || 0).toFixed(2)} / ${Math.floor(t[28] || 0)}`;
+    document.getElementById('statCollapses').textContent = `${Math.floor(t[6])} / ${Math.floor(t[7])}`;
+    const statSocial = document.getElementById('statBonded');
+    if (statSocial) statSocial.textContent = `${Math.floor(t[37] || 0)}人`;
+    document.getElementById('statOE').textContent = t[9].toFixed(4);
+    document.getElementById('lineageSpread').textContent = `μ ${t[10]>=0?'+':''}${t[10].toFixed(2)} / σ ${t[11].toFixed(2)}`;
+
+    const tot = Math.max(1, t[12] + t[13] + t[14]);
+    document.getElementById('lineageBars').innerHTML = [
+      ['警戒系 (g>0.3)', t[12], '#7bd4b5'],
+      ['越境系', t[13], '#aeb8c6'],
+      ['廃墟共生 (g<-0.1)', t[14], '#b392ff']
+    ].map(([k, v, c]) => `<div class="bar-row"><span class="bar-name">${k}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(v/tot*100)}%;background:${c};"></div></div><span class="bar-num">${Math.floor(v)}</span></div>`).join('');
+
+    let sHtml = '';
+    for (let i = 0; i < 6; i++) {
+      const pct = Math.round(((srp[i] + 1) * 0.5) * 100);
+      sHtml += `<div class="bar-row"><span class="bar-name">${srpNames[i]}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${srp[i]>=0?'#7cc4b5':'#e09160'};"></div></div><span class="bar-num">${srp[i]>=0?'+':''}${srp[i].toFixed(2)}</span></div>`;
+    }
+    document.getElementById('srpBars').innerHTML = sHtml;
+    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[22])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[23])} · STRATA v2.0`;
+    if (selectedTile) updateInspector();
+  }
+
+  setInterval(() => { if (!jumping) doAutosave(); }, 25000);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') doAutosave(); });
+  window.addEventListener('pagehide', () => { doAutosave(); });
+
+  restoreFocusChromeIfActive();
+  uploadBuffers();
+  renderer.updateCameraMatrices(cam, focusActive, getFocus());
+  updateUI();
+  refreshSlotList();
+  refreshCloudGallery();
+  document.getElementById('bootOverlay').style.display = 'none';
+  if (restoredMsg) showToast(restoredMsg, 4400);
+
+  let frames = 0, fpsLast = performance.now(), uiTick = 0, lastFrameMs = performance.now(), macroAccumMs = 0;
+
+  function renderFrame(nowMs) {
+    const rawDtMs = Math.max(0, nowMs - lastFrameMs);
+    lastFrameMs = nowMs;
+    const dtMs = Math.min(timeGear === 'rt1x' ? 1000 : 120, rawDtMs);
+    const dtSec = dtMs * 0.001;
+
+    if (!paused && !jumping) {
+      if (timeGear === 'rt1x') {
+        wasm.world_step_realtime(worldPtr, dtSec, dtSec);
+        uploadBuffers();
+      } else if (timeGear === 'daymin') {
+        wasm.world_step_realtime(worldPtr, dtSec * 1440.0, dtSec);
+        uploadBuffers();
+      } else {
+        macroAccumMs += dtMs;
+        const stepInterval = 1000 / 24;
+        if (macroAccumMs >= stepInterval) {
+          const steps = Math.min(2, Math.floor(macroAccumMs / stepInterval));
+          macroAccumMs -= steps * stepInterval;
+          wasm.world_step_n(worldPtr, steps);
+          uploadBuffers();
+        }
+      }
+    }
+
+    const t = getTelemetry();
+    const f = getFocus();
+    renderer.updateCameraMatrices(cam, focusActive, f);
+    renderer.render({ cam, lens, lightMode, sliceMax, focusActive, selectedTile, showDrama }, t, f, nowMs, dtSec);
+    renderer.recordFrameCost(rawDtMs);
+
+    frames++; uiTick++;
+    if (nowMs - fpsLast >= 500) {
+      document.getElementById('perfLabel').textContent = `${Math.round((frames * 1000) / (nowMs - fpsLast))} fps`;
+      frames = 0; fpsLast = nowMs;
+    }
+    if (uiTick % 8 === 0) updateUI();
+    requestAnimationFrame(renderFrame);
+  }
+  requestAnimationFrame(renderFrame);
+}
+
+boot().catch(err => {
+  const el = document.getElementById('bootStatus');
+  if (el) el.textContent = 'Boot error: ' + (err && err.message ? err.message : String(err));
+  console.error(err);
+});

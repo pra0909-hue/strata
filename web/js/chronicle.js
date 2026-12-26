@@ -1,0 +1,182 @@
+import { escHtml, describeWeather } from "./describe.js";
+
+function isHostedWorkerEnv() {
+  const b64 = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '__STRATA') : '__STRATA';
+  return (location.protocol === 'http:' || location.protocol === 'https:') && b64.startsWith('__STRATA');
+}
+
+export class ArchaeologicalChronicleL3 {
+  constructor() {
+    this.entries = [];
+    this.lastYear = 0;
+    this.lastCollapseCount = 0;
+    this.inFlight = false;
+  }
+
+  buildEraDigest(seed, t, srp, reason, rumorHint = '') {
+    return {
+      seed,
+      year: Math.floor(t[0]),
+      season: Math.floor(t[1]),
+      reason,
+      population: Math.floor(t[2]),
+      structures: Math.floor(t[3]),
+      bonds: Math.floor(t[4]),
+      river_bridges: Math.floor(t[5]),
+      collapses_total: Math.floor(t[6]),
+      courtyards: Math.floor(t[24] || 0),
+      express_corridors: Math.floor(t[25] || 0),
+      megastructures: Math.floor(t[26] || 0),
+      cautious_ratio: Number((t[12] / Math.max(1, t[2])).toFixed(2)),
+      ruin_dweller_ratio: Number((t[14] / Math.max(1, t[2])).toFixed(2)),
+      climate_vector: Array.from(srp).map(x => Number(x.toFixed(2))),
+      dialect_divergence: Number((t[32] || 0).toFixed(3)),
+      rumor_carriers: Math.floor(t[28] || 0),
+      rumor_peak_carriers: Math.floor(t[29] || 0),
+      rumor_tone: Number((t[30] || 0).toFixed(2)),
+      rumor_gen_span: Math.floor(t[31] || 0),
+      rumor_echo_hint: String(rumorHint || '').slice(0, 120),
+      weather_label: describeWeather(Math.floor(t[34] || 0)),
+      forest_tiles: Math.floor(t[36] || 0)
+    };
+  }
+
+  synthesizeLocal(d) {
+    const h = (d.seed * 31 + d.year * 17 + d.collapses_total * 13) >>> 0;
+    const pick = arr => arr[h % arr.length];
+
+    let title, note, rumor;
+    if (d.reason === 'collapse') {
+      title = pick(['灰層の断絶期', '崩壊と沈降の層位', '大亀裂の刻印層', '崩落後の中断期']);
+      note = `第${d.year}年層（${d.weather_label}）に厚い焼灰と砕石の堆積を確認。直前の連結構造（${d.structures}基）の一部が一気に基礎ごと沈み込み、その上に別の石材で仮設の回廊が張り直された痕跡が残る。`;
+      rumor = pick([
+        '「あの年の崩落で古い壁の匂いが消えた。だが誰も南の窪地へは戻らなかった」',
+        '「崩れた尖塔の石を拾い集めた連中だけが、煙の跡に新しい柱を立てた」',
+        '「地面が一度大きく息を吐いたあと、川沿いの道筋がまるごと書き換わった」'
+      ]);
+    } else if (d.megastructures > 260) {
+      title = pick(['尖塔群立期', '四方支持の巨石層', '垂直集積の時代', '高塔林立期']);
+      note = `第${d.year}年層（${d.weather_label}）の調査では、四方を隣接壁に支えられた高層尖塔が${d.megastructures}基確認された。内部には${d.courtyards}か所の囲い中庭が意図せず空洞として残り、周囲の密集帯とは明確に異なる湿潤な土壌を保っている。`;
+      rumor = pick([
+        '「塔の根元を掘るほど古い時代の石が出てくる。高い場所ほど昔の匂いが濃いという」',
+        '「中庭の石畳だけはなぜか煤がつかない。風向きではなく、壁の囲い方そのもののせいだ」',
+        '「四隅の柱が一つ抜けただけで、隣り合う塔まで一斉に軋んだ記録が残っている」'
+      ]);
+    } else if (d.river_bridges > 60) {
+      title = pick(['渡河回廊の拡張期', '架橋網の定着期', '双岸連結期']);
+      note = `第${d.year}年層では河川を跨ぐ張出し架橋が${d.river_bridges}か所に達し、${d.express_corridors}本の直線回廊が両岸の集落を貫通している。川底の堆積物から、対岸同士で異質な建築様式が混ざり始めた兆候が見られる。`;
+      rumor = pick([
+        '「橋の上を歩く者ほど足取りが速い。誰も設計していないのに、道の方が勝手に伸びた」',
+        '「対岸の連中は焦げた跡を嫌わない。橋が架かってから境界の空気が変わった」'
+      ]);
+    } else if (d.ruin_dweller_ratio > 0.20) {
+      title = pick(['廃墟再住と二極化の層', '旧層再利用期', '禁忌跡の再占有期']);
+      note = `第${d.year}年層の堆積解析では、かつて忌避されていた旧崩壊跡の直上に再利用石材の構造群が集中している。清浄な川岸の定住帯と、旧地層の上で独自に育つ高共鳴区画とが明瞭に分離した。`;
+      rumor = pick([
+        '「古い瓦礫を掘り返して暮らす者たちと、新しい水辺だけを好む者たちは、同じ街にいて交わらない」',
+        '「誰も近寄らないはずの灰の窪地で、夜になると細い窓明かりがいくつも点る」'
+      ]);
+    } else {
+      title = pick(['初期定着と獣道硬化期', '水辺集落の萌芽層', '自然街路の形成期']);
+      note = `第${d.year}年層（${d.weather_label}）は${d.structures}基の初期構造と${d.courtyards}か所の中庭空洞からなる。頻繁な往来によって踏み固められた獣道が建築の侵食を押し留め、自然発生的な街路網の骨格が現れ始めている。`;
+      rumor = pick([
+        '「最初に歩かれた細い道が、何十年経ってもそのまま大通りの輪郭になっている」',
+        '「川の湿気が強い季節だけ、石の積み方が少し歪むと古い記録にある」'
+      ]);
+    }
+    if (d.forest_tiles > 400) {
+      note += ` 外縁にはなお約${d.forest_tiles}区画の雑木林が残り、雨期の土留めとなっていた。`;
+    }
+    if (d.dialect_divergence > 0.28) {
+      note += ' 東西の川岸で赤土瓦の切妻屋根と藍石板の方形屋根が別々の文化圏を築いている。';
+    }
+    if (d.rumor_peak_carriers >= 6 || d.rumor_gen_span >= 1) {
+      note += ` 中庭の焚き火づてに最大${d.rumor_peak_carriers}名へ広がった噂の残響が、石積みの向きに微かな痕跡として残る。`;
+      if (d.rumor_echo_hint) rumor = `「${d.rumor_echo_hint}——元の言葉は失われ、言い伝えだけが残った」`;
+    }
+    return { year: d.year, era_title: title, excavation_note: note, mythic_rumor: rumor, source: 'local-L3', reason: d.reason };
+  }
+
+  async excavate(seed, t, srp, reason = 'era', rumorHint = '') {
+    if (this.inFlight) return false;
+    this.inFlight = true;
+    const digest = this.buildEraDigest(seed, t, srp, reason, rumorHint);
+    this.lastYear = digest.year;
+    this.lastCollapseCount = digest.collapses_total;
+
+    let entry = null;
+    if (isHostedWorkerEnv()) {
+      try {
+        const res = await fetch('/api/chronicle', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(digest)
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (json && json.era_title && json.excavation_note) {
+            entry = { ...json, year: digest.year, reason };
+          }
+        }
+      } catch (_) {}
+    }
+    if (!entry) entry = this.synthesizeLocal(digest);
+
+    this.entries.unshift(entry);
+    if (this.entries.length > 20) this.entries.pop();
+    this.render();
+    this.inFlight = false;
+    return true;
+  }
+
+  maybeAutoTrigger(seed, t, srp, rumorHint = '') {
+    const year = Math.floor(t[0]);
+    const collapses = Math.floor(t[6]);
+    if (this.entries.length === 0 && year >= 4) {
+      return this.excavate(seed, t, srp, 'era', rumorHint);
+    } else if (collapses > this.lastCollapseCount) {
+      return this.excavate(seed, t, srp, 'collapse', rumorHint);
+    } else if (year >= this.lastYear + 10) {
+      return this.excavate(seed, t, srp, 'era', rumorHint);
+    }
+    return false;
+  }
+
+  exportState() {
+    return { entries: this.entries.slice(0, 20), lastYear: this.lastYear, lastCollapseCount: this.lastCollapseCount };
+  }
+
+  importState(s) {
+    if (!s || !Array.isArray(s.entries)) return;
+    this.entries = s.entries.slice(0, 20);
+    this.lastYear = Number(s.lastYear || 0);
+    this.lastCollapseCount = Number(s.lastCollapseCount || 0);
+    this.render();
+  }
+
+  reset() {
+    this.entries = [];
+    this.lastYear = 0;
+    this.lastCollapseCount = 0;
+    this.render();
+  }
+
+  render() {
+    const el = document.getElementById('chronicleList');
+    if (!el) return;
+    if (!this.entries.length) {
+      el.innerHTML = '<div class="hint">発掘調査記録を待機中...</div>';
+      return;
+    }
+    el.innerHTML = this.entries.map(e => `
+      <div class="chron-card ${e.reason === 'collapse' ? 'collapse' : ''}">
+        <div class="chron-head">
+          <span class="chron-title">${escHtml(e.era_title)}</span>
+          <span class="chron-meta">Y${String(e.year).padStart(3,'0')} · ${escHtml(e.source || 'L3')}</span>
+        </div>
+        <div class="chron-body">${escHtml(e.excavation_note)}</div>
+        ${e.mythic_rumor ? `<div class="chron-rumor">${escHtml(e.mythic_rumor)}</div>` : ''}
+      </div>
+    `).join('');
+  }
+}

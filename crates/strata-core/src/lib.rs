@@ -307,4 +307,76 @@ mod tests {
             assert_eq!(a.age_years.to_bits(), b.age_years.to_bits());
         }
     }
+
+    #[test]
+    fn test_compact_buffers_forest_ecology_and_weather() {
+        let mut w = StrataWorld::new(4201, 64);
+        assert!(w.tree_compact_count > 0, "Expected initial woodland groves at spawn");
+        let initial_forest_sum: f32 = w.forest.iter().sum();
+        assert!(initial_forest_sum > 10.0);
+
+        w.fast_forward_years(8);
+        let alive_structs = w.struct_alive.iter().filter(|&&a| a != 0).count();
+        assert_eq!(
+            w.struct_compact_count, alive_structs,
+            "Compact struct count must match alive structure count"
+        );
+        // Any built tile must have cleared forest
+        for i in 0..w.cells {
+            if w.struct_alive[i] != 0 {
+                assert_eq!(w.forest[i], 0.0, "Built tile {i} should clear forest");
+            }
+        }
+        assert!(w.telemetry_packed[36] > 0.0, "Expected forest_tiles telemetry > 0");
+        assert!(w.matter_error < 1e-9, "Forest/weather must not perturb mineral matter conservation");
+
+        // Advance several weather timer cycles and verify weather state changes occur
+        let mut seen_kinds = [false; 5];
+        for _ in 0..160 {
+            w.step();
+            seen_kinds[(w.weather_kind as usize).min(4)] = true;
+        }
+        let distinct = seen_kinds.iter().filter(|&&b| b).count();
+        assert!(distinct >= 2, "Expected autonomous weather transitions across seasons, got {distinct}");
+    }
+
+    #[test]
+    fn test_social_bonds_drama_markers_and_v3_snapshot_roundtrip() {
+        let mut orig = StrataWorld::new(7777, 48);
+        orig.fast_forward_years(5);
+        let fid = orig.focus_pick_interesting();
+        assert!(fid > 0);
+        orig.focus_receive_voice(0.6, 0.3, 0.1, 0.0);
+        orig.step_n(24);
+
+        let bonded = orig.telemetry_packed[37] as usize;
+        assert!(bonded > 0, "Expected social bonds to form within 5 years, got {bonded}");
+        assert!(orig.drama_count <= crate::world::MAX_DRAMA_MARKERS);
+        assert!(orig.focus_packed[63] >= 0.0 && orig.focus_packed[63] <= 4.0);
+
+        let snap = orig.save_snapshot();
+        let mut restored = StrataWorld::load_snapshot(&snap).expect("v3 snapshot load must succeed");
+        assert_eq!(restored.weather_kind, orig.weather_kind);
+        assert_eq!(restored.weather_intensity.to_bits(), orig.weather_intensity.to_bits());
+        assert_eq!(restored.weather_timer, orig.weather_timer);
+        assert_eq!(restored.struct_compact_count, orig.struct_compact_count);
+        assert_eq!(restored.tree_compact_count, orig.tree_compact_count);
+        for i in 0..orig.cells {
+            assert_eq!(orig.forest[i].to_bits(), restored.forest[i].to_bits());
+        }
+        for (a, b) in orig.agents.iter().zip(restored.agents.iter()) {
+            assert_eq!(a.bond_partner_id, b.bond_partner_id);
+            assert_eq!(a.bond_kind, b.bond_kind);
+            assert_eq!(a.bond_strength.to_bits(), b.bond_strength.to_bits());
+            assert_eq!(a.role_tag, b.role_tag);
+        }
+
+        // Bit-exact continuation after v3 restore
+        orig.step_n(60);
+        restored.step_n(60);
+        assert_eq!(orig.weather_kind, restored.weather_kind);
+        assert_eq!(orig.struct_compact_count, restored.struct_compact_count);
+        assert_eq!(orig.srp.state_matrix, restored.srp.state_matrix);
+        assert!(restored.matter_error < 1e-9);
+    }
 }

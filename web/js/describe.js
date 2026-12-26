@@ -1,0 +1,124 @@
+export function escHtml(s) {
+  return String(s || '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+
+export function formatDayClock(daySec) {
+  const s = ((Math.floor(daySec) % 86400) + 86400) % 86400;
+  const hh = String(Math.floor(s / 3600)).padStart(2, '0');
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+export function describeTimeOfDay(daySec) {
+  const h = (((daySec || 0) % 86400) + 86400) % 86400 / 3600;
+  if (h < 5.5) return '深夜';
+  if (h < 8.5) return '早朝';
+  if (h < 11.5) return '午前';
+  if (h < 15.5) return '真昼';
+  if (h < 18.8) return '夕暮れ';
+  return '夜更け';
+}
+
+export function describeWeather(kind) {
+  return ['快晴', '濃霧', '雨', '嵐', '雪'][Math.floor(kind || 0)] || '快晴';
+}
+
+export function weatherEmoji(kind) {
+  return ['☀', '🌫', '🌧', '⛈', '❄'][Math.floor(kind || 0)] || '☀';
+}
+
+export function describeRole(roleTag) {
+  return ['路地歩み', '石工', '渡河人', '廃墟守', '炉端守'][Math.floor(roleTag || 0)] || '路地歩み';
+}
+
+export function describeBondKind(bondKind) {
+  return ['', '血縁', '石積み仲間', '炉端の隣人'][Math.floor(bondKind || 0)] || '';
+}
+
+export function describeDialect(d) {
+  if (d > 0.16) return '東岸・赤土切妻屋根の地区';
+  if (d < -0.16) return '西岸・藍石板屋根の地区';
+  return '両岸の様式が混ざる石畳地区';
+}
+
+export function describeRumorTone(tone) {
+  if (tone >= 0.18) return '安らぎの言い伝え';
+  if (tone <= -0.18) return '不吉な風の予兆';
+  return '奇妙な風の噂';
+}
+
+export function getFocusSex(f) {
+  if (f && f.length > 56) return f[56] >= 0.5 ? 'male' : 'female';
+  const id = Math.floor((f && f[1]) || 1);
+  const h = (Math.imul(id, 2654435761) >>> 0);
+  return (((h >>> 16) ^ (h >>> 8)) & 1) === 1 ? 'male' : 'female';
+}
+
+export function describeSex(sex) {
+  return sex === 'male' ? '男性' : '女性';
+}
+
+export function describeAgeCohort(age, sex) {
+  const a = Math.floor(age || 0);
+  const m = sex === 'male';
+  if (a < 15) return m ? '子ども・男の子' : '子ども・女の子';
+  if (a < 30) return m ? '若者・男性' : '若者・女性';
+  if (a < 55) return m ? '壮年・男性' : '壮年・女性';
+  return m ? '高齢・男性' : '高齢・女性';
+}
+
+export function describePlace(f) {
+  const hereTopo = Math.round(f[40]);
+  const nearWater = Math.round(f[30]);
+  const nearBridge = Math.round(f[31]);
+  const nearCourt = Math.round(f[32]);
+  const nearMega = Math.round(f[34]);
+  const scar = f[37];
+  const strata = f[38];
+
+  if (hereTopo === 4) return '川霧が立ち上るアーチ架橋の上';
+  if (hereTopo === 3) return '四方を壁に支えられた高層尖塔の足元';
+  if (hereTopo === 2) return '往来が速い直線回廊の石畳';
+  if (hereTopo === 1) return (f[54] || 0) > 0.45 ? '焚き火が揺れる囲い中庭のそば' : '壁に囲まれて風が止んだ湿った中庭';
+  if (hereTopo === 5) return nearMega >= 2 ? '高い尖塔群に挟まれた古い石組の軒先' : '人が積み上げた石組の軒下';
+  if (nearBridge > 0) return '川を跨ぐ橋のたもと';
+  if (nearCourt > 0) return '囲い中庭へ抜ける狭い路地';
+  if (nearWater >= 3) return '冷たい湿気が漂う川岸の踏み分け道';
+  if (scar > 0.35) return '焦げた匂いの残る古い窪地の縁';
+  if (strata > 0.60) return '過去の瓦礫が厚く埋まった高台の獣道';
+  return '踏み固められた自然街路の途中';
+}
+
+export function describeSomatic(gutTone, energy) {
+  if (energy < 0.32) return '空腹と疲労で足元がふらつき、気が立っている';
+  if (gutTone < -0.35) return '腹の奥が重くムカムカして、周囲すべてに苛立っている';
+  if (gutTone < -0.15) return '少し体が重だるく、妙に疑り深い気分';
+  if (gutTone > 0.32 && energy > 0.60) return '体が軽く、風や石の感触を落ち着いて味わえる余裕がある';
+  if (gutTone > 0.15) return '穏やかで足取りが軽い';
+  return '良くも悪くも平常で、淡々としている';
+}
+
+export function describeTemperament(gScar, crowdPref, niche) {
+  const scarPart = gScar > 0.30 ? '焦げ跡や異変に敏感で慎重な気質' : gScar < -0.10 ? '人が避ける古い瓦礫や廃墟の静けさを好む気質' : '境界や新しい路地をためらわず越境する気質';
+  const crowdPart = crowdPref < -0.18 ? '人混みが苦手で一人の距離を好む' : crowdPref > 0.18 ? '人の気配が近い賑やかな場所を好む' : '群れとも孤独ともつかず離れず';
+  const nichePart = niche[1] > niche[0] && niche[1] > niche[2] ? '古い埋没石に惹かれやすい' : niche[2] > niche[0] ? '踏み固められた街道を歩き回るのが癖' : '水辺の湿った土を好む';
+  return `${scarPart}・${crowdPart}・${nichePart}`;
+}
+
+export function decodeRecentSensations(mask) {
+  const m = Math.floor(mask || 0);
+  const out = [];
+  if (m & (1 << 6)) out.push('激しい崩壊の揺れと煙から逃れた');
+  if (m & (1 << 8)) out.push('さっきまで気にしていた気配がふっと頭から抜けて立ち止まった');
+  if (m & (1 << 10)) out.push('すれ違った誰かから不思議な風の噂を耳にした');
+  if (m & (1 << 11)) out.push('夜の軒先や中庭の焚き火で少し体を休めていた');
+  if (m & (1 << 12)) out.push('縁のある相手と顔を合わせた');
+  if (m & (1 << 13)) out.push('雨を軒下でやり過ごした');
+  if (m & (1 << 0)) out.push('自分の手で石材を一段積み足した');
+  if (m & (1 << 1)) out.push('川の上のアーチ架橋を渡った');
+  if (m & (1 << 2)) out.push('壁に囲まれた中庭の空洞へ入った');
+  if (m & (1 << 4)) out.push('見上げるような高い尖塔の影をくぐった');
+  if (m & (1 << 5)) out.push('焦げた匂いに足がすくんでためらった');
+  return out;
+}

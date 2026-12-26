@@ -1,0 +1,241 @@
+import { escHtml, describeDialect, getFocusSex, describeSex, describeRole } from "./describe.js";
+
+export class StrataArchiveTracker {
+  constructor() {
+    this.lineageTree = [];
+    this.rumorArchive = [];
+    this.eraHistory = [];
+    this.lastSampleYear = -1;
+  }
+
+  reset() {
+    this.lineageTree = [];
+    this.rumorArchive = [];
+    this.eraHistory = [];
+    this.lastSampleYear = -1;
+    this.renderAll(0);
+  }
+
+  exportState() {
+    return {
+      lineageTree: this.lineageTree.slice(-18),
+      rumorArchive: this.rumorArchive.slice(0, 16),
+      eraHistory: this.eraHistory.slice(-120),
+      lastSampleYear: this.lastSampleYear
+    };
+  }
+
+  importState(s, divSigma = 0) {
+    if (!s || typeof s !== 'object') return;
+    this.lineageTree = Array.isArray(s.lineageTree) ? s.lineageTree.slice(-18) : [];
+    this.rumorArchive = Array.isArray(s.rumorArchive) ? s.rumorArchive.slice(0, 16) : [];
+    this.eraHistory = Array.isArray(s.eraHistory) ? s.eraHistory.slice(-120) : [];
+    this.lastSampleYear = Number(s.lastSampleYear ?? -1);
+    this.renderAll(divSigma);
+  }
+
+  recordLineageStart(f, t) {
+    this.lineageTree = [{
+      citizenId: Math.floor(f[1]),
+      lineageId: Math.floor(f[2]),
+      gen: Math.floor(f[3]),
+      sex: getFocusSex(f),
+      role: describeRole(f[63] || 0),
+      yearBorn: Math.max(1, Math.floor(t[0] - f[8])),
+      age: Math.floor(f[8]),
+      cause: '',
+      builds: Math.floor(f[25]),
+      dialect: describeDialect(f[48] || 0),
+      delusion: '',
+      current: true
+    }];
+    this.renderTree();
+  }
+
+  recordLineageHop(f, t, prevDelusion) {
+    const causeWord = ['', '老衰', '飢え', '大崩落'][Math.floor(f[41])] || '寿命';
+    if (this.lineageTree.length > 0) {
+      const prev = this.lineageTree[this.lineageTree.length - 1];
+      prev.current = false;
+      prev.age = Math.floor(f[42]);
+      prev.deathYear = Math.floor(f[44] || t[0]);
+      prev.cause = causeWord;
+      prev.builds = Math.floor(f[43]);
+      if (prevDelusion && !prev.delusion) prev.delusion = prevDelusion;
+    }
+    this.lineageTree.push({
+      citizenId: Math.floor(f[1]),
+      lineageId: Math.floor(f[2]),
+      gen: Math.floor(f[3]),
+      sex: getFocusSex(f),
+      role: describeRole(f[63] || 0),
+      yearBorn: Math.max(1, Math.floor(t[0] - f[8])),
+      age: Math.floor(f[8]),
+      cause: '',
+      builds: Math.floor(f[25]),
+      dialect: describeDialect(f[48] || 0),
+      delusion: prevDelusion ? `先代の噂: ${prevDelusion.slice(0, 32)}` : '',
+      current: true
+    });
+    if (this.lineageTree.length > 18) this.lineageTree.shift();
+    this.renderTree();
+  }
+
+  updateCurrentNode(f, delusion) {
+    if (!this.lineageTree.length || f[0] < 0.5) return;
+    const cur = this.lineageTree[this.lineageTree.length - 1];
+    if (cur && cur.citizenId === Math.floor(f[1])) {
+      cur.age = Math.floor(f[8]);
+      cur.sex = cur.sex || getFocusSex(f);
+      cur.role = f.length > 63 ? describeRole(f[63] || 0) : (cur.role || '');
+      cur.builds = Math.floor(f[25]);
+      cur.dialect = describeDialect(f[48] || 0);
+      if (delusion) cur.delusion = delusion;
+    }
+  }
+
+  recordRumorWave(rumorId, year, seedCitizenId, text, tone) {
+    if (!rumorId) return;
+    this.rumorArchive.unshift({
+      id: rumorId,
+      year,
+      seedCitizenId,
+      hint: String(text || '').slice(0, 48),
+      tone: Number(tone || 0),
+      carriers: 1,
+      peak: 1,
+      genSpan: 0
+    });
+    if (this.rumorArchive.length > 16) this.rumorArchive.pop();
+    this.renderRumors(0);
+  }
+
+  syncRumorMetrics(t, f) {
+    const activeId = Math.floor(f[49] || 0);
+    const carriers = Math.floor(t[28] || 0);
+    const peak = Math.floor(t[29] || 0);
+    const genSpan = Math.floor(t[31] || 0);
+    if (this.rumorArchive.length > 0) {
+      const latest = this.rumorArchive[0];
+      if (!activeId || latest.id === activeId || peak >= latest.peak) {
+        latest.carriers = carriers;
+        latest.peak = Math.max(latest.peak, peak);
+        latest.genSpan = Math.max(latest.genSpan, genSpan);
+      }
+    }
+    this.renderRumors(t[32] || 0);
+  }
+
+  latestRumorHint() {
+    return this.rumorArchive.length > 0 ? this.rumorArchive[0].hint : '';
+  }
+
+  sampleYear(t) {
+    const y = Math.floor(t[0]);
+    if (y <= this.lastSampleYear) return;
+    this.lastSampleYear = y;
+    this.eraHistory.push({
+      y,
+      structs: Math.floor(t[3] || 0),
+      megas: Math.floor(t[26] || 0),
+      sigma: Number((t[32] || 0).toFixed(3))
+    });
+    if (this.eraHistory.length > 120) this.eraHistory.shift();
+    this.renderChart();
+  }
+
+  renderAll(divSigma = 0) {
+    this.renderTree();
+    this.renderRumors(divSigma);
+    this.renderChart();
+  }
+
+  renderTree() {
+    const el = document.getElementById('lineageTreeList');
+    const meta = document.getElementById('treeHeaderMeta');
+    if (!el) return;
+    if (!this.lineageTree.length) {
+      if (meta) meta.textContent = '未選択';
+      el.innerHTML = '<div class="hint">1人にフォーカスすると、先代から子孫へ継承される思い込み・石積み・様式・役割が系譜として記録されます。</div>';
+      return;
+    }
+    const cur = this.lineageTree[this.lineageTree.length - 1];
+    if (meta) meta.textContent = `家系 #${cur.lineageId} · ${this.lineageTree.length}代記録`;
+    el.innerHTML = this.lineageTree.slice().reverse().map(n => {
+      const sexMark = n.sex ? (n.sex === 'male' ? '♂' : '♀') : '';
+      const sexLabel = n.sex ? `${describeSex(n.sex)}${sexMark}` : '住民';
+      const roleBit = n.role ? ` · ${escHtml(n.role)}` : '';
+      return `
+      <div class="tree-node ${n.current ? 'current' : ''}">
+        <div style="display:flex;justify-content:space-between;gap:4px;">
+          <strong style="color:${n.current ? '#ffe8b0' : '#d6dde8'};">第${n.gen}世代 · #${n.citizenId} (${n.age}歳・${sexLabel})</strong>
+          <span style="font-family:monospace;color:var(--muted);">${n.current ? '生存中' : `${escHtml(n.cause)}没`}</span>
+        </div>
+        <div style="color:#9eacc0;">${escHtml(n.dialect)}${roleBit} · 石積み ${n.builds}回</div>
+        ${n.delusion ? `<div style="color:#bba8e4;font-style:italic;">「${escHtml(n.delusion)}」</div>` : ''}
+      </div>`;
+    }).join('');
+  }
+
+  renderRumors(divSigma = 0) {
+    const el = document.getElementById('rumorArchiveList');
+    const meta = document.getElementById('rumorHeaderMeta');
+    if (meta) meta.textContent = `文化圏 σ ${(divSigma || 0).toFixed(2)}`;
+    if (!el) return;
+    if (!this.rumorArchive.length) {
+      el.innerHTML = '<div class="hint">住民に言葉を吹き込むと、路地や中庭の焚き火づてに伝染した噂の拡散規模・世代数がここに刻まれます。</div>';
+      return;
+    }
+    el.innerHTML = this.rumorArchive.map(r => `
+      <div class="rumor-card">
+        <div style="display:flex;justify-content:space-between;font-family:monospace;color:#cbb8ff;font-size:9.5px;">
+          <span>Y${String(r.year).padStart(3,'0')} · 発端 #${r.seedCitizenId}</span>
+          <span>現在${r.carriers}人 / 最大${r.peak}人${r.genSpan >= 1 ? ` · ${r.genSpan+1}世代` : ''}</span>
+        </div>
+        <div style="color:#eef2f7;margin-top:2px;">「${escHtml(r.hint)}」</div>
+      </div>
+    `).join('');
+  }
+
+  renderChart() {
+    const canvas = document.getElementById('eraChart');
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    const w = canvas.width, h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+    ctx.fillStyle = 'rgba(8,12,18,0.45)';
+    ctx.fillRect(0, 0, w, h);
+    ctx.strokeStyle = 'rgba(255,255,255,0.06)';
+    ctx.lineWidth = 1;
+    for (let y = 20; y < h; y += 20) {
+      ctx.beginPath(); ctx.moveTo(0, y); ctx.lineTo(w, y); ctx.stroke();
+    }
+    const data = this.eraHistory;
+    if (data.length < 2) {
+      ctx.fillStyle = '#7c8799';
+      ctx.font = '10px ui-monospace, sans-serif';
+      ctx.fillText('年次データを収集中...', 12, h / 2 + 3);
+      return;
+    }
+    const maxS = Math.max(1000, ...data.map(d => d.structs));
+    const maxM = Math.max(100, ...data.map(d => d.megas));
+    const drawLine = (fn, col) => {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = 1.6;
+      ctx.beginPath();
+      data.forEach((d, i) => {
+        const x = (i / (data.length - 1)) * (w - 16) + 8;
+        const y = h - 10 - fn(d) * (h - 20);
+        if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+      });
+      ctx.stroke();
+    };
+    drawLine(d => d.structs / maxS, '#7cc4b5');
+    drawLine(d => d.megas / maxM, '#b798ff');
+    drawLine(d => Math.min(1, d.sigma / 0.8), '#f0c26e');
+    ctx.fillStyle = '#9aa6b8';
+    ctx.font = '9px ui-monospace, sans-serif';
+    ctx.fillText(`Y${data[0].y}`, 6, h - 2);
+    ctx.fillText(`Y${data[data.length - 1].y}`, w - 34, h - 2);
+  }
+}

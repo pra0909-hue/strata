@@ -3,10 +3,12 @@
 //! SRP v6.0 buckets, sparse alive structures, cultural dialect, rumor carriers, and focus lineage).
 
 use crate::rng::Mulberry32;
-use crate::world::{derive_agent_sex, Agent, Catastrophe, Genome, StrataWorld, Vortex, EMBED_DIM};
+use crate::world::{
+    compute_role_tag, derive_agent_sex, Agent, Catastrophe, Genome, StrataWorld, Vortex, EMBED_DIM,
+};
 
 const SNAPSHOT_MAGIC: &[u8; 8] = b"STRATA01";
-const SNAPSHOT_VERSION: u32 = 2;
+const SNAPSHOT_VERSION: u32 = 3;
 
 #[inline]
 fn put_u8(out: &mut Vec<u8>, v: u8) {
@@ -159,6 +161,9 @@ impl StrataWorld {
         put_u32(&mut out, self.active_rumor_seed_year);
         put_u32(&mut out, self.active_rumor_gen_span);
         put_f32(&mut out, self.dialect_divergence);
+        put_u8(&mut out, self.weather_kind);
+        put_f32(&mut out, self.weather_intensity);
+        put_u16(&mut out, self.weather_timer);
 
         // Ephemeral vortices
         put_u32(&mut out, self.vortices.len() as u32);
@@ -195,6 +200,7 @@ impl StrataWorld {
             put_u8(&mut out, self.struct_topo[i]);
             put_f32(&mut out, self.struct_dialect[i]);
             put_f32(&mut out, self.tile_rumor[i]);
+            put_f32(&mut out, self.forest[i]);
         }
 
         // Sparse alive structures (exact f64 struct_mass!)
@@ -266,6 +272,10 @@ impl StrataWorld {
             put_f32(&mut out, ag.rumor_tone);
             put_f32(&mut out, ag.rumor_strength);
             put_u8(&mut out, ag.sex);
+            put_u32(&mut out, ag.bond_partner_id);
+            put_u8(&mut out, ag.bond_kind);
+            put_f32(&mut out, ag.bond_strength);
+            put_u8(&mut out, ag.role_tag);
         }
 
         out
@@ -280,7 +290,7 @@ impl StrataWorld {
         }
         pos += 8;
         let version = get_u32(data, &mut pos).ok_or(1u32)?;
-        if version != 1 && version != SNAPSHOT_VERSION {
+        if !(1..=SNAPSHOT_VERSION).contains(&version) {
             return Err(1);
         }
 
@@ -374,6 +384,15 @@ impl StrataWorld {
         w.active_rumor_seed_year = get_u32(data, &mut pos).ok_or(3u32)?;
         w.active_rumor_gen_span = get_u32(data, &mut pos).ok_or(3u32)?;
         w.dialect_divergence = get_f32(data, &mut pos).ok_or(3u32)?;
+        if version >= 3 {
+            w.weather_kind = get_u8(data, &mut pos).ok_or(3u32)?.min(4);
+            w.weather_intensity = get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.0, 1.0);
+            w.weather_timer = get_u16(data, &mut pos).ok_or(3u32)?;
+        } else {
+            w.weather_kind = 0;
+            w.weather_intensity = 0.0;
+            w.weather_timer = 24;
+        }
 
         let v_len = get_u32(data, &mut pos).ok_or(3u32)?;
         if v_len > 1024 {
@@ -434,6 +453,19 @@ impl StrataWorld {
             w.struct_topo[i] = get_u8(data, &mut pos).ok_or(3u32)?;
             w.struct_dialect[i] = get_f32(data, &mut pos).ok_or(3u32)?;
             w.tile_rumor[i] = get_f32(data, &mut pos).ok_or(3u32)?;
+            if version >= 3 {
+                w.forest[i] = get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.0, 1.0);
+            } else {
+                let x = i % n;
+                let y = i / n;
+                let seed_f = (seed & 0xFFFF) as f32 * 0.013;
+                let wave = (x as f32 * 0.21 + seed_f).sin() * (y as f32 * 0.19 - seed_f).cos() + 0.5;
+                w.forest[i] = if w.water[i] <= 0.64 && w.fertility[i] > 0.45 && wave > 0.55 {
+                    ((wave - 0.50) * w.fertility[i] * 1.25).clamp(0.0, 0.85)
+                } else {
+                    0.0
+                };
+            }
         }
 
         let alive_count = get_u32(data, &mut pos).ok_or(3u32)? as usize;
@@ -516,8 +548,18 @@ impl StrataWorld {
             } else {
                 derive_agent_sex(seed, id)
             };
+            let (bond_partner_id, bond_kind, bond_strength, saved_role) = if version >= 3 {
+                (
+                    get_u32(data, &mut pos).ok_or(3u32)?,
+                    get_u8(data, &mut pos).ok_or(3u32)?.min(3),
+                    get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.0, 1.0),
+                    Some(get_u8(data, &mut pos).ok_or(3u32)?.min(4)),
+                )
+            } else {
+                (0u32, 0u8, 0.0f32, None)
+            };
 
-            w.agents.push(Agent {
+            let mut ag = Agent {
                 id,
                 parent_id,
                 lineage_id,
@@ -552,7 +594,14 @@ impl StrataWorld {
                 rumor_id,
                 rumor_tone,
                 rumor_strength,
-            });
+                bond_partner_id,
+                bond_kind,
+                bond_strength,
+                role_tag: 0,
+                social_icon: 0,
+            };
+            ag.role_tag = saved_role.unwrap_or_else(|| compute_role_tag(&ag));
+            w.agents.push(ag);
         }
 
         w.sync_render_buffers();

@@ -1,7 +1,10 @@
 //! Zero-copy C-ABI / WebAssembly FFI boundary.
 //! Identical FFI contract works for Browser WASM, Node.js WASM, Unity (C# P/Invoke), and Unreal (C++).
 
-use crate::world::{StrataWorld, AGENT_STRIDE, FOCUS_LEN, STRUCT_STRIDE, TELEMETRY_LEN, TILE_STRIDE};
+use crate::world::{
+    StrataWorld, AGENT_STRIDE, COMPACT_STRUCT_STRIDE, COMPACT_TREE_STRIDE, DRAMA_STRIDE,
+    FOCUS_LEN, STRUCT_STRIDE, TELEMETRY_LEN, TILE_STRIDE,
+};
 
 #[no_mangle]
 pub extern "C" fn world_create(seed: u32, grid_size: u32) -> *mut StrataWorld {
@@ -224,4 +227,49 @@ pub unsafe extern "C" fn world_snapshot_load(ptr: *mut StrataWorld, len: u32) ->
     } else {
         1
     }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_struct_compact_ptr(ptr: *const StrataWorld) -> *const f32 {
+    ptr.as_ref().map(|w| w.struct_compact.as_ptr()).unwrap_or(core::ptr::null())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_struct_compact_count(ptr: *const StrataWorld) -> u32 {
+    ptr.as_ref().map(|w| w.struct_compact_count as u32).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn world_struct_compact_stride() -> u32 {
+    COMPACT_STRUCT_STRIDE as u32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_tree_compact_ptr(ptr: *const StrataWorld) -> *const f32 {
+    ptr.as_ref().map(|w| w.tree_compact.as_ptr()).unwrap_or(core::ptr::null())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_tree_compact_count(ptr: *const StrataWorld) -> u32 {
+    ptr.as_ref().map(|w| w.tree_compact_count as u32).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn world_tree_compact_stride() -> u32 {
+    COMPACT_TREE_STRIDE as u32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_drama_ptr(ptr: *const StrataWorld) -> *const f32 {
+    ptr.as_ref().map(|w| w.drama_packed.as_ptr()).unwrap_or(core::ptr::null())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_drama_count(ptr: *const StrataWorld) -> u32 {
+    ptr.as_ref().map(|w| w.drama_count as u32).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn world_drama_stride() -> u32 {
+    DRAMA_STRIDE as u32
 }

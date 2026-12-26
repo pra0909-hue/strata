@@ -9,9 +9,13 @@ use crate::srp::{EpochCanonicalDeltaNetSrp, SRP_D};
 
 pub const TILE_STRIDE: usize = 8;
 pub const STRUCT_STRIDE: usize = 16;
+pub const COMPACT_STRUCT_STRIDE: usize = 20;
+pub const COMPACT_TREE_STRIDE: usize = 8;
+pub const DRAMA_STRIDE: usize = 5;
+pub const MAX_DRAMA_MARKERS: usize = 24;
 pub const AGENT_STRIDE: usize = 8;
-pub const TELEMETRY_LEN: usize = 34;
-pub const FOCUS_LEN: usize = 57;
+pub const TELEMETRY_LEN: usize = 38;
+pub const FOCUS_LEN: usize = 64;
 pub const EMBED_DIM: usize = 24;
 pub const SIM_SECONDS_PER_YEAR: f64 = 365.0 * 86_400.0;
 
@@ -21,6 +25,23 @@ pub const SIM_SECONDS_PER_YEAR: f64 = 365.0 * 86_400.0;
 pub fn derive_agent_sex(seed: u32, id: u32) -> u8 {
     let h = id.wrapping_mul(2_654_435_761) ^ seed.wrapping_mul(2_246_822_519);
     (((h >> 16) ^ (h >> 8)) & 1) as u8
+}
+
+/// Computes an emergent social/occupational role tag from lived traits and history.
+/// `0=wanderer, 1=mason, 2=bridge_walker, 3=ruin_scavenger, 4=hearth_keeper`
+#[inline]
+pub fn compute_role_tag(ag: &Agent) -> u8 {
+    if ag.dna.g_scar < -0.10 {
+        3
+    } else if ag.structures_built >= 12 {
+        1
+    } else if ag.dna.arch[4] > 0.60 {
+        2
+    } else if ag.rumor_strength > 0.22 || ag.age_years >= 55.0 {
+        4
+    } else {
+        0
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -62,6 +83,11 @@ pub struct Agent {
     pub rumor_id: u16,
     pub rumor_tone: f32,
     pub rumor_strength: f32,
+    pub bond_partner_id: u32,
+    pub bond_kind: u8, // 0=none, 1=kin, 2=craft_mate, 3=hearth_neighbor
+    pub bond_strength: f32,
+    pub role_tag: u8,    // 0=wanderer, 1=mason, 2=bridge_walker, 3=ruin_scavenger, 4=hearth_keeper
+    pub social_icon: u8, // ephemeral: 0=none, 1=rumor, 2=alert, 3=hearth, 4=co_build, 5=rain_shelter
 }
 
 #[derive(Clone, Debug)]
@@ -146,6 +172,19 @@ pub struct StrataWorld {
     rumor_cell_str: Vec<f32>,
     rumor_cell_tone: Vec<f32>,
 
+    // Living woodland ecology (strictly decoupled from mineral f64 mass reservoir!)
+    pub forest: Vec<f32>,
+
+    // Autonomous seasonal weather (0=clear, 1=mist, 2=rain, 3=storm, 4=snow)
+    pub weather_kind: u8,
+    pub weather_intensity: f32,
+    pub(crate) weather_timer: u16,
+
+    // Zero-alloc social encounter scratch buffers
+    cell_rep_id: Vec<u32>,
+    cell_rep_state: Vec<u8>,
+    cell_rep_lineage: Vec<u32>,
+
     // Reusable per-tick scratch occupancy (ZERO allocations per step!)
     pub(crate) occ_scratch: Vec<u16>,
 
@@ -212,6 +251,12 @@ pub struct StrataWorld {
     // Zero-copy GPU-ready packed render buffers (directly mapped into WASM linear memory!)
     pub tile_packed: Vec<f32>,
     pub struct_packed: Vec<f32>,
+    pub struct_compact: Vec<f32>,
+    pub struct_compact_count: usize,
+    pub tree_compact: Vec<f32>,
+    pub tree_compact_count: usize,
+    pub drama_packed: Vec<f32>,
+    pub drama_count: usize,
     pub agent_packed: Vec<f32>,
     pub telemetry_packed: [f64; TELEMETRY_LEN],
     pub inspect_packed: [f64; 16],
@@ -289,6 +334,13 @@ impl StrataWorld {
             rumor_cell_id: vec![0; cells],
             rumor_cell_str: vec![0.0; cells],
             rumor_cell_tone: vec![0.0; cells],
+            forest: vec![0.0; cells],
+            weather_kind: 0,
+            weather_intensity: 0.0,
+            weather_timer: 26,
+            cell_rep_id: vec![0; cells],
+            cell_rep_state: vec![0; cells],
+            cell_rep_lineage: vec![0; cells],
             occ_scratch: vec![0; cells],
             planet_mineral_shift,
             planet_arch_bias,
@@ -332,6 +384,12 @@ impl StrataWorld {
             snapshot_buf: Vec::new(),
             tile_packed: vec![0.0; cells * TILE_STRIDE],
             struct_packed: vec![0.0; cells * STRUCT_STRIDE],
+            struct_compact: vec![0.0; cells * COMPACT_STRUCT_STRIDE],
+            struct_compact_count: 0,
+            tree_compact: vec![0.0; cells * COMPACT_TREE_STRIDE],
+            tree_compact_count: 0,
+            drama_packed: vec![0.0; MAX_DRAMA_MARKERS * DRAMA_STRIDE],
+            drama_count: 0,
             agent_packed: vec![0.0; max_pop * AGENT_STRIDE],
             telemetry_packed: [0.0; TELEMETRY_LEN],
             inspect_packed: [0.0; 16],
@@ -414,6 +472,14 @@ impl StrataWorld {
                 self.fertility[i] = fert as f32;
                 self.soil_matter[i] = 2.0 + h * 1.4 + self.env_rng.range_f64(0.0, 0.35);
                 self.strata_matter[i] = 0.0;
+                // Deterministic natural woodland groves (zero env_rng consumption, separate from mineral matter)
+                let seed_f = (self.seed & 0xFFFF) as f32 * 0.013;
+                let grove_wave = (x as f32 * 0.21 + seed_f).sin() * (y as f32 * 0.19 - seed_f).cos() + 0.5;
+                self.forest[i] = if water <= 0.64 && fert > 0.44 && grove_wave > 0.55 {
+                    ((grove_wave - 0.50) * (fert as f32) * 1.35).clamp(0.0, 0.92)
+                } else {
+                    0.0
+                };
             }
         }
     }
@@ -524,7 +590,15 @@ impl StrataWorld {
                 rumor_id: 0,
                 rumor_tone: 0.0,
                 rumor_strength: 0.0,
+                bond_partner_id: 0,
+                bond_kind: 0,
+                bond_strength: 0.0,
+                role_tag: 0,
+                social_icon: 0,
             });
+            if let Some(last) = self.agents.last_mut() {
+                last.role_tag = compute_role_tag(last);
+            }
         }
     }
 
@@ -880,6 +954,7 @@ impl StrataWorld {
                     continue;
                 }
                 let topo = self.struct_topo[ni];
+                let rain_like = (self.weather_kind == 2 || self.weather_kind == 3) && self.weather_intensity > 0.25;
                 let night_pull = if night > 0.45 && !in_cat {
                     if topo == 1 {
                         1.05 * night
@@ -890,6 +965,10 @@ impl StrataWorld {
                     } else {
                         0.0
                     }
+                } else {
+                    0.0
+                } + if rain_like && !in_cat && alive == 1 {
+                    0.48 * (self.weather_intensity as f64)
                 } else {
                     0.0
                 };
@@ -958,6 +1037,9 @@ impl StrataWorld {
                 if staying_hearth {
                     self.focus_recent_events |= 1 << 11; // resting_hearth
                 }
+                if (self.weather_kind == 2 || self.weather_kind == 3) && self.weather_intensity > 0.30 && alive_n == 1 {
+                    self.focus_recent_events |= 1 << 13; // sheltered_rain
+                }
             }
         }
 
@@ -967,6 +1049,7 @@ impl StrataWorld {
                 self.occ_scratch[ag.y * n + ag.x] = self.occ_scratch[ag.y * n + ag.x].saturating_add(1);
             }
             self.step_rumor_contagion(night, false);
+            self.step_social_bonds(night, false);
         }
 
         // 5. Bridge accumulated real-time seconds seamlessly into macro morphogenesis ticks
@@ -1049,6 +1132,8 @@ impl StrataWorld {
         )
         .clamp(0.06, 0.96);
 
+        self.step_weather();
+
         if self.catastrophe.is_some() {
             self.step_catastrophe();
         } else if self.collapse_cooldown > 0 {
@@ -1066,6 +1151,132 @@ impl StrataWorld {
 
         if self.tick % self.ticks_per_season == 0 {
             self.step_seasonal_layer3_and_evolution();
+        }
+    }
+
+    /// Autonomous seasonal weather state machine (`0=clear, 1=mist, 2=rain, 3=storm, 4=snow`).
+    fn step_weather(&mut self) {
+        if self.weather_timer == 0 {
+            let roll = self.l1_rng.next_f64();
+            let hum = self.l1_humidity;
+            let next = if self.catastrophe.is_some() {
+                if roll < 0.65 { 3 } else { 1 }
+            } else {
+                match self.season {
+                    4 => {
+                        if roll < 0.45 { 4 } else if roll < 0.65 { 1 } else { 0 }
+                    }
+                    1 => {
+                        if roll < (0.36 + hum * 0.10) { 2 }
+                        else if roll < 0.62 { 3 }
+                        else if roll < 0.78 { 1 }
+                        else { 0 }
+                    }
+                    2 => {
+                        if roll < 0.35 { 1 }
+                        else if roll < 0.60 { 2 }
+                        else if roll < 0.72 { 3 }
+                        else { 0 }
+                    }
+                    _ => {
+                        if roll < 0.55 { 0 }
+                        else if roll < 0.75 { 1 }
+                        else if roll < 0.95 { 2 }
+                        else { 3 }
+                    }
+                }
+            };
+            self.weather_kind = next;
+            self.weather_timer = self.l1_rng.range_usize(18, 46) as u16;
+        } else {
+            self.weather_timer -= 1;
+        }
+        let target = match self.weather_kind {
+            0 => 0.0_f32,
+            1 => (0.55 + self.l1_humidity as f32 * 0.30).clamp(0.45, 0.88),
+            2 => (0.60 + self.l1_humidity as f32 * 0.32).clamp(0.50, 0.94),
+            3 => 0.92_f32,
+            4 => 0.76_f32,
+            _ => 0.0_f32,
+        };
+        self.weather_intensity += (target - self.weather_intensity) * 0.15;
+    }
+
+    /// Zero-allocation 2-pass physical social bond formation, emergent roles, and drama icons.
+    fn step_social_bonds(&mut self, night: f64, is_macro: bool) {
+        let n = self.n;
+        let in_cat = self.catastrophe.is_some();
+        let focused_id = self.focused_agent_id;
+        let rain_active = (self.weather_kind == 2 || self.weather_kind == 3) && self.weather_intensity > 0.35;
+        let decay = if is_macro { 0.997_f32 } else { 0.9997_f32 };
+        let rate = if is_macro { 1.0_f32 } else { 0.25_f32 };
+
+        self.cell_rep_id.fill(0);
+        self.cell_rep_state.fill(0);
+        self.cell_rep_lineage.fill(0);
+
+        for ag in &mut self.agents {
+            if ag.bond_strength > 0.0 {
+                ag.bond_strength *= decay;
+                if ag.bond_strength < 0.12 {
+                    ag.bond_partner_id = 0;
+                    ag.bond_kind = 0;
+                    ag.bond_strength = 0.0;
+                }
+            }
+            ag.role_tag = compute_role_tag(ag);
+            let ci = ag.y * n + ag.x;
+            if self.cell_rep_id[ci] == 0 || ag.state == 1 || ag.state == 4 {
+                self.cell_rep_id[ci] = ag.id;
+                self.cell_rep_state[ci] = ag.state;
+                self.cell_rep_lineage[ci] = ag.lineage_id;
+            }
+        }
+
+        for ag in &mut self.agents {
+            let ci = ag.y * n + ag.x;
+            let other_id = self.cell_rep_id[ci];
+            let other_state = self.cell_rep_state[ci];
+            let other_lineage = self.cell_rep_lineage[ci];
+            let topo = self.struct_topo[ci];
+            let occ = self.occ_scratch[ci];
+
+            if other_id != 0 && other_id != ag.id {
+                let (enc_kind, delta) = if other_lineage == ag.lineage_id && ag.lineage_id != 0 {
+                    (1u8, 0.20_f32 * rate)
+                } else if ag.state == 1 && other_state == 1 {
+                    (2u8, 0.22_f32 * rate)
+                } else if ag.state == 4 || topo == 1 || night > 0.5 {
+                    (3u8, 0.16_f32 * rate)
+                } else {
+                    (0u8, 0.0_f32)
+                };
+
+                if enc_kind > 0 && (ag.bond_partner_id == other_id || ag.bond_strength < 0.35) {
+                    let prev_str = ag.bond_strength;
+                    let prev_id = ag.bond_partner_id;
+                    ag.bond_partner_id = other_id;
+                    ag.bond_kind = enc_kind;
+                    ag.bond_strength = (ag.bond_strength + delta).min(1.0);
+                    if focused_id != 0 && ag.id == focused_id && (prev_id != other_id || (prev_str <= 0.5 && ag.bond_strength > 0.5)) {
+                        self.focus_recent_events |= 1 << 12; // bonded_encounter
+                    }
+                }
+            }
+
+            ag.social_icon = if in_cat || ag.state == 3 || ag.state == 2 {
+                2 // alert
+            } else if ag.rumor_strength > 0.22 {
+                1 // rumor
+            } else if ag.state == 1 && occ >= 2 {
+                4 // co_build
+            } else if ag.state == 4 && occ >= 2 {
+                3 // hearth_gather
+            } else if rain_active && self.struct_alive[ci] != 0 {
+                5 // rain_shelter
+            } else {
+                0
+            };
         }
     }
 
@@ -1280,6 +1491,7 @@ impl StrataWorld {
                     0.0
                 };
 
+                let rain_like = (self.weather_kind == 2 || self.weather_kind == 3) && self.weather_intensity > 0.25;
                 let night_pull = if night > 0.45 && !in_cat {
                     if topo == 1 {
                         0.75 * night
@@ -1288,6 +1500,10 @@ impl StrataWorld {
                     } else {
                         0.0
                     }
+                } else {
+                    0.0
+                } + if rain_like && !in_cat && alive == 1 {
+                    0.48 * (self.weather_intensity as f64)
                 } else {
                     0.0
                 };
@@ -1406,6 +1622,9 @@ impl StrataWorld {
                 if topo_here == 2 { self.focus_recent_events |= 1 << 3; }
                 if topo_here == 3 { self.focus_recent_events |= 1 << 4; }
                 if resting_hearth { self.focus_recent_events |= 1 << 11; }
+                if (self.weather_kind == 2 || self.weather_kind == 3) && self.weather_intensity > 0.30 && alive == 1 {
+                    self.focus_recent_events |= 1 << 13; // sheltered_rain
+                }
             }
             let cleanliness = (1.0 - (self.shared_scar[new_idx] as f64) * 1.30).max(0.08);
             let fert = self.fertility[new_idx] as f64;
@@ -1497,8 +1716,9 @@ impl StrataWorld {
             }
         }
 
-        // Physical proximity rumor contagion across co-located & adjacent citizens
+        // Physical proximity rumor contagion & social bond formation across citizens
         self.step_rumor_contagion(night, true);
+        self.step_social_bonds(night, true);
     }
 
     /// P42 Atomic Check-Before-Mutate Conserved Matter Deposition (exact f64 conservation).
@@ -1540,6 +1760,7 @@ impl StrataWorld {
         }
 
         if self.struct_alive[ci] == 0 {
+            self.forest[ci] = 0.0; // Clear woodland timber when placing foundation
             self.struct_alive[ci] = 1;
             self.struct_mass[ci] = drawn;
             self.struct_energy[ci] = 0.55;
@@ -1578,6 +1799,16 @@ impl StrataWorld {
         let n_dirs: [(isize, isize, u8, u8); 4] = [(1, 0, 1, 2), (-1, 0, 2, 1), (0, 1, 4, 8), (0, -1, 8, 4)];
         let hum_shift = (self.l1_humidity as f32 - 0.5) * 0.16;
         let in_cat = self.catastrophe.is_some();
+        let w_kind = self.weather_kind;
+        let w_int = self.weather_intensity;
+        let rain_wash = if w_kind == 2 || w_kind == 3 { 1.0 - 0.004 * w_int } else { 1.0 };
+        let rain_fert = if w_kind == 2 || w_kind == 3 { 0.004 * w_int } else { 0.0 };
+        let forest_growth = match w_kind {
+            2 | 3 => 0.008,
+            1 => 0.004,
+            4 => 0.001,
+            _ => 0.002,
+        };
 
         let mut total_stress = 0.0f64;
         let mut struct_count = 0usize;
@@ -1601,22 +1832,26 @@ impl StrataWorld {
                 } else {
                     0.992
                 };
-                self.shared_scar[i] *= scar_dec;
+                self.shared_scar[i] *= scar_dec * rain_wash;
                 self.tile_rumor[i] *= 0.988;
 
                 let base_fert = (0.26 + self.water[i] * 0.60 + hum_shift).min(1.0);
-                self.fertility[i] += (base_fert - self.fertility[i]) * 0.014;
+                self.fertility[i] = (self.fertility[i] + (base_fert - self.fertility[i]) * 0.014 + rain_fert).min(1.0);
 
                 if alive == 0 {
                     // v0.3 Enclosed Courtyard Topology: empty land cell surrounded by 3-4 structures becomes a Sanctuary Plaza!
                     if self.water[i] <= 0.68 {
                         let mut wall_n = 0u8;
+                        let mut forest_nb = false;
                         for &(dx, dy, _, _) in &n_dirs {
                             let nx_i = x as isize + dx;
                             let ny_i = y as isize + dy;
                             if nx_i >= 0 && ny_i >= 0 && nx_i < n as isize && ny_i < n as isize {
-                                if self.struct_alive[(ny_i as usize) * n + (nx_i as usize)] != 0 {
+                                let ni = (ny_i as usize) * n + (nx_i as usize);
+                                if self.struct_alive[ni] != 0 {
                                     wall_n += 1;
+                                } else if self.forest[ni] > 0.45 {
+                                    forest_nb = true;
                                 }
                             }
                         }
@@ -1628,8 +1863,24 @@ impl StrataWorld {
                         } else {
                             self.struct_topo[i] = 0;
                         }
+
+                        // Living woodland ecology (decoupled from mineral f64 mass reservoir!)
+                        if self.water[i] <= 0.65 {
+                            if self.trails[i] > 0.45 {
+                                self.forest[i] *= 0.965;
+                            } else if self.shared_scar[i] < 0.38 {
+                                let seed_boost = if forest_nb { 0.003 } else { 0.0 };
+                                let cap = if self.struct_topo[i] == 1 { 0.42 } else { 1.0 };
+                                self.forest[i] = (self.forest[i] + (forest_growth * self.fertility[i] + seed_boost)).min(cap);
+                            } else {
+                                self.forest[i] *= 0.985;
+                            }
+                        } else {
+                            self.forest[i] = 0.0;
+                        }
                     } else {
                         self.struct_topo[i] = 0;
+                        self.forest[i] = 0.0;
                     }
                     continue;
                 }
@@ -1759,6 +2010,7 @@ impl StrataWorld {
                             let bud_mass = (self.struct_mass[i] * 0.42).min(0.22);
                             self.struct_mass[i] -= bud_mass;
                             self.struct_energy[i] *= 0.62;
+                            self.forest[ti] = 0.0;
                             self.struct_alive[ti] = if can_bridge { 2 } else { 1 };
                             self.struct_topo[ti] = if can_bridge { 2 } else { 0 };
                             self.struct_mass[ti] = bud_mass;
@@ -1905,6 +2157,7 @@ impl StrataWorld {
                     let i = y * n + x;
                     let intensity = (1.0 - d / (radius + 1.2)).max(0.0);
                     self.shared_scar[i] = (self.shared_scar[i] + (intensity as f32) * 0.28).min(1.0);
+                    self.forest[i] *= 0.65;
                     if self.struct_alive[i] != 0 {
                         let shatter = intensity * (0.20 + (self.struct_b[i] as f64) * 0.42 - (self.struct_r[i] as f64) * 0.16);
                         let drop_m = self.struct_mass[i].min(shatter.max(0.04));
@@ -2066,7 +2319,17 @@ impl StrataWorld {
                     rumor_id: child_rumor_id,
                     rumor_tone: child_rumor_tone,
                     rumor_strength: child_rumor_str,
+                    bond_partner_id: ag.id,
+                    bond_kind: 1,
+                    bond_strength: 0.78,
+                    role_tag: 0,
+                    social_icon: 0,
                 });
+                if ag.bond_strength < 0.45 {
+                    ag.bond_partner_id = id;
+                    ag.bond_kind = 1;
+                    ag.bond_strength = 0.72;
+                }
                 slots -= 1;
             }
         }
@@ -2091,6 +2354,7 @@ impl StrataWorld {
             let id = self.next_agent_id;
             self.next_agent_id += 1;
             let sex = derive_agent_sex(self.seed, id);
+            let init_role = if dna.g_scar < -0.10 { 3 } else if dna.arch[4] > 0.60 { 2 } else { 0 };
             survivors.push(Agent {
                 id,
                 parent_id: p_id,
@@ -2116,6 +2380,11 @@ impl StrataWorld {
                 rumor_id: r_id,
                 rumor_tone: r_tone,
                 rumor_strength: r_str,
+                bond_partner_id: p_id,
+                bond_kind: if p_id != 0 { 1 } else { 0 },
+                bond_strength: if p_id != 0 { 0.42 } else { 0.0 },
+                role_tag: init_role,
+                social_icon: 0,
             });
         }
         self.agents = survivors;
@@ -2314,23 +2583,40 @@ impl StrataWorld {
         let mut megastructure_count = 0usize;
         let mut dialect_sum = 0.0f64;
         let mut dialect_sq = 0.0f64;
+        let mut s_c_count = 0usize;
+        let mut t_c_count = 0usize;
+        let mut forest_tiles = 0usize;
+        let snow_mix = if self.weather_kind == 4 {
+            self.weather_intensity.clamp(0.0, 1.0)
+        } else if self.season == 4 {
+            0.35
+        } else {
+            0.0
+        };
+        let n = self.n;
 
         self.occ_scratch.fill(0);
         for ag in &self.agents {
-            let ci = ag.y * self.n + ag.x;
+            let ci = ag.y * n + ag.x;
             if ci < self.cells {
                 self.occ_scratch[ci] = self.occ_scratch[ci].saturating_add(1);
             }
         }
 
         for i in 0..self.cells {
+            let gx = (i % n) as f32;
+            let gz = (i / n) as f32;
+            let elev = self.elevation[i];
+            let water = self.water[i];
+            let strata = self.strata_matter[i] as f32;
+
             let t_off = i * TILE_STRIDE;
-            self.tile_packed[t_off] = self.elevation[i];
-            self.tile_packed[t_off + 1] = self.water[i];
+            self.tile_packed[t_off] = elev;
+            self.tile_packed[t_off + 1] = water;
             self.tile_packed[t_off + 2] = self.fertility[i];
             self.tile_packed[t_off + 3] = self.trails[i];
             self.tile_packed[t_off + 4] = self.shared_scar[i];
-            self.tile_packed[t_off + 5] = self.strata_matter[i] as f32;
+            self.tile_packed[t_off + 5] = strata;
             self.tile_packed[t_off + 6] = self.karma_scent[i];
             self.tile_packed[t_off + 7] = self.karma_fear[i];
 
@@ -2352,17 +2638,17 @@ impl StrataWorld {
                 } else if topo == 3 {
                     megastructure_count += 1;
                 }
-                self.struct_packed[s_off] = self.struct_mass[i] as f32;
-                self.struct_packed[s_off + 1] = self.struct_v[i];
-                self.struct_packed[s_off + 2] = self.struct_p[i];
-                self.struct_packed[s_off + 3] = self.struct_m[i];
-                self.struct_packed[s_off + 4] = self.struct_r[i];
-                self.struct_packed[s_off + 5] = self.struct_c[i];
-                self.struct_packed[s_off + 6] = self.struct_b[i];
-                self.struct_packed[s_off + 7] = self.struct_energy[i];
-                self.struct_packed[s_off + 8] = self.struct_g_scar[i];
-                self.struct_packed[s_off + 9] = self.struct_bonds[i] as f32;
-                self.struct_packed[s_off + 10] = self.struct_bond_mask[i] as f32;
+                let mass_f = self.struct_mass[i] as f32;
+                let sv = self.struct_v[i];
+                let sp = self.struct_p[i];
+                let sm = self.struct_m[i];
+                let sr = self.struct_r[i];
+                let sc = self.struct_c[i];
+                let sb = self.struct_b[i];
+                let s_en = self.struct_energy[i];
+                let s_gs = self.struct_g_scar[i];
+                let s_bd = self.struct_bonds[i] as f32;
+                let s_bm = self.struct_bond_mask[i] as f32;
                 // Encoded topology code for GPU shader: 0=normal, 1=bridge, 2=corridor, 3=megastructure
                 let gpu_code = if alive == 2 {
                     1.0
@@ -2373,11 +2659,50 @@ impl StrataWorld {
                 } else {
                     0.0
                 };
+                let s_dial = self.struct_dialect[i];
+                let t_rum = self.tile_rumor[i];
+                let patina = (self.year.saturating_sub(self.struct_gen[i]) as f32 / 25.0).min(1.0);
+
+                self.struct_packed[s_off] = mass_f;
+                self.struct_packed[s_off + 1] = sv;
+                self.struct_packed[s_off + 2] = sp;
+                self.struct_packed[s_off + 3] = sm;
+                self.struct_packed[s_off + 4] = sr;
+                self.struct_packed[s_off + 5] = sc;
+                self.struct_packed[s_off + 6] = sb;
+                self.struct_packed[s_off + 7] = s_en;
+                self.struct_packed[s_off + 8] = s_gs;
+                self.struct_packed[s_off + 9] = s_bd;
+                self.struct_packed[s_off + 10] = s_bm;
                 self.struct_packed[s_off + 11] = gpu_code;
-                self.struct_packed[s_off + 12] = self.struct_dialect[i];
-                self.struct_packed[s_off + 13] = self.tile_rumor[i];
+                self.struct_packed[s_off + 12] = s_dial;
+                self.struct_packed[s_off + 13] = t_rum;
                 self.struct_packed[s_off + 14] = occ_heat;
-                self.struct_packed[s_off + 15] = (self.year.saturating_sub(self.struct_gen[i]) as f32 / 25.0).min(1.0);
+                self.struct_packed[s_off + 15] = patina;
+
+                // Compact active-only instance buffer for 3-4x faster WebGL2 instanced rendering
+                let c_off = s_c_count * COMPACT_STRUCT_STRIDE;
+                self.struct_compact[c_off] = gx;
+                self.struct_compact[c_off + 1] = gz;
+                self.struct_compact[c_off + 2] = elev;
+                self.struct_compact[c_off + 3] = water;
+                self.struct_compact[c_off + 4] = strata;
+                self.struct_compact[c_off + 5] = mass_f;
+                self.struct_compact[c_off + 6] = sv;
+                self.struct_compact[c_off + 7] = sp;
+                self.struct_compact[c_off + 8] = sm;
+                self.struct_compact[c_off + 9] = sr;
+                self.struct_compact[c_off + 10] = sc;
+                self.struct_compact[c_off + 11] = sb;
+                self.struct_compact[c_off + 12] = s_gs;
+                self.struct_compact[c_off + 13] = s_bd;
+                self.struct_compact[c_off + 14] = s_bm;
+                self.struct_compact[c_off + 15] = gpu_code;
+                self.struct_compact[c_off + 16] = s_dial;
+                self.struct_compact[c_off + 17] = t_rum;
+                self.struct_compact[c_off + 18] = occ_heat;
+                self.struct_compact[c_off + 19] = patina;
+                s_c_count += 1;
             } else {
                 self.struct_packed[s_off] = 0.0;
                 if topo == 1 {
@@ -2390,8 +2715,30 @@ impl StrataWorld {
                 self.struct_packed[s_off + 13] = self.tile_rumor[i];
                 self.struct_packed[s_off + 14] = occ_heat;
                 self.struct_packed[s_off + 15] = 0.0;
+
+                // Compact woodland tree buffer (empty dry fertile tiles with mature forest canopy)
+                let f_den = self.forest[i];
+                if water <= 0.68 && f_den >= 0.28 {
+                    forest_tiles += 1;
+                    if topo != 1 || f_den >= 0.38 {
+                        let t_c_off = t_c_count * COMPACT_TREE_STRIDE;
+                        let strata_lift = (strata * 0.55).min(1.8);
+                        let seed_hash = (((i as u32).wrapping_mul(2_654_435_761) ^ self.seed) & 0xFFFF) as f32 / 65535.0;
+                        self.tree_compact[t_c_off] = gx;
+                        self.tree_compact[t_c_off + 1] = gz;
+                        self.tree_compact[t_c_off + 2] = elev * 5.2 + strata_lift;
+                        self.tree_compact[t_c_off + 3] = f_den;
+                        self.tree_compact[t_c_off + 4] = (gx / (n as f32) - 0.5) * 1.6;
+                        self.tree_compact[t_c_off + 5] = seed_hash;
+                        self.tree_compact[t_c_off + 6] = (1.0 - self.shared_scar[i] * 1.6).clamp(0.15, 1.0);
+                        self.tree_compact[t_c_off + 7] = snow_mix;
+                        t_c_count += 1;
+                    }
+                }
             }
         }
+        self.struct_compact_count = s_c_count;
+        self.tree_compact_count = t_c_count;
 
         if struct_count > 1 {
             let dm = dialect_sum / (struct_count as f64);
@@ -2406,12 +2753,19 @@ impl StrataWorld {
         let mut mid_c = 0u32;
         let mut neg_c = 0u32;
         let mut live_carriers = 0u32;
+        let mut bonded_citizens = 0u32;
 
         let focused_id = self.focused_agent_id;
-        let n = self.n;
+        let mut focused_xy: Option<(usize, usize)> = None;
         for (idx, ag) in self.agents.iter().enumerate() {
             if ag.rumor_strength > 0.10 {
                 live_carriers += 1;
+            }
+            if ag.bond_partner_id != 0 && ag.bond_strength > 0.15 {
+                bonded_citizens += 1;
+            }
+            if focused_id != 0 && ag.id == focused_id {
+                focused_xy = Some((ag.x, ag.y));
             }
             let a_off = idx * AGENT_STRIDE;
             if a_off + AGENT_STRIDE <= self.agent_packed.len() {
@@ -2447,6 +2801,58 @@ impl StrataWorld {
         if live_carriers > self.active_rumor_peak_carriers {
             self.active_rumor_peak_carriers = live_carriers;
         }
+
+        // Pack up to MAX_DRAMA_MARKERS spatially separated non-verbal social drama indicators
+        let mut d_count = 0usize;
+        let mut picked_xy = [(0usize, 0usize); MAX_DRAMA_MARKERS];
+        let push_drama = |ag: &Agent,
+                          drama_packed: &mut [f32],
+                          d_count: &mut usize,
+                          picked_xy: &mut [(usize, usize); MAX_DRAMA_MARKERS]| {
+            if *d_count >= MAX_DRAMA_MARKERS || ag.social_icon == 0 {
+                return;
+            }
+            for &(px, py) in &picked_xy[..*d_count] {
+                if px.abs_diff(ag.x) + py.abs_diff(ag.y) < 8 {
+                    return;
+                }
+            }
+            let ci = ag.y * n + ag.x;
+            let water = self.water[ci];
+            let strata_lift = if water <= 0.68 { (self.strata_matter[ci] as f32 * 0.55).min(1.8) } else { 0.0 };
+            let world_y = self.elevation[ci] * 5.2 + strata_lift + if self.struct_alive[ci] == 2 { 1.45 } else { 0.72 };
+            let o = *d_count * DRAMA_STRIDE;
+            drama_packed[o] = ag.fx;
+            drama_packed[o + 1] = ag.fy;
+            drama_packed[o + 2] = world_y;
+            drama_packed[o + 3] = ag.social_icon as f32;
+            drama_packed[o + 4] = ag.id as f32;
+            picked_xy[*d_count] = (ag.x, ag.y);
+            *d_count += 1;
+        };
+        if let Some((fx, fy)) = focused_xy {
+            for ag in &self.agents {
+                if ag.social_icon != 0 && ag.x.abs_diff(fx) + ag.y.abs_diff(fy) <= 24 {
+                    push_drama(ag, &mut self.drama_packed, &mut d_count, &mut picked_xy);
+                }
+            }
+        }
+        // Pass for high-priority icons (alert/rumor) then remaining social drama
+        for &prio in &[2u8, 1u8, 4u8, 3u8, 5u8] {
+            if d_count >= MAX_DRAMA_MARKERS {
+                break;
+            }
+            for ag in &self.agents {
+                if ag.social_icon == prio {
+                    push_drama(ag, &mut self.drama_packed, &mut d_count, &mut picked_xy);
+                    if d_count >= MAX_DRAMA_MARKERS {
+                        break;
+                    }
+                }
+            }
+        }
+        self.drama_count = d_count;
+
         let na = (self.agents.len().max(1)) as f64;
         let g_mean = g_sum / na;
         let g_std = (g_sq / na - g_mean * g_mean).max(0.0).sqrt();
@@ -2498,6 +2904,10 @@ impl StrataWorld {
             self.active_rumor_gen_span as f64,
             self.dialect_divergence as f64,
             self.night_factor(),
+            self.weather_kind as f64,
+            self.weather_intensity as f64,
+            forest_tiles as f64,
+            bonded_citizens as f64,
         ];
 
         self.sync_focus_packed();
@@ -2510,6 +2920,8 @@ impl StrataWorld {
         self.focus_packed[46] = self.day_seconds;
         self.focus_packed[53] = self.active_rumor_carriers as f64;
         self.focus_packed[54] = self.night_factor();
+        self.focus_packed[60] = -1.0;
+        self.focus_packed[61] = -1.0;
         if self.focused_agent_id == 0 {
             return;
         }
@@ -2533,6 +2945,7 @@ impl StrataWorld {
         let mut near_struct = 0u32;
         let mut near_people = 0u32;
         let mut near_rumor_carriers = 0u32;
+        let mut near_forest = 0u32;
 
         let r: isize = 2;
         for dy in -r..=r {
@@ -2551,12 +2964,19 @@ impl StrataWorld {
                     if al == 2 { near_bridge += 1; }
                     if tp == 2 { near_corridor += 1; }
                     if tp == 3 { near_mega += 1; }
-                } else if tp == 1 {
-                    near_courtyard += 1;
+                } else {
+                    if tp == 1 { near_courtyard += 1; }
+                    if self.forest[ni] >= 0.28 { near_forest += 1; }
                 }
             }
         }
+        let mut partner_age = -1.0_f64;
+        let mut partner_sex = -1.0_f64;
         for other in &self.agents {
+            if other.id == ag.bond_partner_id && ag.bond_partner_id != 0 {
+                partner_age = other.age_years as f64;
+                partner_sex = other.sex as f64;
+            }
             if other.id != ag.id && other.x.abs_diff(ag.x) <= 3 && other.y.abs_diff(ag.y) <= 3 {
                 near_people += 1;
                 if other.rumor_strength > 0.10 {
@@ -2636,5 +3056,12 @@ impl StrataWorld {
         self.focus_packed[54] = self.night_factor();
         self.focus_packed[55] = near_rumor_carriers as f64;
         self.focus_packed[56] = ag.sex as f64;
+        self.focus_packed[57] = ag.bond_partner_id as f64;
+        self.focus_packed[58] = ag.bond_kind as f64;
+        self.focus_packed[59] = ag.bond_strength as f64;
+        self.focus_packed[60] = partner_age;
+        self.focus_packed[61] = partner_sex;
+        self.focus_packed[62] = near_forest as f64;
+        self.focus_packed[63] = ag.role_tag as f64;
     }
 }
