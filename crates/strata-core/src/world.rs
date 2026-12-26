@@ -10,7 +10,7 @@ use crate::srp::{EpochCanonicalDeltaNetSrp, SRP_D};
 pub const TILE_STRIDE: usize = 8;
 pub const STRUCT_STRIDE: usize = 12;
 pub const AGENT_STRIDE: usize = 4;
-pub const TELEMETRY_LEN: usize = 24;
+pub const TELEMETRY_LEN: usize = 28;
 pub const EMBED_DIM: usize = 24;
 
 #[derive(Clone, Debug)]
@@ -96,8 +96,9 @@ pub struct StrataWorld {
     pub karma_scent: Vec<f32>,
     pub karma_fear: Vec<f32>,
 
-    // Structure SoA (Biomaker-CA + Flow-Lenia Parameter Embedding)
+    // Structure SoA (Biomaker-CA + Flow-Lenia Parameter Embedding + v0.3 Spatial Topology)
     pub struct_alive: Vec<u8>, // 0 = empty, 1 = normal, 2 = bridge
+    pub struct_topo: Vec<u8>,  // v0.3 emergent topology: 0=none, 1=courtyard(empty enclosed), 2=corridor(linear spine), 3=megastructure(4-buttressed deep-strata spire)
     pub struct_mass: Vec<f64>,
     pub struct_energy: Vec<f32>,
     pub struct_v: Vec<f32>,
@@ -205,6 +206,7 @@ impl StrataWorld {
             karma_scent: vec![0.0; cells],
             karma_fear: vec![0.0; cells],
             struct_alive: vec![0; cells],
+            struct_topo: vec![0; cells],
             struct_mass: vec![0.0; cells],
             struct_energy: vec![0.0; cells],
             struct_v: vec![0.0; cells],
@@ -625,10 +627,12 @@ impl StrataWorld {
                     continue;
                 }
 
+                let topo = self.struct_topo[ni];
                 let cap = if alive != 0 {
-                    2.0 + (self.struct_v[ni] * 2.5 + self.struct_p[ni] * 2.5 + (self.struct_bonds[ni] as f32) * 0.6).round() as f64
+                    let base = 2.0 + (self.struct_v[ni] * 2.5 + self.struct_p[ni] * 2.5 + (self.struct_bonds[ni] as f32) * 0.6).round() as f64;
+                    if topo == 3 { base * 2.2 } else { base }
                 } else {
-                    2.0
+                    if topo == 1 { 5.0 } else { 2.0 } // Enclosed courtyards act as spacious plazas!
                 };
                 let occ_n = self.occ_scratch[ni] as f64;
                 let crowd_pen = (occ_n - cap).max(0.0) * (1.0 - crowd_pref * 0.42);
@@ -641,7 +645,10 @@ impl StrataWorld {
                 let st_bonus = if alive != 0 {
                     (self.struct_p[ni] as f64) * 0.28
                         + (self.struct_r[ni] as f64) * rho_stick * 0.45
-                        + if alive == 2 { 0.65 } else { 0.0 }
+                        + if alive == 2 { 0.72 } else { 0.0 }
+                        + if topo == 2 { 0.48 } else if topo == 3 { 0.55 } else { 0.0 }
+                } else if topo == 1 {
+                    0.62 // Enclosed courtyard sanctuary attraction
                 } else {
                     0.0
                 };
@@ -700,9 +707,21 @@ impl StrataWorld {
                 }
             }
 
-            let nx = (ax as isize + dirs[chosen].0) as usize;
-            let ny = (ay as isize + dirs[chosen].1) as usize;
+            let mut nx = (ax as isize + dirs[chosen].0) as usize;
+            let mut ny = (ay as isize + dirs[chosen].1) as usize;
             let moved = nx != ax || ny != ay;
+            // v0.3 Express Corridor Topology: linear spine (topo==2) enables 2-tile rapid transit!
+            if moved && self.struct_topo[ny * n + nx] == 2 {
+                let nx2 = nx as isize + dirs[chosen].0;
+                let ny2 = ny as isize + dirs[chosen].1;
+                if nx2 >= 0 && ny2 >= 0 && nx2 < n as isize && ny2 < n as isize {
+                    let i2 = (ny2 as usize) * n + (nx2 as usize);
+                    if self.water[i2] <= 0.68 || self.struct_alive[i2] != 0 {
+                        nx = nx2 as usize;
+                        ny = ny2 as usize;
+                    }
+                }
+            }
             let new_idx = ny * n + nx;
             if moved {
                 self.occ_scratch[cur_idx] = self.occ_scratch[cur_idx].saturating_sub(1);
@@ -721,21 +740,30 @@ impl StrataWorld {
 
             // Smooth continuous simplex ecological metabolism (zero hardcoded species classes!)
             let alive = self.struct_alive[new_idx];
+            let topo_here = self.struct_topo[new_idx];
             let cleanliness = (1.0 - (self.shared_scar[new_idx] as f64) * 1.30).max(0.08);
             let fert = self.fertility[new_idx] as f64;
             let st_fert = if alive != 0 {
                 (self.struct_m[new_idx] as f64) * 0.056 + (self.struct_p[new_idx] as f64) * 0.028
+            } else if topo_here == 1 {
+                0.040 // Courtyard oasis bonus
             } else {
                 0.0
             };
             let fert_harvest = w_fert * (fert * 0.118 + st_fert) * cleanliness;
 
             let strata_avail = (self.strata_matter[new_idx] * 0.90 + (self.shared_scar[new_idx] as f64) * 0.75).min(1.8);
-            let st_r = if alive != 0 { (self.struct_r[new_idx] as f64) * 0.044 } else { 0.0 };
+            let st_r = if alive != 0 {
+                (self.struct_r[new_idx] as f64) * if topo_here == 3 { 0.068 } else { 0.044 }
+            } else {
+                0.0
+            };
             let strata_harvest = w_strata * (strata_avail * 0.095 + fert * 0.032 + st_r);
 
             let st_c = if alive != 0 {
-                (self.struct_c[new_idx] as f64) * 0.055 + if alive == 2 { 0.042 } else { 0.0 }
+                (self.struct_c[new_idx] as f64) * 0.055
+                    + if alive == 2 { 0.045 } else { 0.0 }
+                    + if topo_here == 2 { 0.038 } else { 0.0 }
             } else {
                 0.0
             };
@@ -765,9 +793,15 @@ impl StrataWorld {
                 ag.energy
             };
 
-            let build_chance = (0.030 + (new_energy - 0.50).max(0.0) * 0.08) * (1.0 + (zeit[0] as f64) * 0.18);
+            // v0.3 Organic Street & Courtyard Preservation:
+            // Well-worn thoroughfares (trails > 0.56) and Enclosed Courtyards (topo == 1) resist being paved over!
+            let is_preserved_open = alive == 0
+                && (topo_here == 1 || (self.trails[new_idx] > 0.56 && self.agents[a_idx].dna.arch[4] < 0.72));
+
+            let build_chance = (0.024 + (new_energy - 0.52).max(0.0) * 0.07) * (1.0 + (zeit[0] as f64) * 0.18);
             if !in_cat
-                && new_energy > 0.50
+                && !is_preserved_open
+                && new_energy > 0.52
                 && self.water[new_idx] < 0.68
                 && self.agent_rng.next_f64() < build_chance
             {
@@ -777,7 +811,7 @@ impl StrataWorld {
                 };
                 if self.deposit_conserved_morphogenesis(new_idx, arch, g_sc, gen_id, gt, zeit) {
                     let ag = &mut self.agents[a_idx];
-                    ag.energy -= 0.13;
+                    ag.energy -= 0.14;
                     ag.state = 1;
                     self.season_build_count = self.season_build_count.saturating_add(1);
                 }
@@ -888,6 +922,29 @@ impl StrataWorld {
                 self.fertility[i] += (base_fert - self.fertility[i]) * 0.014;
 
                 if alive == 0 {
+                    // v0.3 Enclosed Courtyard Topology: empty land cell surrounded by 3-4 structures becomes a Sanctuary Plaza!
+                    if self.water[i] <= 0.68 {
+                        let mut wall_n = 0u8;
+                        for &(dx, dy, _, _) in &n_dirs {
+                            let nx_i = x as isize + dx;
+                            let ny_i = y as isize + dy;
+                            if nx_i >= 0 && ny_i >= 0 && nx_i < n as isize && ny_i < n as isize {
+                                if self.struct_alive[(ny_i as usize) * n + (nx_i as usize)] != 0 {
+                                    wall_n += 1;
+                                }
+                            }
+                        }
+                        if wall_n >= 3 {
+                            self.struct_topo[i] = 1; // Enclosed Courtyard!
+                            // Microclimate sanctuary law: actively cleanses scars & nurtures oasis fertility!
+                            self.shared_scar[i] *= 0.94;
+                            self.fertility[i] = (self.fertility[i] + 0.008).min(1.0);
+                        } else {
+                            self.struct_topo[i] = 0;
+                        }
+                    } else {
+                        self.struct_topo[i] = 0;
+                    }
                     continue;
                 }
                 struct_count += 1;
@@ -920,9 +977,11 @@ impl StrataWorld {
                                 land_anchor = true;
                             }
 
-                            // Vascular energy piping
+                            // v0.3 Express Corridor accelerates vascular energy piping 2.6x!
+                            let pipe_boost = if self.struct_topo[i] == 2 || self.struct_topo[ni] == 2 { 2.6 } else { 1.0 };
                             let e_diff = (self.struct_energy[i] - self.struct_energy[ni])
-                                * (0.04 + 0.08 * sc.min(self.struct_c[ni]));
+                                * (0.04 + 0.08 * sc.min(self.struct_c[ni]))
+                                * pipe_boost;
                             if e_diff.abs() > 0.001 {
                                 self.struct_energy[i] -= e_diff;
                                 self.struct_energy[ni] += e_diff;
@@ -940,10 +999,36 @@ impl StrataWorld {
                 self.struct_bonds[i] = bonds;
                 self.struct_bond_mask[i] = mask;
 
-                // Structure autonomous metabolism
-                if sm > 0.35 {
-                    let harvest_e = sm * self.fertility[i] * 0.032;
-                    self.struct_energy[i] = (self.struct_energy[i] + harvest_e).min(1.6);
+                // v0.3 Spatial Topology Phase Transition (purely emergent from local geometry!)
+                // - topo 2: Linear Express Corridor (straight E-W mask==3 or N-S mask==12 spine, or bridge)
+                // - topo 3: Vertical Megastructure Spire (4-way buttressed core on deep strata/high mass & verticality)
+                let prev_topo = self.struct_topo[i];
+                let is_linear_spine = (mask == 3 || mask == 12) && sc > 0.46;
+                let is_megastructure = alive == 1
+                    && bonds == 4
+                    && sv > 0.46
+                    && (self.struct_mass[i] > 0.62 || self.strata_matter[i] > 0.28);
+                let new_topo = if is_megastructure {
+                    3
+                } else if is_linear_spine || alive == 2 {
+                    2
+                } else {
+                    0
+                };
+                self.struct_topo[i] = new_topo;
+
+                // Structural Phase Collapse Feedback: if a Megastructure loses a buttress, it sheds stress!
+                if prev_topo == 3 && new_topo != 3 {
+                    self.shared_scar[i] = (self.shared_scar[i] + 0.14).min(1.0);
+                    let shed = self.struct_mass[i] * 0.18;
+                    self.struct_mass[i] -= shed;
+                    self.strata_matter[i] += shed;
+                }
+
+                // Structure autonomous metabolism (Megastructures act as deep condensers!)
+                if sm > 0.35 || new_topo == 3 {
+                    let harvest_e = (sm + if new_topo == 3 { 0.22 } else { 0.0 }) * self.fertility[i] * 0.032;
+                    self.struct_energy[i] = (self.struct_energy[i] + harvest_e).min(1.8);
                     if sm > 0.50 {
                         let emit = (sm - 0.46) * 0.0085;
                         self.shared_scar[i] = (self.shared_scar[i] + emit).min(1.0);
@@ -951,12 +1036,12 @@ impl StrataWorld {
                     }
                 }
 
-                // Biomaker-CA cellular budding & cantilevered river bridging (100% mass-conserving!)
+                // Biomaker-CA cellular budding & cantilevered river bridging (respects Courtyards & Roads!)
                 if !in_cat
-                    && self.struct_energy[i] > 0.46
-                    && self.struct_mass[i] > 0.34
+                    && self.struct_energy[i] > 0.48
+                    && self.struct_mass[i] > 0.36
                     && (sc > 0.42 || sv > 0.50)
-                    && self.env_rng.next_f64() < 0.042 * (0.4 + sc as f64)
+                    && self.env_rng.next_f64() < 0.034 * (0.4 + sc as f64)
                 {
                     let mut dir_idx = self.env_rng.range_usize(0, 4);
                     if sc > 0.48 && land_anchor {
@@ -979,11 +1064,15 @@ impl StrataWorld {
                         let ti = (ty_i as usize) * n + (tx_i as usize);
                         let is_water = self.water[ti] > 0.68;
                         let can_bridge = is_water && sc > 0.44 && land_anchor;
-                        if self.struct_alive[ti] == 0 && (!is_water || can_bridge) {
+                        // Preserve Courtyards (topo==1) & High-Traffic Streets (trails > 0.54) from being smothered!
+                        let blocked_by_open_space = !is_water
+                            && (self.struct_topo[ti] == 1 || (self.trails[ti] > 0.54 && sc < 0.72));
+                        if self.struct_alive[ti] == 0 && !blocked_by_open_space && (!is_water || can_bridge) {
                             let bud_mass = (self.struct_mass[i] * 0.42).min(0.22);
                             self.struct_mass[i] -= bud_mass;
                             self.struct_energy[i] *= 0.62;
                             self.struct_alive[ti] = if can_bridge { 2 } else { 1 };
+                            self.struct_topo[ti] = if can_bridge { 2 } else { 0 };
                             self.struct_mass[ti] = bud_mass;
                             self.struct_energy[ti] = 0.42;
                             let bv = (sv + (self.evo_rng.gauss() * 0.05) as f32 - if can_bridge { 0.25 } else { 0.0 }).clamp(0.04, 0.98);
@@ -1024,6 +1113,7 @@ impl StrataWorld {
 
                 let local_stress = (sb as f64) * 0.45
                     + (sv as f64) * 0.26 * buttress
+                    + if new_topo == 3 { 0.24 } else { 0.0 }
                     + (self.shared_scar[i] as f64) * 0.52
                     + if self.occ_scratch[i] > 3 { 0.26 } else { 0.0 };
                 total_stress += local_stress;
@@ -1404,7 +1494,9 @@ impl StrataWorld {
         let mut struct_count = 0usize;
         let mut bond_sum = 0usize;
         let mut bridge_count = 0usize;
-        let mut max_strata = 0.0f64;
+        let mut courtyard_count = 0usize;
+        let mut corridor_count = 0usize;
+        let mut megastructure_count = 0usize;
 
         for i in 0..self.cells {
             let t_off = i * TILE_STRIDE;
@@ -1417,17 +1509,19 @@ impl StrataWorld {
             self.tile_packed[t_off + 6] = self.karma_scent[i];
             self.tile_packed[t_off + 7] = self.karma_fear[i];
 
-            if self.strata_matter[i] > max_strata {
-                max_strata = self.strata_matter[i];
-            }
-
             let s_off = i * STRUCT_STRIDE;
             let alive = self.struct_alive[i];
+            let topo = self.struct_topo[i];
             if alive != 0 {
                 struct_count += 1;
                 bond_sum += self.struct_bonds[i] as usize;
                 if alive == 2 {
                     bridge_count += 1;
+                }
+                if topo == 2 {
+                    corridor_count += 1;
+                } else if topo == 3 {
+                    megastructure_count += 1;
                 }
                 self.struct_packed[s_off] = self.struct_mass[i] as f32;
                 self.struct_packed[s_off + 1] = self.struct_v[i];
@@ -1440,9 +1534,25 @@ impl StrataWorld {
                 self.struct_packed[s_off + 8] = self.struct_g_scar[i];
                 self.struct_packed[s_off + 9] = self.struct_bonds[i] as f32;
                 self.struct_packed[s_off + 10] = self.struct_bond_mask[i] as f32;
-                self.struct_packed[s_off + 11] = if alive == 2 { 1.0 } else { 0.0 };
+                // Encoded topology code for GPU shader: 0=normal, 1=bridge, 2=corridor, 3=megastructure
+                let gpu_code = if alive == 2 {
+                    1.0
+                } else if topo == 3 {
+                    3.0
+                } else if topo == 2 {
+                    2.0
+                } else {
+                    0.0
+                };
+                self.struct_packed[s_off + 11] = gpu_code;
             } else {
                 self.struct_packed[s_off] = 0.0;
+                if topo == 1 {
+                    courtyard_count += 1;
+                    self.struct_packed[s_off + 11] = -1.0; // Enclosed Courtyard marker
+                } else {
+                    self.struct_packed[s_off + 11] = 0.0;
+                }
             }
         }
 
@@ -1506,6 +1616,10 @@ impl StrataWorld {
             cat_prog,
             self.guard.verdict as u32 as f64,
             self.guard.blocked_interventions as f64,
+            courtyard_count as f64,
+            corridor_count as f64,
+            megastructure_count as f64,
+            ((courtyard_count + corridor_count + megastructure_count) as f64) / (struct_count.max(1) as f64),
         ];
     }
 }

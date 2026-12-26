@@ -3,17 +3,18 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-<title>STRATA — 128×128 Rust/WASM + WebGL2 無意識川底都市</title>
+<link rel="icon" href="data:," />
+<title>STRATA v0.3 — 128×128 Rust/WASM + WebGL2 空間トポロジー創発都市</title>
 <style>
   :root {
     --bg: #0b0e13;
-    --panel: rgba(15, 19, 25, 0.88);
+    --panel: rgba(15, 19, 25, 0.90);
     --border: rgba(255, 255, 255, 0.09);
     --text: #e7ebf0;
     --muted: #8a95a6;
     --accent: #7cc4b5;
     --violet: #b392ff;
-    --warn: #e09160;
+    --gold: #f0c26e;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
@@ -22,9 +23,7 @@
     font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", "Segoe UI", sans-serif;
     user-select: none;
   }
-  #glCanvas, #hudCanvas {
-    position: fixed; inset: 0; width: 100%; height: 100%;
-  }
+  #glCanvas, #hudCanvas { position: fixed; inset: 0; width: 100%; height: 100%; }
   #hudCanvas { pointer-events: none; z-index: 5; }
   #glCanvas { cursor: grab; z-index: 1; }
   #glCanvas.dragging { cursor: grabbing; }
@@ -37,18 +36,18 @@
     box-shadow: 0 8px 28px rgba(0,0,0,0.45); pointer-events: auto;
   }
   .topbar {
-    position: fixed; top: 14px; left: 14px; right: 14px;
-    display: flex; align-items: center; justify-content: space-between;
+    position: fixed; top: 12px; left: 12px; right: 12px;
+    display: flex; align-items: flex-start; justify-content: space-between;
     pointer-events: none; z-index: 20; gap: 10px;
   }
-  .brand { padding: 8px 14px; }
+  .brand { padding: 8px 13px; }
   .brand-title { font-size: 13px; font-weight: 700; letter-spacing: 0.14em; display: flex; align-items: center; gap: 8px; }
   .wasm-tag {
     font-size: 9.5px; font-family: ui-monospace, monospace; letter-spacing: 0.05em;
     color: #8ce6ce; background: rgba(124,196,181,0.14);
     border: 1px solid rgba(124,196,181,0.35); padding: 1px 6px; border-radius: 5px;
   }
-  .brand-meta { font-size: 11px; color: var(--muted); display: flex; gap: 10px; align-items: center; margin-top: 3px; flex-wrap: wrap; }
+  .brand-meta { font-size: 11px; color: var(--muted); display: flex; gap: 9px; align-items: center; margin-top: 3px; flex-wrap: wrap; }
   .era-pill {
     font-family: ui-monospace, monospace; font-size: 11px; color: var(--accent);
     background: rgba(124,196,181,0.12); border: 1px solid rgba(124,196,181,0.25);
@@ -68,7 +67,7 @@
   .sep { width: 1px; height: 18px; background: rgba(255,255,255,0.10); margin: 0 3px; }
 
   #sovereignBanner {
-    position: fixed; top: 68px; left: 50%; transform: translateX(-50%);
+    position: fixed; top: 64px; left: 50%; transform: translateX(-50%);
     background: rgba(105, 22, 22, 0.92); border: 1px solid rgba(242, 112, 96, 0.72);
     color: #ffe0dc; padding: 7px 16px; border-radius: 999px; font-size: 12px; font-weight: 600;
     display: none; align-items: center; gap: 9px; z-index: 25; pointer-events: none;
@@ -78,44 +77,42 @@
   .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff7b6b; animation: pulse 1.1s infinite ease-in-out; }
   @keyframes pulse { 0%,100% { opacity: 0.35; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.25); } }
 
-  .bottom-dock { position: fixed; bottom: 14px; left: 14px; display: flex; flex-direction: column; gap: 8px; z-index: 20; pointer-events: none; }
-  .dock-row { padding: 7px 10px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-  .dock-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.09em; margin-right: 4px; }
-  .pebble-budget {
-    font-family: ui-monospace, monospace; font-size: 11px; color: #c7d2e0;
-    margin-left: 6px; padding: 2px 7px; border-radius: 5px; background: rgba(255,255,255,0.05);
-  }
+  .bottom-dock { position: fixed; bottom: 12px; left: 12px; display: flex; flex-direction: column; gap: 7px; z-index: 20; pointer-events: none; }
+  .dock-row { padding: 6px 10px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+  .dock-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin-right: 4px; }
+  .pebble-budget { font-family: ui-monospace, monospace; font-size: 11px; color: #c7d2e0; margin-left: 5px; padding: 2px 7px; border-radius: 5px; background: rgba(255,255,255,0.05); }
   .lock-tag { font-size: 10px; color: #ff9c94; font-weight: 600; display: none; margin-left: 4px; }
   .lock-tag.visible { display: inline; }
 
-  #drawerToggle { position: fixed; bottom: 14px; right: 14px; z-index: 22; padding: 8px 12px; font-size: 11px; }
+  #drawerToggle { position: fixed; bottom: 12px; right: 12px; z-index: 22; padding: 7px 12px; font-size: 11px; }
   #drawer {
-    position: fixed; top: 68px; right: 14px; bottom: 56px; width: 326px; z-index: 21;
+    position: fixed; top: 60px; right: 12px; bottom: 52px; width: 320px; z-index: 21;
     display: flex; flex-direction: column; overflow: hidden;
     transition: transform 0.22s ease, opacity 0.22s ease;
   }
-  #drawer.collapsed { transform: translateX(350px); opacity: 0; pointer-events: none; }
+  #drawer.collapsed { transform: translateX(345px); opacity: 0; pointer-events: none; }
   .drawer-head {
-    padding: 10px 13px; border-bottom: 1px solid var(--border);
+    padding: 9px 12px; border-bottom: 1px solid var(--border);
     display: flex; justify-content: space-between; align-items: center;
     font-size: 11px; font-weight: 600; letter-spacing: 0.08em; color: #d5dbe5;
   }
-  .drawer-body { padding: 11px 13px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 11px; font-size: 11px; }
+  .drawer-body { padding: 10px 12px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 10px; font-size: 11px; }
   .sec-title {
-    font-size: 10px; color: var(--muted); letter-spacing: 0.09em; text-transform: uppercase;
-    margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center;
+    font-size: 10px; color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase;
+    margin-bottom: 4px; display: flex; justify-content: space-between; align-items: center;
   }
   .stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
-  .stat-card { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06); border-radius: 7px; padding: 7px 9px; }
-  .stat-k { font-size: 10px; color: var(--muted); }
-  .stat-v { font-family: ui-monospace, monospace; font-size: 13px; font-weight: 600; color: #eef2f7; margin-top: 2px; }
-  .bar-row { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; }
+  .topo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+  .stat-card { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06); border-radius: 7px; padding: 6px 8px; }
+  .stat-k { font-size: 9.5px; color: var(--muted); }
+  .stat-v { font-family: ui-monospace, monospace; font-size: 12.5px; font-weight: 600; color: #eef2f7; margin-top: 2px; }
+  .bar-row { display: flex; align-items: center; gap: 7px; margin-bottom: 3.5px; }
   .bar-name { width: 84px; color: #b7c0ce; font-size: 10px; white-space: nowrap; }
   .bar-track { flex: 1; height: 6px; background: rgba(255,255,255,0.07); border-radius: 3px; overflow: hidden; }
   .bar-fill { height: 100%; border-radius: 3px; }
   .bar-num { width: 38px; text-align: right; font-size: 10px; color: var(--muted); font-family: ui-monospace, monospace; }
-  .hint { font-size: 10px; color: var(--muted); line-height: 1.45; }
-  #tileInspector { background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.08); border-radius: 7px; padding: 8px 9px; }
+  .hint { font-size: 10px; color: var(--muted); line-height: 1.42; }
+  #tileInspector { background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.08); border-radius: 7px; padding: 7px 9px; }
   #bootOverlay {
     position: fixed; inset: 0; background: #0b0e13; z-index: 50;
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
@@ -126,8 +123,8 @@
 <body>
 
 <div id="bootOverlay">
-  <div style="letter-spacing:0.16em;font-weight:700;font-size:15px;">STRATA · RUST / WASM ENGINE</div>
-  <div id="bootStatus" style="color:#8a95a6;font-size:11px;">Loading 128×128 (16,384 tiles) × 2,048 citizens WASM core...</div>
+  <div style="letter-spacing:0.16em;font-weight:700;font-size:15px;">STRATA v0.3 · RUST / WASM ENGINE</div>
+  <div id="bootStatus" style="color:#8a95a6;font-size:11px;">Initializing 128×128 Spatial Topology Core...</div>
 </div>
 
 <canvas id="glCanvas"></canvas>
@@ -136,8 +133,8 @@
 <div class="topbar">
   <div class="glass brand">
     <div class="brand-title">
-      STRATA
-      <span class="wasm-tag">RUST/WASM · 128×128 · WEBGL2</span>
+      STRATA v0.3
+      <span class="wasm-tag" id="engineBadge">RUST/WASM · 128×128 · WEBGL2</span>
     </div>
     <div class="brand-meta">
       <span class="era-pill" id="clockLabel">YEAR 001 · S1</span>
@@ -152,7 +149,7 @@
     <button id="btnPause">一時停止</button>
     <button class="speed-btn active" data-speed="1">1×</button>
     <button class="speed-btn" data-speed="4">4×</button>
-    <button class="speed-btn" data-speed="16">16×</button>
+    <button class="speed-btn" data-speed="12">12×</button>
     <div class="sep"></div>
     <button id="btnJump10" class="jump-btn">＋10年 自己進化</button>
     <button id="btnReseed">別世界シード</button>
@@ -168,7 +165,7 @@
   <div class="glass dock-row">
     <span class="dock-label">観測レンズ</span>
     <button class="lens-btn active" data-lens="0">ジオラマ</button>
-    <button class="lens-btn" data-lens="1">連結・物質流</button>
+    <button class="lens-btn" data-lens="1">トポロジー創発</button>
     <button class="lens-btn" data-lens="2">川底（獣道/警戒痕）</button>
     <button class="lens-btn" data-lens="3">L3 記憶バイアス</button>
     <button class="lens-btn" data-lens="4">埋没地層</button>
@@ -189,10 +186,28 @@
 
 <aside id="drawer" class="glass">
   <div class="drawer-head">
-    <span>STRATA-CORE · ZERO-COPY WASM</span>
+    <span>STRATA v0.3 · ZERO-COPY WASM</span>
     <span id="seedTag" style="font-family:monospace; color:var(--muted);">SEED 4201</span>
   </div>
   <div class="drawer-body">
+    <div>
+      <div class="sec-title"><span>v0.3 創発空間トポロジー（非ハードコード）</span></div>
+      <div class="topo-grid">
+        <div class="stat-card">
+          <div class="stat-k" style="color:#6ee7b7;">閉鎖中庭</div>
+          <div class="stat-v" id="statCourtyards">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-k" style="color:#f0c26e;">高速回廊</div>
+          <div class="stat-v" id="statCorridors">0</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-k" style="color:#c4a8ff;">垂直メガ構造</div>
+          <div class="stat-v" id="statMegas">0</div>
+        </div>
+      </div>
+    </div>
+
     <div class="stat-grid">
       <div class="stat-card">
         <div class="stat-k">連結ボンド / 河川架橋</div>
@@ -231,18 +246,17 @@
     <div>
       <div class="sec-title"><span>選択区画の断面（128×128 直接参照）</span></div>
       <div id="tileInspector" class="hint">
-        ドラッグで移動、ホイールで拡大縮小。区画をクリックすると Rust 線形メモリ上の地層・物質量・6次元建築ゲノムを直接観測できます。
+        ドラッグで移動、ホイールで拡大縮小。区画クリックで地層・物質量・6次元建築ゲノムを観測できます。
       </div>
     </div>
 
     <div class="hint" id="guardStats">
-      Markspace Guard: NORMAL · 遮断介入: 0 · 描画: WebGL2 3 Draw Calls (16,384 tiles instanced)
+      Markspace Guard: NORMAL · 遮断介入: 0
     </div>
   </div>
 </aside>
 
 <script>
-// Optional inline base64 WASM payload (populated automatically for standalone artifact preview!)
 const INLINE_WASM_BASE64 = "__STRATA_WASM_BASE64__";
 
 async function loadStrataWasm() {
@@ -253,24 +267,19 @@ async function loadStrataWasm() {
     for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
   } else {
     const resp = await fetch("./strata_core.wasm");
+    if (!resp.ok) throw new Error(`strata_core.wasm HTTP ${resp.status}`);
     bytes = new Uint8Array(await resp.arrayBuffer());
   }
   const { instance } = await WebAssembly.instantiate(bytes, {});
   return instance.exports;
 }
 
-/* ============================================================================
- * WebGL2 Hardware-Instanced Isometric Quarter-View Engine
- * Draws 16,384 terrain tiles + up to 16,384 morphogenetic 3D structures
- * + 2,048 citizens in 3 GPU draw calls directly from WASM Linear Memory!
- * ============================================================================ */
-
 function compileShader(gl, type, src) {
   const sh = gl.createShader(type);
   gl.shaderSource(sh, src);
   gl.compileShader(sh);
   if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-    throw new Error(gl.getShaderInfoLog(sh));
+    throw new Error(gl.getShaderInfoLog(sh) || 'Shader compile failed');
   }
   return sh;
 }
@@ -280,23 +289,17 @@ function linkProgram(gl, vsSrc, fsSrc) {
   gl.attachShader(p, compileShader(gl, gl.FRAGMENT_SHADER, fsSrc));
   gl.linkProgram(p);
   if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-    throw new Error(gl.getProgramInfoLog(p));
+    throw new Error(gl.getProgramInfoLog(p) || 'Program link failed');
   }
   return p;
 }
 
-// Unit isometric prism geometry: 18 vertices = Top diamond (6) + Left face (6) + Right face (6)
-// Each vertex: (dx, dy, isTop, faceId) where dx,dy in {-1,0,1} diamond coordinates
 function createPrismGeometry() {
-  // Face 0 = top (z=1), Face 1 = left (x-side), Face 2 = right (y-side)
   return new Float32Array([
-    // Top diamond (z = 1)
      0, -1, 1, 0,   1,  0, 1, 0,   0,  1, 1, 0,
      0, -1, 1, 0,   0,  1, 1, 0,  -1,  0, 1, 0,
-    // Left wall (from (-1,0) to (0,1))
     -1,  0, 1, 1,   0,  1, 1, 1,   0,  1, 0, 1,
     -1,  0, 1, 1,   0,  1, 0, 1,  -1,  0, 0, 1,
-    // Right wall (from (0,1) to (1,0))
      0,  1, 1, 2,   1,  0, 1, 2,   1,  0, 0, 2,
      0,  1, 1, 2,   1,  0, 0, 2,   0,  1, 0, 2,
   ]);
@@ -304,9 +307,10 @@ function createPrismGeometry() {
 
 const TERRAIN_VS = `#version 300 es
 precision highp float;
-layout(location = 0) in vec4 aMesh;   // (dx, dy, isTop, faceId)
-layout(location = 1) in vec4 aTileA;  // (elev, water, fert, trail)
-layout(location = 2) in vec4 aTileB;  // (scar, strata, kScent, kFear)
+layout(location = 0) in vec4 aMesh;
+layout(location = 1) in vec4 aTileA;   // elev, water, fert, trail
+layout(location = 2) in vec4 aTileB;   // scar, strata, kScent, kFear
+layout(location = 3) in vec4 aStructC; // gScar, bonds, bondMask, topoCode (-1 = Courtyard)
 
 uniform float uN;
 uniform vec2 uViewport;
@@ -334,6 +338,7 @@ void main() {
   float strata = aTileB.y;
   float kScent = aTileB.z;
   float kFear = aTileB.w;
+  bool isCourtyard = aStructC.w < -0.5;
 
   float hw = 8.0 * uZoom;
   float hh = 4.0 * uZoom;
@@ -349,16 +354,17 @@ void main() {
   float vx = sx + aMesh.x * hw;
   float vy = sy + aMesh.y * hh + (aMesh.z > 0.5 ? -strataLift : depth);
 
-  // Back-to-front depth in clip space (painter order)
   float depthOrder = 1.0 - ((gx + gy) / (uN * 2.0) * 0.90 + 0.05);
-  // Slight z bias so top faces win
   vec2 ndc = vec2((vx / uViewport.x) * 2.0 - 1.0, 1.0 - (vy / uViewport.y) * 2.0);
   gl_Position = vec4(ndc, depthOrder, 1.0);
 
   vec3 topCol;
   if (uLens == 1) {
-    float s = clamp(strata / 1.8, 0.0, 1.0);
-    topCol = water > 0.68 ? vec3(0.08, 0.18, 0.27) : mix(vec3(0.12, 0.16, 0.21), vec3(0.32, 0.28, 0.42), s);
+    // v0.3 Topology lens: emerald courtyards, warm stone avenues, dark neutral terrain
+    if (water > 0.68) topCol = vec3(0.07, 0.16, 0.25);
+    else if (isCourtyard) topCol = vec3(0.24, 0.85, 0.62);
+    else if (trail > 0.52) topCol = vec3(0.32, 0.30, 0.26);
+    else topCol = vec3(0.11, 0.14, 0.18);
   } else if (uLens == 2) {
     topCol = vec3(clamp(0.12 + scar * 0.86 + trail * 0.25, 0.0, 1.0),
                   clamp(0.15 + trail * 0.72 - scar * 0.10, 0.0, 1.0),
@@ -373,14 +379,15 @@ void main() {
   } else {
     if (water > 0.68) {
       topCol = hsl2rgb(203.0 / 360.0, 0.44, 0.22 + (1.0 - water) * 0.14);
+    } else if (isCourtyard) {
+      // Enclosed courtyard oasis glow in diorama view!
+      topCol = vec3(0.25, 0.62, 0.46);
     } else {
       float h = (112.0 - scar * 88.0 - trail * 56.0) / 360.0;
       float sat = max(0.08, 0.28 * fert * (1.0 - scar * 0.7) - trail * 0.10);
-      float lum = clamp(0.19 + fert * 0.12 + trail * 0.16 - scar * 0.09, 0.11, 0.48);
+      float lum = clamp(0.19 + fert * 0.12 + trail * 0.20 - scar * 0.09, 0.11, 0.52);
       topCol = hsl2rgb(fract(h + 1.0), sat, lum);
-      if (strata > 0.20) {
-        topCol = mix(topCol, vec3(0.28, 0.24, 0.34), clamp(strata * 0.28, 0.0, 0.55));
-      }
+      if (strata > 0.20) topCol = mix(topCol, vec3(0.28, 0.24, 0.34), clamp(strata * 0.28, 0.0, 0.55));
     }
   }
 
@@ -392,12 +399,12 @@ void main() {
 
 const STRUCT_VS = `#version 300 es
 precision highp float;
-layout(location = 0) in vec4 aMesh;     // (dx, dy, isTop, faceId)
-layout(location = 1) in vec4 aTileA;    // (elev, water, fert, trail)
-layout(location = 2) in vec4 aTileB;    // (scar, strata, kScent, kFear)
-layout(location = 3) in vec4 aStructA;  // (mass, v, p, m)
-layout(location = 4) in vec4 aStructB;  // (r, c, b, energy)
-layout(location = 5) in vec4 aStructC;  // (gScar, bonds, bondMask, isBridge)
+layout(location = 0) in vec4 aMesh;
+layout(location = 1) in vec4 aTileA;    // elev, water, fert, trail
+layout(location = 2) in vec4 aTileB;    // scar, strata, kScent, kFear
+layout(location = 3) in vec4 aStructA;  // mass, v, p, m
+layout(location = 4) in vec4 aStructB;  // r, c, b, energy
+layout(location = 5) in vec4 aStructC;  // gScar, bonds, bondMask, topoCode (0=norm, 1=bridge, 2=corridor, 3=megastructure)
 
 uniform float uN;
 uniform vec2 uViewport;
@@ -434,10 +441,13 @@ void main() {
   float r = aStructB.x;
   float c = aStructB.y;
   float b = aStructB.z;
-  float energy = aStructB.w;
   float gScar = aStructC.x;
   float bonds = aStructC.y;
-  float isBridge = aStructC.w;
+  float topoCode = aStructC.w;
+
+  bool isBridge = topoCode > 0.5 && topoCode < 1.5;
+  bool isCorridor = topoCode > 1.5 && topoCode < 2.5;
+  bool isMega = topoCode > 2.5;
 
   float hw = 8.0 * uZoom;
   float hh = 4.0 * uZoom;
@@ -447,57 +457,55 @@ void main() {
   float strataLift = (water <= 0.68) ? min(7.0, strata * 2.2) * uZoom : 0.0;
   float sy = uViewport.y * 0.50 + uCam.y + (cx + cy) * hh - elev * 22.0 * uZoom - strataLift;
 
-  float scaleW = isBridge > 0.5 ? 0.90 : (0.50 + (1.0 - v * 0.28) * 0.34 + c * 0.14);
-  float taper = (aMesh.z > 0.5 && isBridge < 0.5) ? (r > 0.56 ? 0.52 : (v > 0.62 ? 0.72 : 1.0)) : 1.0;
+  float scaleW = isBridge ? 0.90 : (isMega ? 0.86 : (isCorridor ? 0.74 : (0.48 + (1.0 - v * 0.28) * 0.34 + c * 0.12)));
+  float taper = (aMesh.z > 0.5 && !isBridge) ? (isMega ? 0.42 : (r > 0.56 ? 0.55 : (v > 0.62 ? 0.74 : 1.0))) : 1.0;
 
   float supportBoost = 1.0 + min(0.45, bonds * 0.14);
   float massScale = min(1.5, 0.45 + mass * 0.9);
-  float heightPx = (isBridge > 0.5 ? 3.5 : (4.5 + pow(v, 1.3) * 26.0 * supportBoost) * massScale) * uZoom;
-  float baseLift = isBridge > 0.5 ? 2.8 * uZoom : 0.0;
+  float megaBoost = isMega ? 2.15 : (isCorridor ? 0.72 : 1.0);
+  float heightPx = (isBridge ? 3.5 : (4.2 + pow(v, 1.3) * 24.0 * supportBoost * megaBoost) * massScale) * uZoom;
+  float baseLift = isBridge ? 2.8 * uZoom : 0.0;
 
   float vx = sx + aMesh.x * hw * scaleW * taper;
   float vy = sy + aMesh.y * hh * scaleW * taper - baseLift - (aMesh.z > 0.5 ? heightPx : 0.0);
 
-  // Sit cleanly in front of own terrain tile while preserving painter order
   float depthOrder = 1.0 - ((gx + gy) / (uN * 2.0) * 0.90 + 0.05) - 0.0004;
   vec2 ndc = vec2((vx / uViewport.x) * 2.0 - 1.0, 1.0 - (vy / uViewport.y) * 2.0);
   gl_Position = vec4(ndc, depthOrder, 1.0);
 
   vec3 topCol;
   if (uLens == 1) {
-    // Vascular energy & multi-tile bonding lens
-    float e = clamp(energy, 0.0, 1.2) / 1.2;
-    topCol = isBridge > 0.5
-      ? vec3(0.45, 0.95, 0.92)
-      : mix(vec3(0.24, 0.32, 0.44), vec3(0.42, 0.92, 0.78), clamp(bonds * 0.22 + e * 0.35, 0.0, 1.0));
-  } else if (isBridge > 0.5) {
-    topCol = vec3(0.64, 0.76, 0.80);
+    if (isMega) topCol = vec3(0.80, 0.64, 1.0);        // Towering Megastructure Spire
+    else if (isBridge) topCol = vec3(0.42, 0.95, 0.92); // River Bridge
+    else if (isCorridor) topCol = vec3(0.95, 0.78, 0.42); // Express Corridor Spine
+    else topCol = vec3(0.32, 0.40, 0.48);
+  } else if (isBridge) {
+    topCol = vec3(0.66, 0.80, 0.84);
+  } else if (isMega) {
+    float pulse = 0.5 + 0.5 * sin(uTime * 2.2 + id * 0.3);
+    topCol = mix(vec3(0.76, 0.68, 0.92), vec3(0.98, 0.82, 0.56), 0.35 * pulse);
+  } else if (isCorridor) {
+    topCol = vec3(0.84, 0.74, 0.52);
   } else {
     float hue = (34.0 + c * 135.0 + r * 195.0 - m * 28.0) / 360.0;
     if (gScar < -0.10) hue = (266.0 + r * 24.0) / 360.0;
     float sat = clamp(0.18 + r * 0.36 + m * 0.28, 0.12, 0.78);
-    float lum = clamp(0.48 + p * 0.18 - b * 0.08, 0.28, 0.72);
+    float lum = clamp(0.46 + p * 0.18 - b * 0.08, 0.26, 0.70);
     topCol = hsl2rgb(fract(hue + 2.0), sat, lum);
-    // Warm industrial glow for high metabolism, pale violet shimmer for high resonance
     if (m > 0.60 && aMesh.w < 0.5) {
-      float pulse = 0.5 + 0.5 * sin(uTime * 3.0 + id);
-      topCol = mix(topCol, vec3(1.0, 0.68, 0.36), 0.35 * pulse);
-    }
-    if (r > 0.58 && aMesh.w < 0.5) {
-      float glow = 0.5 + 0.5 * sin(uTime * 2.0 + id * 0.7);
-      topCol = mix(topCol, vec3(0.80, 0.72, 1.0), 0.35 * glow);
+      topCol = mix(topCol, vec3(1.0, 0.68, 0.36), 0.28);
     }
   }
 
   if (aMesh.w < 0.5) vColor = topCol;
-  else if (aMesh.w < 1.5) vColor = topCol * 0.58;
-  else vColor = topCol * 0.78;
+  else if (aMesh.w < 1.5) vColor = topCol * 0.56;
+  else vColor = topCol * 0.76;
 }
 `;
 
 const AGENT_VS = `#version 300 es
 precision highp float;
-layout(location = 0) in vec4 aAgent; // (fx, fy, gScar, state)
+layout(location = 0) in vec4 aAgent;
 
 uniform float uN;
 uniform vec2 uViewport;
@@ -507,24 +515,15 @@ uniform float uZoom;
 out vec3 vColor;
 
 void main() {
-  float gx = aAgent.x;
-  float gy = aAgent.y;
-  float gScar = aAgent.z;
-  float st = aAgent.w;
-
-  float hw = 8.0 * uZoom;
-  float hh = 4.0 * uZoom;
-  float cx = gx - uN * 0.5;
-  float cy = gy - uN * 0.5;
-
+  float gx = aAgent.x, gy = aAgent.y, gScar = aAgent.z, st = aAgent.w;
+  float hw = 8.0 * uZoom, hh = 4.0 * uZoom;
+  float cx = gx - uN * 0.5, cy = gy - uN * 0.5;
   float sx = uViewport.x * 0.5 + uCam.x + (cx - cy) * hw;
   float sy = uViewport.y * 0.50 + uCam.y + (cx + cy) * hh - 10.0 * uZoom;
-
   vec2 ndc = vec2((sx / uViewport.x) * 2.0 - 1.0, 1.0 - (sy / uViewport.y) * 2.0);
   gl_Position = vec4(ndc, 0.02, 1.0);
-  gl_PointSize = max(2.2, (st > 0.5 && st < 1.5 ? 4.2 : 3.0) * uZoom);
-
-  if (gScar > 0.30) vColor = vec3(0.48, 0.85, 0.72);
+  gl_PointSize = max(2.2, (st > 0.5 && st < 1.5 ? 4.0 : 2.8) * uZoom);
+  if (gScar > 0.30) vColor = vec3(0.48, 0.86, 0.72);
   else if (gScar < -0.10) vColor = vec3(0.78, 0.62, 1.0);
   else vColor = vec3(0.76, 0.82, 0.88);
 }
@@ -551,95 +550,134 @@ void main() {
 async function boot() {
   const bootStatus = document.getElementById('bootStatus');
   const wasm = await loadStrataWasm();
-  bootStatus.textContent = 'Initializing 128×128 (16,384 tiles) × 2,048 citizens + WebGL2...';
 
   const GRID_N = 128;
+  const CELLS = GRID_N * GRID_N;
   let currentSeed = 4201;
   let worldPtr = wasm.world_create(currentSeed, GRID_N);
-  // Pre-warm 6 years natively in WASM (~3 seconds -> launches onto a living metropolis!)
-  wasm.world_fast_forward_years(worldPtr, 6);
+
+  // Non-blocking chunked warm-up (4 years = 960 ticks) so browser UI never freezes!
+  async function runChunkedTicks(totalTicks, label) {
+    const chunk = 48;
+    let done = 0;
+    while (done < totalTicks) {
+      const n = Math.min(chunk, totalTicks - done);
+      wasm.world_step_n(worldPtr, n);
+      done += n;
+      if (label) bootStatus.textContent = `${label} (${Math.round(done / totalTicks * 100)}%)`;
+      await new Promise(r => setTimeout(r, 0));
+    }
+  }
+  await runChunkedTicks(4 * 4 * 60, 'Warming up 128×128 Spatial Topology Core');
 
   const glCanvas = document.getElementById('glCanvas');
   const hudCanvas = document.getElementById('hudCanvas');
   const hudCtx = hudCanvas.getContext('2d');
-  const gl = glCanvas.getContext('webgl2', { antialias: true, alpha: false });
-  if (!gl) {
-    bootStatus.textContent = 'WebGL2 is not available in this browser.';
-    return;
+
+  // Attempt WebGL2 with automatic graceful 2D Canvas fallback (zero black screens!)
+  let gl = null, use2DFallback = false;
+  let progTerrain, progStruct, progAgent, vaoTerrain, vaoStruct, vaoAgent;
+  let tileBuf, structBuf, agentBuf;
+  let uT, uS, uA;
+
+  try {
+    gl = glCanvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
+    if (!gl) throw new Error('No WebGL2');
+    progTerrain = linkProgram(gl, TERRAIN_VS, SOLID_FS);
+    progStruct = linkProgram(gl, STRUCT_VS, SOLID_FS);
+    progAgent = linkProgram(gl, AGENT_VS, POINT_FS);
+
+    // Cache uniform locations ONCE (zero per-frame GL overhead!)
+    uT = {
+      uN: gl.getUniformLocation(progTerrain, 'uN'),
+      uViewport: gl.getUniformLocation(progTerrain, 'uViewport'),
+      uCam: gl.getUniformLocation(progTerrain, 'uCam'),
+      uZoom: gl.getUniformLocation(progTerrain, 'uZoom'),
+      uLens: gl.getUniformLocation(progTerrain, 'uLens'),
+    };
+    uS = {
+      uN: gl.getUniformLocation(progStruct, 'uN'),
+      uViewport: gl.getUniformLocation(progStruct, 'uViewport'),
+      uCam: gl.getUniformLocation(progStruct, 'uCam'),
+      uZoom: gl.getUniformLocation(progStruct, 'uZoom'),
+      uLens: gl.getUniformLocation(progStruct, 'uLens'),
+      uTime: gl.getUniformLocation(progStruct, 'uTime'),
+    };
+    uA = {
+      uN: gl.getUniformLocation(progAgent, 'uN'),
+      uViewport: gl.getUniformLocation(progAgent, 'uViewport'),
+      uCam: gl.getUniformLocation(progAgent, 'uCam'),
+      uZoom: gl.getUniformLocation(progAgent, 'uZoom'),
+    };
+
+    const prismBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, prismBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, createPrismGeometry(), gl.STATIC_DRAW);
+
+    // Pre-allocate GPU buffers ONCE -> use bufferSubData every frame!
+    tileBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, tileBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, CELLS * 8 * 4, gl.DYNAMIC_DRAW);
+
+    structBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, structBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, CELLS * 12 * 4, gl.DYNAMIC_DRAW);
+
+    agentBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, agentBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, 2048 * 4 * 4, gl.DYNAMIC_DRAW);
+
+    vaoTerrain = gl.createVertexArray();
+    gl.bindVertexArray(vaoTerrain);
+    gl.bindBuffer(gl.ARRAY_BUFFER, prismBuf);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, tileBuf);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 0); gl.vertexAttribDivisor(1, 1);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16); gl.vertexAttribDivisor(2, 1);
+    gl.bindBuffer(gl.ARRAY_BUFFER, structBuf);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 48, 32); gl.vertexAttribDivisor(3, 1);
+
+    vaoStruct = gl.createVertexArray();
+    gl.bindVertexArray(vaoStruct);
+    gl.bindBuffer(gl.ARRAY_BUFFER, prismBuf);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, tileBuf);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 0); gl.vertexAttribDivisor(1, 1);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16); gl.vertexAttribDivisor(2, 1);
+    gl.bindBuffer(gl.ARRAY_BUFFER, structBuf);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 48, 0); gl.vertexAttribDivisor(3, 1);
+    gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 48, 16); gl.vertexAttribDivisor(4, 1);
+    gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 48, 32); gl.vertexAttribDivisor(5, 1);
+
+    vaoAgent = gl.createVertexArray();
+    gl.bindVertexArray(vaoAgent);
+    gl.bindBuffer(gl.ARRAY_BUFFER, agentBuf);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0);
+    gl.bindVertexArray(null);
+
+    gl.enable(gl.DEPTH_TEST);
+    gl.depthFunc(gl.LEQUAL);
+    gl.enable(gl.BLEND);
+    gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+  } catch (e) {
+    use2DFallback = true;
+    document.getElementById('engineBadge').textContent = 'RUST/WASM · 128×128 · 2D-FALLBACK';
   }
 
-  const progTerrain = linkProgram(gl, TERRAIN_VS, SOLID_FS);
-  const progStruct = linkProgram(gl, STRUCT_VS, SOLID_FS);
-  const progAgent = linkProgram(gl, AGENT_VS, POINT_FS);
-
-  const prismBuf = gl.createBuffer();
-  gl.bindBuffer(gl.ARRAY_BUFFER, prismBuf);
-  gl.bufferData(gl.ARRAY_BUFFER, createPrismGeometry(), gl.STATIC_DRAW);
-
-  const tileBuf = gl.createBuffer();
-  const structBuf = gl.createBuffer();
-  const agentBuf = gl.createBuffer();
-
-  // Terrain VAO
-  const vaoTerrain = gl.createVertexArray();
-  gl.bindVertexArray(vaoTerrain);
-  gl.bindBuffer(gl.ARRAY_BUFFER, prismBuf);
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0);
-  gl.bindBuffer(gl.ARRAY_BUFFER, tileBuf);
-  gl.enableVertexAttribArray(1);
-  gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 0);
-  gl.vertexAttribDivisor(1, 1);
-  gl.enableVertexAttribArray(2);
-  gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16);
-  gl.vertexAttribDivisor(2, 1);
-
-  // Structure VAO
-  const vaoStruct = gl.createVertexArray();
-  gl.bindVertexArray(vaoStruct);
-  gl.bindBuffer(gl.ARRAY_BUFFER, prismBuf);
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0);
-  gl.bindBuffer(gl.ARRAY_BUFFER, tileBuf);
-  gl.enableVertexAttribArray(1);
-  gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 0);
-  gl.vertexAttribDivisor(1, 1);
-  gl.enableVertexAttribArray(2);
-  gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16);
-  gl.vertexAttribDivisor(2, 1);
-  gl.bindBuffer(gl.ARRAY_BUFFER, structBuf);
-  gl.enableVertexAttribArray(3);
-  gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 48, 0);
-  gl.vertexAttribDivisor(3, 1);
-  gl.enableVertexAttribArray(4);
-  gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 48, 16);
-  gl.vertexAttribDivisor(4, 1);
-  gl.enableVertexAttribArray(5);
-  gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 48, 32);
-  gl.vertexAttribDivisor(5, 1);
-
-  // Agent VAO
-  const vaoAgent = gl.createVertexArray();
-  gl.bindVertexArray(vaoAgent);
-  gl.bindBuffer(gl.ARRAY_BUFFER, agentBuf);
-  gl.enableVertexAttribArray(0);
-  gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0);
-  gl.bindVertexArray(null);
-
   let viewW = window.innerWidth, viewH = window.innerHeight;
-  let camX = 0, camY = 10, zoom = 0.72;
-  let lens = 0, activeTool = 0, paused = false, simSpeed = 1;
+  let camX = 0, camY = 10, zoom = 0.74;
+  let lens = 0, activeTool = 0, paused = false, simSpeed = 1, jumping = false;
   let selectedTile = null;
 
   function resize() {
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const dpr = Math.min(1.5, window.devicePixelRatio || 1);
     viewW = window.innerWidth; viewH = window.innerHeight;
     glCanvas.width = Math.floor(viewW * dpr);
     glCanvas.height = Math.floor(viewH * dpr);
     hudCanvas.width = Math.floor(viewW * dpr);
     hudCanvas.height = Math.floor(viewH * dpr);
     hudCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
-    gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+    if (gl && !use2DFallback) gl.viewport(0, 0, glCanvas.width, glCanvas.height);
   }
   resize();
   window.addEventListener('resize', resize);
@@ -659,12 +697,8 @@ async function boot() {
     return { x: gx, y: gy };
   }
 
-  // Camera drag / zoom / tile click
   let dragging = false, dragMoved = false, lastX = 0, lastY = 0;
-  glCanvas.addEventListener('pointerdown', (e) => {
-    dragging = true; dragMoved = false; lastX = e.clientX; lastY = e.clientY;
-    glCanvas.classList.add('dragging');
-  });
+  glCanvas.addEventListener('pointerdown', (e) => { dragging = true; dragMoved = false; lastX = e.clientX; lastY = e.clientY; glCanvas.classList.add('dragging'); });
   window.addEventListener('pointermove', (e) => {
     if (!dragging) return;
     const dx = e.clientX - lastX, dy = e.clientY - lastY;
@@ -683,36 +717,40 @@ async function boot() {
       }
     }
   });
-  glCanvas.addEventListener('wheel', (e) => {
-    e.preventDefault();
-    zoom = Math.max(0.32, Math.min(3.4, zoom * (e.deltaY < 0 ? 1.12 : 0.89)));
-  }, { passive: false });
+  glCanvas.addEventListener('wheel', (e) => { e.preventDefault(); zoom = Math.max(0.32, Math.min(3.4, zoom * (e.deltaY < 0 ? 1.12 : 0.89))); }, { passive: false });
 
-  // UI Bindings
   const btnPause = document.getElementById('btnPause');
-  btnPause.addEventListener('click', () => {
-    paused = !paused; btnPause.textContent = paused ? '再開' : '一時停止';
-    btnPause.classList.toggle('active', paused);
-  });
+  btnPause.addEventListener('click', () => { paused = !paused; btnPause.textContent = paused ? '再開' : '一時停止'; btnPause.classList.toggle('active', paused); });
   document.querySelectorAll('.speed-btn').forEach(b => b.addEventListener('click', () => {
     simSpeed = Number(b.dataset.speed);
     document.querySelectorAll('.speed-btn').forEach(x => x.classList.remove('active'));
     b.classList.add('active');
   }));
-  document.getElementById('btnJump10').addEventListener('click', () => {
-    wasm.world_fast_forward_years(worldPtr, 10);
+  const btnJump10 = document.getElementById('btnJump10');
+  btnJump10.addEventListener('click', async () => {
+    if (jumping) return;
+    jumping = true;
+    btnJump10.disabled = true;
+    btnJump10.textContent = '進化演算中...';
+    await runChunkedTicks(10 * 4 * 60, null);
     uploadBuffers();
     updateUI();
+    btnJump10.textContent = '＋10年 自己進化';
+    btnJump10.disabled = false;
+    jumping = false;
   });
-  document.getElementById('btnReseed').addEventListener('click', () => {
+  document.getElementById('btnReseed').addEventListener('click', async () => {
+    if (jumping) return;
+    jumping = true;
     wasm.world_destroy(worldPtr);
     currentSeed = Math.floor(Math.random() * 90000) + 1000;
     worldPtr = wasm.world_create(currentSeed, GRID_N);
-    wasm.world_fast_forward_years(worldPtr, 6);
+    await runChunkedTicks(4 * 4 * 60, null);
     selectedTile = null;
     document.getElementById('seedTag').textContent = `SEED ${currentSeed}`;
     uploadBuffers();
     updateUI();
+    jumping = false;
   });
   document.querySelectorAll('.lens-btn').forEach(b => b.addEventListener('click', () => {
     lens = Number(b.dataset.lens);
@@ -732,19 +770,41 @@ async function boot() {
   });
 
   function uploadBuffers() {
-    // ZERO-COPY typed views directly into Rust/WASM Linear Memory!
+    if (use2DFallback || !gl) return;
     const mem = wasm.memory.buffer;
     const tiles = new Float32Array(mem, wasm.world_tile_packed_ptr(worldPtr), wasm.world_tile_packed_len(worldPtr));
     const structs = new Float32Array(mem, wasm.world_struct_packed_ptr(worldPtr), wasm.world_struct_packed_len(worldPtr));
     const agCount = wasm.world_agent_count(worldPtr);
     const agents = new Float32Array(mem, wasm.world_agent_packed_ptr(worldPtr), agCount * 4);
 
+    // Zero-reallocation GPU upload via bufferSubData!
     gl.bindBuffer(gl.ARRAY_BUFFER, tileBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, tiles, gl.DYNAMIC_DRAW);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, tiles);
     gl.bindBuffer(gl.ARRAY_BUFFER, structBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, structs, gl.DYNAMIC_DRAW);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, structs);
     gl.bindBuffer(gl.ARRAY_BUFFER, agentBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, agents, gl.DYNAMIC_DRAW);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, agents);
+  }
+
+  function render2DFallback() {
+    const ctx = glCanvas.getContext('2d');
+    if (!ctx) return;
+    const mem = wasm.memory.buffer;
+    const tiles = new Float32Array(mem, wasm.world_tile_packed_ptr(worldPtr), wasm.world_tile_packed_len(worldPtr));
+    const structs = new Float32Array(mem, wasm.world_struct_packed_ptr(worldPtr), wasm.world_struct_packed_len(worldPtr));
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.fillStyle = '#0e131a';
+    ctx.fillRect(0, 0, glCanvas.width, glCanvas.height);
+    const hw = 8 * zoom, hh = 4 * zoom;
+    for (let y = 0; y < GRID_N; y += 2) {
+      for (let x = 0; x < GRID_N; x += 2) {
+        const i = y * GRID_N + x;
+        const [sx, sy] = gridToScreen(x, y);
+        const w = tiles[i * 8 + 1], mass = structs[i * 12], code = structs[i * 12 + 11];
+        ctx.fillStyle = mass > 0.01 ? (code > 2.5 ? '#c4a8ff' : code > 1.5 ? '#f0c26e' : '#7cc4b5') : (w > 0.68 ? '#1c3b52' : '#252d36');
+        ctx.fillRect(sx - hw, sy - hh, hw * 2, hh * 2);
+      }
+    }
   }
 
   function updateInspector() {
@@ -766,7 +826,7 @@ async function boot() {
         html += `<div class="bar-row"><span class="bar-name">${k}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(v*100)}%;background:${col};"></div></div><span class="bar-num">${v.toFixed(2)}</span></div>`;
       }
     } else {
-      html += `<div class="hint">構造なし（空き地）</div>`;
+      html += `<div class="hint">構造なし（空き地・街路/中庭）</div>`;
     }
     box.innerHTML = html;
   }
@@ -793,6 +853,9 @@ async function boot() {
     if (locked) document.getElementById('sovereignText').textContent = `${catNames[Math.floor(t[17])] || '臨界決壊'} 進行中 — 介入不可`;
     document.querySelectorAll('.tool-btn').forEach(b => { if (Number(b.dataset.tool) > 0) b.disabled = locked || t[15] < 1; });
 
+    document.getElementById('statCourtyards').textContent = `${Math.floor(t[24] || 0)}`;
+    document.getElementById('statCorridors').textContent = `${Math.floor(t[25] || 0)}`;
+    document.getElementById('statMegas').textContent = `${Math.floor(t[26] || 0)}`;
     document.getElementById('statBonds').textContent = `${Math.floor(t[4])} / ${Math.floor(t[5])}`;
     document.getElementById('statMassErr').textContent = t[8].toExponential(1);
     document.getElementById('statCollapses').textContent = `${Math.floor(t[6])} / ${Math.floor(t[7])}`;
@@ -812,74 +875,70 @@ async function boot() {
       sHtml += `<div class="bar-row"><span class="bar-name">${srpNames[i]}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${srp[i]>=0?'#7cc4b5':'#e09160'};"></div></div><span class="bar-num">${srp[i]>=0?'+':''}${srp[i].toFixed(2)}</span></div>`;
     }
     document.getElementById('srpBars').innerHTML = sHtml;
-    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[22])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[23])} · WebGL2 3 Draw Calls (16,384 instanced)`;
+    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[22])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[23])} · P40/P42 Atomic`;
     if (selectedTile) updateInspector();
   }
-
-  gl.enable(gl.DEPTH_TEST);
-  gl.depthFunc(gl.LEQUAL);
-  gl.enable(gl.BLEND);
-  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
   uploadBuffers();
   updateUI();
   document.getElementById('bootOverlay').style.display = 'none';
 
-  let frames = 0, fpsLast = performance.now(), uiTick = 0;
+  let frames = 0, fpsLast = performance.now(), uiTick = 0, lastSimMs = 0;
 
   function renderFrame(nowMs) {
-    if (!paused) {
+    // Adaptive step pacing: never starve rendering on software GPUs
+    if (!paused && !jumping && (nowMs - lastSimMs >= 32)) {
       wasm.world_step_n(worldPtr, simSpeed);
       uploadBuffers();
+      lastSimMs = nowMs;
     }
 
     const mem = wasm.memory.buffer;
     const t = new Float64Array(mem, wasm.world_telemetry_ptr(worldPtr), wasm.world_telemetry_len());
     const inCat = t[16] > 0.5;
-    const agCount = wasm.world_agent_count(worldPtr);
 
-    if (inCat) gl.clearColor(0.14, 0.06, 0.07, 1.0);
-    else gl.clearColor(0.055, 0.072, 0.098, 1.0);
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+    if (use2DFallback || !gl) {
+      render2DFallback();
+    } else {
+      const agCount = wasm.world_agent_count(worldPtr);
+      if (inCat) gl.clearColor(0.14, 0.06, 0.07, 1.0);
+      else gl.clearColor(0.055, 0.072, 0.098, 1.0);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
-    // Draw Call 1: 16,384 Terrain + Buried Strata Tiles
-    gl.useProgram(progTerrain);
-    gl.uniform1f(gl.getUniformLocation(progTerrain, 'uN'), GRID_N);
-    gl.uniform2f(gl.getUniformLocation(progTerrain, 'uViewport'), viewW, viewH);
-    gl.uniform2f(gl.getUniformLocation(progTerrain, 'uCam'), camX, camY);
-    gl.uniform1f(gl.getUniformLocation(progTerrain, 'uZoom'), zoom);
-    gl.uniform1i(gl.getUniformLocation(progTerrain, 'uLens'), lens);
-    gl.bindVertexArray(vaoTerrain);
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, 18, GRID_N * GRID_N);
+      gl.useProgram(progTerrain);
+      gl.uniform1f(uT.uN, GRID_N);
+      gl.uniform2f(uT.uViewport, viewW, viewH);
+      gl.uniform2f(uT.uCam, camX, camY);
+      gl.uniform1f(uT.uZoom, zoom);
+      gl.uniform1i(uT.uLens, lens);
+      gl.bindVertexArray(vaoTerrain);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 18, CELLS);
 
-    // Draw Call 2: Up to 16,384 Procedural Morphogenetic Structures & River Bridges
-    gl.useProgram(progStruct);
-    gl.uniform1f(gl.getUniformLocation(progStruct, 'uN'), GRID_N);
-    gl.uniform2f(gl.getUniformLocation(progStruct, 'uViewport'), viewW, viewH);
-    gl.uniform2f(gl.getUniformLocation(progStruct, 'uCam'), camX, camY);
-    gl.uniform1f(gl.getUniformLocation(progStruct, 'uZoom'), zoom);
-    gl.uniform1i(gl.getUniformLocation(progStruct, 'uLens'), lens);
-    gl.uniform1f(gl.getUniformLocation(progStruct, 'uTime'), nowMs * 0.001);
-    gl.bindVertexArray(vaoStruct);
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, 18, GRID_N * GRID_N);
+      gl.useProgram(progStruct);
+      gl.uniform1f(uS.uN, GRID_N);
+      gl.uniform2f(uS.uViewport, viewW, viewH);
+      gl.uniform2f(uS.uCam, camX, camY);
+      gl.uniform1f(uS.uZoom, zoom);
+      gl.uniform1i(uS.uLens, lens);
+      gl.uniform1f(uS.uTime, nowMs * 0.001);
+      gl.bindVertexArray(vaoStruct);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 18, CELLS);
 
-    // Draw Call 3: 2,048 Autonomous Evolving Citizens
-    gl.useProgram(progAgent);
-    gl.uniform1f(gl.getUniformLocation(progAgent, 'uN'), GRID_N);
-    gl.uniform2f(gl.getUniformLocation(progAgent, 'uViewport'), viewW, viewH);
-    gl.uniform2f(gl.getUniformLocation(progAgent, 'uCam'), camX, camY);
-    gl.uniform1f(gl.getUniformLocation(progAgent, 'uZoom'), zoom);
-    gl.bindVertexArray(vaoAgent);
-    gl.drawArrays(gl.POINTS, 0, agCount);
-    gl.bindVertexArray(null);
+      gl.useProgram(progAgent);
+      gl.uniform1f(uA.uN, GRID_N);
+      gl.uniform2f(uA.uViewport, viewW, viewH);
+      gl.uniform2f(uA.uCam, camX, camY);
+      gl.uniform1f(uA.uZoom, zoom);
+      gl.bindVertexArray(vaoAgent);
+      gl.drawArrays(gl.POINTS, 0, agCount);
+      gl.bindVertexArray(null);
+    }
 
-    // 2D HUD overlay (selection marker + Sovereign Catastrophe shockwave)
     hudCtx.clearRect(0, 0, viewW, viewH);
     if (selectedTile) {
       const [sx, sy] = gridToScreen(selectedTile.x, selectedTile.y);
       const hw = 8.0 * zoom, hh = 4.0 * zoom;
-      hudCtx.strokeStyle = '#7cc4b5';
-      hudCtx.lineWidth = 2;
+      hudCtx.strokeStyle = '#7cc4b5'; hudCtx.lineWidth = 2;
       hudCtx.beginPath();
       hudCtx.moveTo(sx, sy - hh); hudCtx.lineTo(sx + hw, sy);
       hudCtx.lineTo(sx, sy + hh); hudCtx.lineTo(sx - hw, sy);
@@ -898,18 +957,17 @@ async function boot() {
 
     frames++; uiTick++;
     if (nowMs - fpsLast >= 500) {
-      const fps = Math.round((frames * 1000) / (nowMs - fpsLast));
-      document.getElementById('perfLabel').textContent = `${fps} fps`;
+      document.getElementById('perfLabel').textContent = `${Math.round((frames * 1000) / (nowMs - fpsLast))} fps`;
       frames = 0; fpsLast = nowMs;
     }
-    if (uiTick % 12 === 0) updateUI();
+    if (uiTick % 10 === 0) updateUI();
     requestAnimationFrame(renderFrame);
   }
   requestAnimationFrame(renderFrame);
 }
 
 boot().catch(err => {
-  document.getElementById('bootStatus').textContent = 'Boot error: ' + err.message;
+  document.getElementById('bootStatus').textContent = 'Boot error: ' + (err && err.message ? err.message : String(err));
   console.error(err);
 });
 </script>

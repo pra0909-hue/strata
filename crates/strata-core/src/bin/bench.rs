@@ -24,8 +24,12 @@ fn main() {
     println!("Simulated {} years ({} ticks) in {:.3} s", years, total_ticks, dt);
     println!("Speed: {:.3} ms/tick ({:.1} ticks/sec, {:.2} years/sec)", ms_per_tick, 1000.0 / ms_per_tick, years_per_sec);
     println!(
-        "Year {:.0} | Pop {:.0} | Structs {:.0} | Multi-Tile Bonds {:.0} | Bridges {:.0} | Collapses {:.0} | OOV {:.0}",
+        "Year {:.0} | Pop {:.0} | Structs {:.0} | Bonds {:.0} | Bridges {:.0} | Collapses {:.0} | OOV {:.0}",
         t[0], t[2], t[3], t[4], t[5], t[6], t[7]
+    );
+    println!(
+        "v0.3 Spatial Topology -> Courtyards: {:.0} | Express Corridors: {:.0} | Megastructures: {:.0}",
+        t[24], t[25], t[26]
     );
     println!(
         "Exact Matter Conservation Error: {:.3e} | g_scar mean={:+.2} std={:.2} | Live ASAL OE={:.4}",

@@ -126,8 +126,14 @@ mod tests {
         w.fast_forward_years(12);
         let struct_count = w.struct_alive.iter().filter(|&&a| a != 0).count();
         let bond_sum: usize = w.struct_bonds.iter().map(|&b| b as usize).sum();
+        let courtyards = w.telemetry_packed[24] as usize;
+        let corridors = w.telemetry_packed[25] as usize;
+        let megas = w.telemetry_packed[26] as usize;
         assert!(struct_count > 100, "Expected emergent structures on 128x128, got {struct_count}");
         assert!(bond_sum > 100, "Expected multi-tile structural bonds, got {bond_sum}");
+        assert!(courtyards > 0, "Expected v0.3 enclosed courtyards to emerge, got {courtyards}");
+        assert!(corridors > 0, "Expected v0.3 express corridors to emerge, got {corridors}");
+        assert!(megas > 0, "Expected v0.3 vertical megastructures to emerge, got {megas}");
         assert!(
             w.matter_error < 1e-8,
             "Exact matter conservation failed on 128x128: {}",
