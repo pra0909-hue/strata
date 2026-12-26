@@ -8,10 +8,10 @@ use crate::rng::{ou_step, Mulberry32};
 use crate::srp::{EpochCanonicalDeltaNetSrp, SRP_D};
 
 pub const TILE_STRIDE: usize = 8;
-pub const STRUCT_STRIDE: usize = 12;
-pub const AGENT_STRIDE: usize = 4;
-pub const TELEMETRY_LEN: usize = 28;
-pub const FOCUS_LEN: usize = 48;
+pub const STRUCT_STRIDE: usize = 16;
+pub const AGENT_STRIDE: usize = 8;
+pub const TELEMETRY_LEN: usize = 34;
+pub const FOCUS_LEN: usize = 56;
 pub const EMBED_DIM: usize = 24;
 pub const SIM_SECONDS_PER_YEAR: f64 = 365.0 * 86_400.0;
 
@@ -24,6 +24,7 @@ pub struct Genome {
     pub crowd_pref: f64,
     pub niche: [f64; 3], // Continuous simplex: [wFert, wStrata, wTrail], sum = 1.0
     pub arch: [f64; 6],  // [v, p, m, r, c, b]
+    pub dialect: f32,    // Regional architectural/cultural dialect (-1.0..=1.0)
     pub gen: u32,
 }
 
@@ -47,8 +48,11 @@ pub struct Agent {
     pub age_years: f32,
     pub structures_built: u32,
     pub collapses_survived: u16,
-    pub state: u8, // 0=wander, 1=build, 2=hesitate, 3=flee
+    pub state: u8, // 0=wander, 1=build, 2=hesitate, 3=flee, 4=rest_hearth
     pub hesitate_ticks: u8,
+    pub rumor_id: u16,
+    pub rumor_tone: f32,
+    pub rumor_strength: f32,
 }
 
 #[derive(Clone, Debug)]
@@ -78,10 +82,10 @@ pub struct StrataWorld {
     pub min_pop: usize,
 
     // Independent deterministic PRNG streams
-    env_rng: Mulberry32,
-    l1_rng: Mulberry32,
-    agent_rng: Mulberry32,
-    evo_rng: Mulberry32,
+    pub(crate) env_rng: Mulberry32,
+    pub(crate) l1_rng: Mulberry32,
+    pub(crate) agent_rng: Mulberry32,
+    pub(crate) evo_rng: Mulberry32,
 
     pub srp: EpochCanonicalDeltaNetSrp,
     pub guard: RiverbedBoundaryGuard,
@@ -93,7 +97,7 @@ pub struct StrataWorld {
     pub year: u32,
     pub day_of_year: u32, // 1..=365
     pub day_seconds: f64, // 0.0..86400.0 (real-world 1x = 1.0 sim-sec / real-sec)
-    realtime_macro_accum: f64,
+    pub(crate) realtime_macro_accum: f64,
 
     // Terrain + Exact Conserved f64 Matter Reservoir (Flow-Lenia)
     pub elevation: Vec<f32>,
@@ -122,16 +126,23 @@ pub struct StrataWorld {
     pub struct_c: Vec<f32>,
     pub struct_b: Vec<f32>,
     pub struct_g_scar: Vec<f32>,
+    pub struct_dialect: Vec<f32>,
     pub struct_bonds: Vec<u8>,
     pub struct_bond_mask: Vec<u8>,
     pub struct_gen: Vec<u32>,
 
+    // Cultural rumor aura per tile (-1.0..=1.0) & zero-alloc contagion scratch
+    pub tile_rumor: Vec<f32>,
+    rumor_cell_id: Vec<u16>,
+    rumor_cell_str: Vec<f32>,
+    rumor_cell_tone: Vec<f32>,
+
     // Reusable per-tick scratch occupancy (ZERO allocations per step!)
-    occ_scratch: Vec<u16>,
+    pub(crate) occ_scratch: Vec<u16>,
 
     // Bedrock geological chemistry (drives cross-seed civilizational divergence)
-    planet_mineral_shift: f64,
-    planet_arch_bias: [f64; 6],
+    pub(crate) planet_mineral_shift: f64,
+    pub(crate) planet_arch_bias: [f64; 6],
 
     // Exact matter conservation tracking
     pub initial_total_matter: f64,
@@ -146,18 +157,18 @@ pub struct StrataWorld {
     // Sovereign Catastrophe
     pub catastrophe: Option<Catastrophe>,
     pub collapse_count: u32,
-    collapse_cooldown: u32,
-    focus_counted_catastrophe_id: u32,
+    pub(crate) collapse_cooldown: u32,
+    pub(crate) focus_counted_catastrophe_id: u32,
 
     // Minimal user pebble budget
     pub pebble_budget: u32,
     pub pebble_max: u32,
-    pebble_recharge_ticks: u32,
+    pub(crate) pebble_recharge_ticks: u32,
 
     // Autonomous citizens
     pub agents: Vec<Agent>,
-    next_agent_id: u32,
-    season_build_count: u32,
+    pub(crate) next_agent_id: u32,
+    pub(crate) season_build_count: u32,
 
     // v0.5 Focused Citizen UZU Micro-Layer & Direct Lineage Inheritance
     pub focused_agent_id: u32,
@@ -172,9 +183,22 @@ pub struct StrataWorld {
     pub focus_bias_fear: f32,  // UZU L3->L2 write-back clamped [-0.18, +0.18]
     pub focus_recent_events: u32,
 
+    // v1.0 Rumor contagion & cultural dialect telemetry
+    pub rumor_seq: u16,
+    pub active_rumor_id: u16,
+    pub active_rumor_tone: f32,
+    pub active_rumor_carriers: u32,
+    pub active_rumor_peak_carriers: u32,
+    pub active_rumor_seed_year: u32,
+    pub active_rumor_gen_span: u32,
+    pub dialect_divergence: f32,
+
     // Live ASAL Open-Endedness embeddings
-    asal_embeddings: Vec<[f64; EMBED_DIM]>,
+    pub(crate) asal_embeddings: Vec<[f64; EMBED_DIM]>,
     pub live_oe: f64,
+
+    // Persistence snapshot staging buffer
+    pub snapshot_buf: Vec<u8>,
 
     // Zero-copy GPU-ready packed render buffers (directly mapped into WASM linear memory!)
     pub tile_packed: Vec<f32>,
@@ -248,9 +272,14 @@ impl StrataWorld {
             struct_c: vec![0.0; cells],
             struct_b: vec![0.0; cells],
             struct_g_scar: vec![0.0; cells],
+            struct_dialect: vec![0.0; cells],
             struct_bonds: vec![0; cells],
             struct_bond_mask: vec![0; cells],
             struct_gen: vec![0; cells],
+            tile_rumor: vec![0.0; cells],
+            rumor_cell_id: vec![0; cells],
+            rumor_cell_str: vec![0.0; cells],
+            rumor_cell_tone: vec![0.0; cells],
             occ_scratch: vec![0; cells],
             planet_mineral_shift,
             planet_arch_bias,
@@ -281,8 +310,17 @@ impl StrataWorld {
             focus_bias_scent: 0.0,
             focus_bias_fear: 0.0,
             focus_recent_events: 0,
+            rumor_seq: 0,
+            active_rumor_id: 0,
+            active_rumor_tone: 0.0,
+            active_rumor_carriers: 0,
+            active_rumor_peak_carriers: 0,
+            active_rumor_seed_year: 0,
+            active_rumor_gen_span: 0,
+            dialect_divergence: 0.0,
             asal_embeddings: Vec::with_capacity(64),
             live_oe: 0.0,
+            snapshot_buf: Vec::new(),
             tile_packed: vec![0.0; cells * TILE_STRIDE],
             struct_packed: vec![0.0; cells * STRUCT_STRIDE],
             agent_packed: vec![0.0; max_pop * AGENT_STRIDE],
@@ -396,6 +434,7 @@ impl StrataWorld {
                     m(p.arch[4], 0.13, 0.04, 0.98),
                     m(p.arch[5], 0.13, 0.04, 0.98),
                 ],
+                dialect: (p.dialect + (self.evo_rng.gauss() * 0.035) as f32).clamp(-1.0, 1.0),
                 gen: p.gen + 1,
             }
         } else {
@@ -420,6 +459,7 @@ impl StrataWorld {
                     (self.evo_rng.range_f64(0.32, 0.76) + pb[4] * 0.6).clamp(0.06, 0.96),
                     (self.evo_rng.range_f64(0.18, 0.54) + pb[5] * 0.6).clamp(0.06, 0.96),
                 ],
+                dialect: self.evo_rng.range_f64(-0.6, 0.6) as f32,
                 gen: 1,
             }
         }
@@ -440,7 +480,9 @@ impl StrataWorld {
                 x = self.agent_rng.range_usize(2, n - 2);
                 y = self.agent_rng.range_usize(2, n - 2);
             }
-            let dna = self.create_genome(None);
+            let mut dna = self.create_genome(None);
+            let bank_bias = ((x as f32 / n as f32) - 0.5) * 1.6;
+            dna.dialect = (bank_bias + self.evo_rng.range_f64(-0.18, 0.18) as f32).clamp(-1.0, 1.0);
             let gut = self.l1_rng.range_f64(-0.25, 0.25);
             let energy = self.agent_rng.range_f64(0.62, 0.92);
             let age_years = self.agent_rng.range_f64(16.0, 44.0) as f32;
@@ -468,6 +510,9 @@ impl StrataWorld {
                 collapses_survived: 0,
                 state: 0,
                 hesitate_ticks: 0,
+                rumor_id: 0,
+                rumor_tone: 0.0,
+                rumor_strength: 0.0,
             });
         }
     }
@@ -624,6 +669,14 @@ impl StrataWorld {
         self.focus_packed.fill(0.0);
     }
 
+    /// Matches WebGL2 computeAtmosphere() nightMix exactly (0.0 = midday, 1.0 = deep night).
+    #[inline]
+    pub fn night_factor(&self) -> f64 {
+        let phase = ((self.day_seconds / 86_400.0) - 0.25).rem_euclid(1.0);
+        let sun_elev = (phase * core::f64::consts::TAU).sin();
+        (0.5 - sun_elev * 0.75).clamp(0.0, 1.0)
+    }
+
     /// UZU L3 -> L2 Safety-Braked Voice Write-Back (clamped [-0.18, +0.18], blocked during Sovereign Catastrophe).
     pub fn focus_receive_voice(
         &mut self,
@@ -650,16 +703,33 @@ impl StrataWorld {
         self.focus_vortex_ttl = 27.0;
         self.focus_recent_events |= 1 << 7; // heard_voice
 
+        // Seed a physical alley rumor wave from the focused resident (propagates via proximity & generations)
+        self.rumor_seq = self.rumor_seq.wrapping_add(1);
+        if self.rumor_seq == 0 {
+            self.rumor_seq = 1;
+        }
+        let tone = (valence * 0.55 + (ds - df) * 2.5).clamp(-1.0, 1.0);
+        let rid = self.rumor_seq;
+        self.active_rumor_id = rid;
+        self.active_rumor_tone = tone;
+        self.active_rumor_seed_year = self.year;
+        self.active_rumor_peak_carriers = 1;
+        self.active_rumor_gen_span = 0;
+
         if let Some(ag) = self.agents.iter_mut().find(|a| a.id == self.focused_agent_id) {
             let v = valence.clamp(-1.0, 1.0) as f64;
             let ar = arousal.clamp(0.0, 1.0) as f64;
             // Subtle somatic ripple gated by L0 sensitivity (anti-Skinner box: cannot directly force mood!)
             ag.gut_tone = (ag.gut_tone + v * 0.06 * ag.dna.alpha_sens).clamp(-1.0, 1.0);
+            ag.rumor_id = rid;
+            ag.rumor_tone = tone;
+            ag.rumor_strength = 0.88;
             if ar > 0.55 || df > 0.08 {
                 ag.hesitate_ticks = ag.hesitate_ticks.max(2);
                 ag.state = 2;
             }
         }
+        self.active_rumor_carriers = self.agents.iter().filter(|a| a.rumor_strength > 0.10).count() as u32;
         self.sync_focus_packed();
         0
     }
@@ -707,16 +777,19 @@ impl StrataWorld {
             }
         }
 
-        // 4. Smooth human-pace locomotion (at 1x: ~0.42 tiles/sec; at 1 day/min: brisk ~2.0 tiles/sec)
+        // 4. Smooth human-pace locomotion (slower nocturnal rhythm around hearths unless in catastrophe)
+        let night = self.night_factor();
+        let in_cat = self.catastrophe.is_some();
         let speed_ratio = if real_dt > 1e-6 { (sim_dt / real_dt).max(1.0) } else { 1.0 };
-        let visual_tiles_per_sec = (0.42 * (1.0 + speed_ratio.ln() * 0.45)).min(2.6) as f32;
+        let night_pace = if in_cat { 1.0 } else { 1.0 - 0.35 * night };
+        let visual_tiles_per_sec = (0.42 * night_pace * (1.0 + speed_ratio.ln() * 0.45)).min(2.6) as f32;
         let phase_inc = visual_tiles_per_sec * (real_dt as f32);
         let n = self.n;
         let dirs: [(isize, isize); 5] = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)];
         let focused_id = self.focused_agent_id;
         let f_scent = self.focus_bias_scent as f64;
         let f_fear = self.focus_bias_fear as f64;
-        let in_cat = self.catastrophe.is_some();
+        let mut any_moved = false;
 
         for a_idx in 0..self.agents.len() {
             let is_focused = self.agents[a_idx].id == focused_id && focused_id != 0;
@@ -739,6 +812,7 @@ impl StrataWorld {
                 continue;
             }
             self.agents[a_idx].walk_phase -= 1.0;
+            any_moved = true;
 
             let ax = self.agents[a_idx].target_x;
             let ay = self.agents[a_idx].target_y;
@@ -759,7 +833,7 @@ impl StrataWorld {
                 ag.gut_tone = (ag.gut_tone * (-ag.dna.lambda_rec * 0.15).exp() + ag.dna.alpha_sens * gn).clamp(-1.0, 1.0);
             }
 
-            // Pick next adjacent tile using lightweight pymdp gradient
+            // Pick next adjacent tile using lightweight pymdp gradient + nocturnal hearth shelter pull
             let g_scar = self.agents[a_idx].dna.g_scar;
             let gut_tone = self.agents[a_idx].gut_tone;
             let niche = self.agents[a_idx].dna.niche;
@@ -781,11 +855,25 @@ impl StrataWorld {
                     continue;
                 }
                 let topo = self.struct_topo[ni];
+                let night_pull = if night > 0.45 && !in_cat {
+                    if topo == 1 {
+                        1.05 * night
+                    } else if alive == 1 {
+                        0.85 * night
+                    } else if topo == 2 {
+                        0.40 * night
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
+                };
                 let mut val = niche[0] * (self.fertility[ni] as f64) * 1.6
                     + niche[1] * (self.strata_matter[ni].min(3.0) * 0.9 + (self.shared_scar[ni] as f64) * 1.1)
                     + niche[2] * (self.trails[ni] as f64) * 1.6
                     - 1.45 * g_scar * (self.shared_scar[ni] as f64)
-                    + if alive == 2 { 0.65 } else if topo == 1 { 0.55 } else if topo == 2 { 0.45 } else { 0.0 };
+                    + if alive == 2 { 0.65 } else if topo == 1 { 0.55 } else if topo == 2 { 0.45 } else { 0.0 }
+                    + night_pull;
                 let mut scent = self.karma_scent[ni] as f64;
                 let mut fear = self.karma_fear[ni] as f64;
                 if is_focused {
@@ -820,14 +908,21 @@ impl StrataWorld {
             let ni = ny * n + nx;
             self.agents[a_idx].target_x = nx;
             self.agents[a_idx].target_y = ny;
-            self.agents[a_idx].state = if in_cat { 3 } else { 0 };
+            let alive_n = self.struct_alive[ni];
+            let topo_n = self.struct_topo[ni];
+            let staying_hearth = night > 0.45 && !in_cat && nx == ax && ny == ay && (alive_n == 1 || topo_n == 1);
+            self.agents[a_idx].state = if in_cat {
+                3
+            } else if staying_hearth {
+                4
+            } else {
+                0
+            };
             if nx != ax || ny != ay {
                 self.trails[ni] = (self.trails[ni] + 0.008).min(1.0);
             }
 
             if is_focused {
-                let alive_n = self.struct_alive[ni];
-                let topo_n = self.struct_topo[ni];
                 if alive_n == 2 { self.focus_recent_events |= 1 << 1; }
                 if topo_n == 1 { self.focus_recent_events |= 1 << 2; }
                 if topo_n == 2 { self.focus_recent_events |= 1 << 3; }
@@ -835,7 +930,18 @@ impl StrataWorld {
                 if self.shared_scar[cur_idx] > 0.42 && g_scar > 0.25 {
                     self.focus_recent_events |= 1 << 5;
                 }
+                if staying_hearth {
+                    self.focus_recent_events |= 1 << 11; // resting_hearth
+                }
             }
+        }
+
+        if any_moved {
+            self.occ_scratch.fill(0);
+            for ag in &self.agents {
+                self.occ_scratch[ag.y * n + ag.x] = self.occ_scratch[ag.y * n + ag.x].saturating_add(1);
+            }
+            self.step_rumor_contagion(night, false);
         }
 
         // 5. Bridge accumulated real-time seconds seamlessly into macro morphogenesis ticks
@@ -938,6 +1044,112 @@ impl StrataWorld {
         }
     }
 
+    /// Zero-allocation 2-pass physical rumor contagion across co-located & adjacent citizens.
+    fn step_rumor_contagion(&mut self, night: f64, is_macro: bool) {
+        let n = self.n;
+        let focused_id = self.focused_agent_id;
+        let decay = if is_macro { 0.9965_f32 } else { 0.9996_f32 };
+        let base_spread = if night > 0.5 { 0.36_f64 } else { 0.14_f64 };
+        let rate_scale = if is_macro { 1.0_f64 } else { 0.25_f64 };
+
+        // Pass 1: Decay rumors & deposit strongest carrier per cell + subtle tile_rumor imprint
+        self.rumor_cell_str.fill(0.0);
+        self.rumor_cell_id.fill(0);
+        self.rumor_cell_tone.fill(0.0);
+
+        let mut carriers = 0u32;
+        for ag in &mut self.agents {
+            if ag.rumor_strength > 0.0 {
+                ag.rumor_strength *= decay;
+                if ag.rumor_strength < 0.06 {
+                    ag.rumor_id = 0;
+                    ag.rumor_strength = 0.0;
+                    ag.rumor_tone = 0.0;
+                }
+            }
+            if ag.rumor_strength > 0.10 {
+                carriers += 1;
+            }
+            if ag.rumor_strength > 0.12 && ag.rumor_id != 0 {
+                let ci = ag.y * n + ag.x;
+                if ag.rumor_strength > self.rumor_cell_str[ci] {
+                    self.rumor_cell_str[ci] = ag.rumor_strength;
+                    self.rumor_cell_id[ci] = ag.rumor_id;
+                    self.rumor_cell_tone[ci] = ag.rumor_tone;
+                }
+                let imp = ag.rumor_tone * ag.rumor_strength * if is_macro { 0.045 } else { 0.015 };
+                self.tile_rumor[ci] = (self.tile_rumor[ci] + imp).clamp(-0.85, 0.85);
+            }
+        }
+
+        // Pass 2: Adjacent proximity contagion (strongest in courtyards & at night hearths!)
+        let dirs: [(isize, isize); 5] = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)];
+        let mut newly_infected = 0u32;
+        for a_idx in 0..self.agents.len() {
+            let (ax, ay, cur_str, crowd_pref, is_focused, cur_id) = {
+                let ag = &self.agents[a_idx];
+                (ag.x, ag.y, ag.rumor_strength, ag.dna.crowd_pref, focused_id != 0 && ag.id == focused_id, ag.rumor_id)
+            };
+            let ci = ay * n + ax;
+            let mut best_str = 0.0_f32;
+            let mut best_id = 0u16;
+            let mut best_tone = 0.0_f32;
+            for &(dx, dy) in &dirs {
+                let nx = ax as isize + dx;
+                let ny = ay as isize + dy;
+                if nx < 0 || ny < 0 || nx >= n as isize || ny >= n as isize {
+                    continue;
+                }
+                let ni = (ny as usize) * n + (nx as usize);
+                if self.rumor_cell_str[ni] > best_str && self.rumor_cell_id[ni] != 0 {
+                    best_str = self.rumor_cell_str[ni];
+                    best_id = self.rumor_cell_id[ni];
+                    best_tone = self.rumor_cell_tone[ni];
+                }
+            }
+
+            if best_id != 0 && best_str * 0.78 > cur_str + 0.05 {
+                let topo_boost = if self.struct_topo[ci] == 1 { 0.36_f64 } else { base_spread };
+                let p = topo_boost * (best_str as f64) * (0.65 + 0.35 * crowd_pref.max(0.0)) * rate_scale;
+                if self.agent_rng.next_f64() < p {
+                    let drift = (self.agent_rng.next_f32() - 0.5) * 0.14;
+                    let ag = &mut self.agents[a_idx];
+                    if ag.rumor_strength <= 0.10 {
+                        newly_infected += 1;
+                    }
+                    ag.rumor_id = best_id;
+                    ag.rumor_strength = (best_str * 0.78).clamp(0.0, 0.95);
+                    ag.rumor_tone = (best_tone + drift).clamp(-1.0, 1.0);
+                    if is_focused {
+                        self.focus_recent_events |= 1 << 10; // heard_rumor
+                    }
+                }
+            } else if is_focused && cur_id != 0 && cur_str > 0.20 && self.occ_scratch[ci] > 1 {
+                self.focus_recent_events |= 1 << 10;
+            }
+
+            // Tiny bounded whisper echo onto L3 karma & cultural dialect
+            if is_macro {
+                let r_str = self.agents[a_idx].rumor_strength;
+                if r_str > 0.12 {
+                    let r_tone = self.agents[a_idx].rumor_tone;
+                    if r_tone >= 0.0 {
+                        self.karma_scent[ci] = (self.karma_scent[ci] + 0.006 * r_str * r_tone).clamp(0.0, 1.0);
+                    } else {
+                        self.karma_fear[ci] = (self.karma_fear[ci] + 0.006 * r_str * (-r_tone)).clamp(0.0, 1.0);
+                    }
+                    let ag = &mut self.agents[a_idx];
+                    ag.dna.dialect = (ag.dna.dialect + 0.002 * r_tone * r_str).clamp(-1.0, 1.0);
+                }
+            }
+        }
+
+        self.active_rumor_carriers = carriers.saturating_add(newly_infected);
+        if self.active_rumor_carriers > self.active_rumor_peak_carriers {
+            self.active_rumor_peak_carriers = self.active_rumor_carriers;
+        }
+    }
+
     fn step_agents(&mut self) {
         let n = self.n;
         let dirs: [(isize, isize); 5] = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)];
@@ -948,6 +1160,7 @@ impl StrataWorld {
         let focused_id = self.focused_agent_id;
         let f_scent = self.focus_bias_scent as f64;
         let f_fear = self.focus_bias_fear as f64;
+        let night = self.night_factor();
 
         for a_idx in 0..self.agents.len() {
             let (ax, ay, cur_idx, is_focused);
@@ -1042,6 +1255,18 @@ impl StrataWorld {
                     0.0
                 };
 
+                let night_pull = if night > 0.45 && !in_cat {
+                    if topo == 1 {
+                        0.75 * night
+                    } else if alive == 1 {
+                        0.55 * night
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
+                };
+
                 let st_bonus = if alive != 0 {
                     (self.struct_p[ni] as f64) * 0.28
                         + (self.struct_r[ni] as f64) * rho_stick * 0.45
@@ -1051,7 +1276,7 @@ impl StrataWorld {
                     0.62 // Enclosed courtyard sanctuary attraction
                 } else {
                     0.0
-                };
+                } + night_pull;
 
                 let c_term = if alive != 0 { (self.struct_c[ni] as f64) * 1.1 } else { 0.0 };
                 let neg_efe = w_fert * (self.fertility[ni] as f64) * 2.2
@@ -1149,11 +1374,13 @@ impl StrataWorld {
             // Smooth continuous simplex ecological metabolism (zero hardcoded species classes!)
             let alive = self.struct_alive[new_idx];
             let topo_here = self.struct_topo[new_idx];
+            let resting_hearth = night > 0.45 && !in_cat && !moved && (alive == 1 || topo_here == 1);
             if is_focused {
                 if alive == 2 { self.focus_recent_events |= 1 << 1; }
                 if topo_here == 1 { self.focus_recent_events |= 1 << 2; }
                 if topo_here == 2 { self.focus_recent_events |= 1 << 3; }
                 if topo_here == 3 { self.focus_recent_events |= 1 << 4; }
+                if resting_hearth { self.focus_recent_events |= 1 << 11; }
             }
             let cleanliness = (1.0 - (self.shared_scar[new_idx] as f64) * 1.30).max(0.08);
             let fert = self.fertility[new_idx] as f64;
@@ -1203,7 +1430,13 @@ impl StrataWorld {
             let new_energy = {
                 let ag = &mut self.agents[a_idx];
                 ag.energy = (ag.energy + fert_harvest + strata_harvest + trail_harvest + st_e_draw - cost).clamp(0.0, 1.45);
-                ag.state = if in_cat { 3 } else { 0 };
+                ag.state = if in_cat {
+                    3
+                } else if resting_hearth {
+                    4
+                } else {
+                    0
+                };
                 ag.energy
             };
 
@@ -1212,18 +1445,21 @@ impl StrataWorld {
             let is_preserved_open = alive == 0
                 && (topo_here == 1 || (self.trails[new_idx] > 0.56 && self.agents[a_idx].dna.arch[4] < 0.72));
 
-            let build_chance = (0.024 + (new_energy - 0.52).max(0.0) * 0.07) * (1.0 + (zeit[0] as f64) * 0.18);
+            let build_night_mod = (1.0 - 0.28 * night).max(0.72);
+            let build_chance = (0.024 + (new_energy - 0.52).max(0.0) * 0.07)
+                * (1.0 + (zeit[0] as f64) * 0.18)
+                * build_night_mod;
             if !in_cat
                 && !is_preserved_open
                 && new_energy > 0.52
                 && self.water[new_idx] < 0.68
                 && self.agent_rng.next_f64() < build_chance
             {
-                let (arch, g_sc, gen_id, gt) = {
+                let (arch, g_sc, gen_id, gt, dialect) = {
                     let ag = &self.agents[a_idx];
-                    (ag.dna.arch, ag.dna.g_scar, ag.dna.gen, ag.gut_tone)
+                    (ag.dna.arch, ag.dna.g_scar, ag.dna.gen, ag.gut_tone, ag.dna.dialect)
                 };
-                if self.deposit_conserved_morphogenesis(new_idx, arch, g_sc, gen_id, gt, zeit) {
+                if self.deposit_conserved_morphogenesis(new_idx, arch, g_sc, gen_id, gt, dialect, zeit) {
                     let ag = &mut self.agents[a_idx];
                     ag.energy -= 0.14;
                     ag.state = 1;
@@ -1235,6 +1471,9 @@ impl StrataWorld {
                 }
             }
         }
+
+        // Physical proximity rumor contagion across co-located & adjacent citizens
+        self.step_rumor_contagion(night, true);
     }
 
     /// P42 Atomic Check-Before-Mutate Conserved Matter Deposition (exact f64 conservation).
@@ -1245,6 +1484,7 @@ impl StrataWorld {
         g_scar: f64,
         gen_id: u32,
         gut_tone: f64,
+        dialect: f32,
         zeit: [f32; SRP_D],
     ) -> bool {
         let need_mass = 0.24_f64;
@@ -1285,6 +1525,7 @@ impl StrataWorld {
             self.struct_c[ci] = c as f32;
             self.struct_b[ci] = b as f32;
             self.struct_g_scar[ci] = g_scar as f32;
+            self.struct_dialect[ci] = dialect.clamp(-1.0, 1.0);
             self.struct_bonds[ci] = 0;
             self.struct_bond_mask[ci] = 0;
             self.struct_gen[ci] = gen_id;
@@ -1301,6 +1542,7 @@ impl StrataWorld {
             self.struct_mass[ci] = ex_m + drawn;
             self.struct_energy[ci] = (self.struct_energy[ci] + 0.32).min(1.6);
             self.struct_g_scar[ci] = self.struct_g_scar[ci] * iw + (g_scar as f32) * w;
+            self.struct_dialect[ci] = (self.struct_dialect[ci] * iw + dialect * w).clamp(-1.0, 1.0);
             self.struct_gen[ci] = self.struct_gen[ci].max(gen_id);
         }
         true
@@ -1335,6 +1577,7 @@ impl StrataWorld {
                     0.992
                 };
                 self.shared_scar[i] *= scar_dec;
+                self.tile_rumor[i] *= 0.988;
 
                 let base_fert = (0.26 + self.water[i] * 0.60 + hum_shift).min(1.0);
                 self.fertility[i] += (base_fert - self.fertility[i]) * 0.014;
@@ -1373,6 +1616,7 @@ impl StrataWorld {
                 let sr = self.struct_r[i];
                 let sc = self.struct_c[i];
                 let sb = self.struct_b[i];
+                let sd = self.struct_dialect[i];
 
                 let mut bonds = 0u8;
                 let mut mask = 0u8;
@@ -1405,12 +1649,13 @@ impl StrataWorld {
                                 self.struct_energy[ni] += e_diff;
                             }
 
-                            // Flow-Lenia gentle parameter diffusion across bonded neighbors
+                            // Flow-Lenia gentle parameter & cultural dialect diffusion across bonded neighbors/bridges
                             let dw = 0.006 * sc;
                             self.struct_v[ni] += (sv - self.struct_v[ni]) * dw;
                             self.struct_p[ni] += (sp - self.struct_p[ni]) * dw;
                             self.struct_r[ni] += (sr - self.struct_r[ni]) * dw;
                             self.struct_c[ni] += (sc - self.struct_c[ni]) * dw;
+                            self.struct_dialect[ni] = (self.struct_dialect[ni] + (sd - self.struct_dialect[ni]) * (0.008 * sc)).clamp(-1.0, 1.0);
                         }
                     }
                 }
@@ -1506,6 +1751,7 @@ impl StrataWorld {
                             self.struct_c[ti] = bc;
                             self.struct_b[ti] = bb;
                             self.struct_g_scar[ti] = self.struct_g_scar[i];
+                            self.struct_dialect[ti] = (sd + (self.evo_rng.gauss() * 0.03) as f32).clamp(-1.0, 1.0);
                             self.struct_bonds[ti] = 1;
                             self.struct_bond_mask[ti] = opp_bit;
                             self.struct_gen[ti] = self.struct_gen[i];
@@ -1764,6 +2010,11 @@ impl StrataWorld {
                 let gut = self.l1_rng.range_f64(-0.2, 0.2);
                 let id = self.next_agent_id;
                 self.next_agent_id += 1;
+                let (child_rumor_id, child_rumor_tone, child_rumor_str) = if ag.rumor_strength > 0.18 && ag.rumor_id != 0 {
+                    (ag.rumor_id, ag.rumor_tone, ag.rumor_strength * 0.58)
+                } else {
+                    (0, 0.0, 0.0)
+                };
                 babies.push(Agent {
                     id,
                     parent_id: ag.id,
@@ -1785,6 +2036,9 @@ impl StrataWorld {
                     collapses_survived: 0,
                     state: 0,
                     hesitate_ticks: 0,
+                    rumor_id: child_rumor_id,
+                    rumor_tone: child_rumor_tone,
+                    rumor_strength: child_rumor_str,
                 });
                 slots -= 1;
             }
@@ -1792,12 +2046,17 @@ impl StrataWorld {
         survivors.extend(babies);
 
         while survivors.len() < self.min_pop {
-            let (parent_opt, p_id, l_id) = if !survivors.is_empty() {
+            let (parent_opt, p_id, l_id, r_id, r_tone, r_str) = if !survivors.is_empty() {
                 let pick = self.evo_rng.range_usize(0, survivors.len());
                 let p = &survivors[pick];
-                (Some(p.dna.clone()), p.id, p.lineage_id)
+                let inherited = if p.rumor_strength > 0.18 && p.rumor_id != 0 {
+                    (p.rumor_id, p.rumor_tone, p.rumor_strength * 0.58)
+                } else {
+                    (0, 0.0, 0.0)
+                };
+                (Some(p.dna.clone()), p.id, p.lineage_id, inherited.0, inherited.1, inherited.2)
             } else {
-                (None, 0, self.next_agent_id)
+                (None, 0, self.next_agent_id, 0, 0.0, 0.0)
             };
             let dna = self.create_genome(parent_opt.as_ref());
             let rx = self.evo_rng.range_usize(2, self.n - 2);
@@ -1825,9 +2084,22 @@ impl StrataWorld {
                 collapses_survived: 0,
                 state: 0,
                 hesitate_ticks: 0,
+                rumor_id: r_id,
+                rumor_tone: r_tone,
+                rumor_strength: r_str,
             });
         }
         self.agents = survivors;
+
+        let rumor_carriers = self.agents.iter().filter(|a| a.rumor_strength > 0.10).count() as u32;
+        self.active_rumor_carriers = rumor_carriers;
+        if rumor_carriers > self.active_rumor_peak_carriers {
+            self.active_rumor_peak_carriers = rumor_carriers;
+        }
+        if rumor_carriers > 0 && self.active_rumor_id != 0 {
+            let span = self.year.saturating_sub(self.active_rumor_seed_year) / 22;
+            self.active_rumor_gen_span = self.active_rumor_gen_span.max(span);
+        }
 
         // Direct Lineage Inheritance when focused citizen reaches end of life
         if let Some((old_id, ox, oy, old_age, old_builds, cause)) = fallen_focus {
@@ -2011,6 +2283,16 @@ impl StrataWorld {
         let mut courtyard_count = 0usize;
         let mut corridor_count = 0usize;
         let mut megastructure_count = 0usize;
+        let mut dialect_sum = 0.0f64;
+        let mut dialect_sq = 0.0f64;
+
+        self.occ_scratch.fill(0);
+        for ag in &self.agents {
+            let ci = ag.y * self.n + ag.x;
+            if ci < self.cells {
+                self.occ_scratch[ci] = self.occ_scratch[ci].saturating_add(1);
+            }
+        }
 
         for i in 0..self.cells {
             let t_off = i * TILE_STRIDE;
@@ -2026,9 +2308,13 @@ impl StrataWorld {
             let s_off = i * STRUCT_STRIDE;
             let alive = self.struct_alive[i];
             let topo = self.struct_topo[i];
+            let occ_heat = (self.occ_scratch[i] as f32 / 4.0).min(1.0);
             if alive != 0 {
                 struct_count += 1;
                 bond_sum += self.struct_bonds[i] as usize;
+                let sd = self.struct_dialect[i] as f64;
+                dialect_sum += sd;
+                dialect_sq += sd * sd;
                 if alive == 2 {
                     bridge_count += 1;
                 }
@@ -2059,6 +2345,10 @@ impl StrataWorld {
                     0.0
                 };
                 self.struct_packed[s_off + 11] = gpu_code;
+                self.struct_packed[s_off + 12] = self.struct_dialect[i];
+                self.struct_packed[s_off + 13] = self.tile_rumor[i];
+                self.struct_packed[s_off + 14] = occ_heat;
+                self.struct_packed[s_off + 15] = (self.year.saturating_sub(self.struct_gen[i]) as f32 / 25.0).min(1.0);
             } else {
                 self.struct_packed[s_off] = 0.0;
                 if topo == 1 {
@@ -2067,7 +2357,18 @@ impl StrataWorld {
                 } else {
                     self.struct_packed[s_off + 11] = 0.0;
                 }
+                self.struct_packed[s_off + 12] = self.struct_dialect[i];
+                self.struct_packed[s_off + 13] = self.tile_rumor[i];
+                self.struct_packed[s_off + 14] = occ_heat;
+                self.struct_packed[s_off + 15] = 0.0;
             }
+        }
+
+        if struct_count > 1 {
+            let dm = dialect_sum / (struct_count as f64);
+            self.dialect_divergence = (dialect_sq / (struct_count as f64) - dm * dm).max(0.0).sqrt() as f32;
+        } else {
+            self.dialect_divergence = 0.0;
         }
 
         let mut g_sum = 0.0f64;
@@ -2075,11 +2376,25 @@ impl StrataWorld {
         let mut pos_c = 0u32;
         let mut mid_c = 0u32;
         let mut neg_c = 0u32;
+        let mut live_carriers = 0u32;
 
         let focused_id = self.focused_agent_id;
+        let n = self.n;
         for (idx, ag) in self.agents.iter().enumerate() {
+            if ag.rumor_strength > 0.10 {
+                live_carriers += 1;
+            }
             let a_off = idx * AGENT_STRIDE;
             if a_off + AGENT_STRIDE <= self.agent_packed.len() {
+                let ci = ag.y * n + ag.x;
+                let water = self.water[ci];
+                let strata_lift = if water <= 0.68 { (self.strata_matter[ci] as f32 * 0.55).min(1.8) } else { 0.0 };
+                let world_y = self.elevation[ci] * 5.2 + strata_lift + if self.struct_alive[ci] == 2 { 0.92 } else { 0.10 };
+                let rumor_signed = if ag.rumor_strength > 0.10 {
+                    ag.rumor_strength * if ag.rumor_tone >= 0.0 { 1.0 } else { -1.0 }
+                } else {
+                    0.0
+                };
                 self.agent_packed[a_off] = ag.fx;
                 self.agent_packed[a_off + 1] = ag.fy;
                 self.agent_packed[a_off + 2] = ag.dna.g_scar as f32;
@@ -2089,11 +2404,19 @@ impl StrataWorld {
                     ag.state as f32
                 };
                 self.agent_packed[a_off + 3] = st_encoded;
+                self.agent_packed[a_off + 4] = world_y;
+                self.agent_packed[a_off + 5] = ag.dna.dialect;
+                self.agent_packed[a_off + 6] = rumor_signed;
+                self.agent_packed[a_off + 7] = ag.walk_phase;
             }
             let g = ag.dna.g_scar;
             g_sum += g;
             g_sq += g * g;
             if g > 0.30 { pos_c += 1; } else if g < -0.10 { neg_c += 1; } else { mid_c += 1; }
+        }
+        self.active_rumor_carriers = live_carriers;
+        if live_carriers > self.active_rumor_peak_carriers {
+            self.active_rumor_peak_carriers = live_carriers;
         }
         let na = (self.agents.len().max(1)) as f64;
         let g_mean = g_sum / na;
@@ -2140,6 +2463,12 @@ impl StrataWorld {
             corridor_count as f64,
             megastructure_count as f64,
             ((courtyard_count + corridor_count + megastructure_count) as f64) / (struct_count.max(1) as f64),
+            self.active_rumor_carriers as f64,
+            self.active_rumor_peak_carriers as f64,
+            self.active_rumor_tone as f64,
+            self.active_rumor_gen_span as f64,
+            self.dialect_divergence as f64,
+            self.night_factor(),
         ];
 
         self.sync_focus_packed();
@@ -2150,6 +2479,8 @@ impl StrataWorld {
         self.focus_packed.fill(0.0);
         self.focus_packed[45] = self.day_of_year as f64;
         self.focus_packed[46] = self.day_seconds;
+        self.focus_packed[53] = self.active_rumor_carriers as f64;
+        self.focus_packed[54] = self.night_factor();
         if self.focused_agent_id == 0 {
             return;
         }
@@ -2163,7 +2494,7 @@ impl StrataWorld {
         let water = self.water[ci] as f64;
         let strata = self.strata_matter[ci];
         let strata_lift = if water <= 0.68 { (strata * 0.55).min(1.8) } else { 0.0 };
-        let world_y = elev * 5.2 + strata_lift + if self.struct_alive[ci] == 2 { 0.9 } else { 0.35 };
+        let world_y = elev * 5.2 + strata_lift + if self.struct_alive[ci] == 2 { 0.92 } else { 0.35 };
 
         let mut near_water = 0u32;
         let mut near_bridge = 0u32;
@@ -2172,6 +2503,7 @@ impl StrataWorld {
         let mut near_mega = 0u32;
         let mut near_struct = 0u32;
         let mut near_people = 0u32;
+        let mut near_rumor_carriers = 0u32;
 
         let r: isize = 2;
         for dy in -r..=r {
@@ -2198,6 +2530,9 @@ impl StrataWorld {
         for other in &self.agents {
             if other.id != ag.id && other.x.abs_diff(ag.x) <= 3 && other.y.abs_diff(ag.y) <= 3 {
                 near_people += 1;
+                if other.rumor_strength > 0.10 {
+                    near_rumor_carriers += 1;
+                }
             }
         }
 
@@ -2263,5 +2598,13 @@ impl StrataWorld {
         self.focus_packed[45] = self.day_of_year as f64;
         self.focus_packed[46] = self.day_seconds;
         self.focus_packed[47] = self.focus_recent_events as f64;
+        self.focus_packed[48] = ag.dna.dialect as f64;
+        self.focus_packed[49] = ag.rumor_id as f64;
+        self.focus_packed[50] = ag.rumor_strength as f64;
+        self.focus_packed[51] = ag.rumor_tone as f64;
+        self.focus_packed[52] = self.tile_rumor[ci] as f64;
+        self.focus_packed[53] = self.active_rumor_carriers as f64;
+        self.focus_packed[54] = self.night_factor();
+        self.focus_packed[55] = near_rumor_carriers as f64;
     }
 }

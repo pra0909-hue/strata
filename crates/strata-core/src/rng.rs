@@ -15,6 +15,18 @@ impl Mulberry32 {
     }
 
     #[inline]
+    pub fn state_u32(&self) -> u32 {
+        self.state
+    }
+
+    #[inline]
+    pub fn from_state(state: u32) -> Self {
+        Self {
+            state: if state == 0 { 1 } else { state },
+        }
+    }
+
+    #[inline]
     pub fn next_u32(&mut self) -> u32 {
         self.state = self.state.wrapping_add(0x6D2B_79F5);
         let mut t = self.state;

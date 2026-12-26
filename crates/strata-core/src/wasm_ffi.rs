@@ -174,3 +174,54 @@ pub unsafe extern "C" fn world_focus_clear_events(ptr: *mut StrataWorld) {
         w.focus_clear_recent_events();
     }
 }
+
+#[no_mangle]
+pub extern "C" fn world_struct_stride() -> u32 {
+    STRUCT_STRIDE as u32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_snapshot_save(ptr: *mut StrataWorld) -> u32 {
+    if let Some(w) = ptr.as_mut() {
+        w.snapshot_buf = w.save_snapshot();
+        w.snapshot_buf.len() as u32
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_snapshot_ptr(ptr: *const StrataWorld) -> *const u8 {
+    ptr.as_ref().map(|w| w.snapshot_buf.as_ptr()).unwrap_or(core::ptr::null())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_snapshot_alloc(ptr: *mut StrataWorld, len: u32) -> *mut u8 {
+    if let Some(w) = ptr.as_mut() {
+        let sz = (len as usize).min(16 * 1024 * 1024);
+        w.snapshot_buf.resize(sz, 0);
+        w.snapshot_buf.as_mut_ptr()
+    } else {
+        core::ptr::null_mut()
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_snapshot_load(ptr: *mut StrataWorld, len: u32) -> u32 {
+    if let Some(w) = ptr.as_mut() {
+        let sz = len as usize;
+        if sz > w.snapshot_buf.len() {
+            return 3;
+        }
+        match StrataWorld::load_snapshot(&w.snapshot_buf[..sz]) {
+            Ok(mut loaded) => {
+                loaded.snapshot_buf.clear();
+                *w = loaded;
+                0
+            }
+            Err(code) => code,
+        }
+    } else {
+        1
+    }
+}

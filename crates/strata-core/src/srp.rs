@@ -206,4 +206,79 @@ impl EpochCanonicalDeltaNetSrp {
         let denom = nr.sqrt() * nc.sqrt();
         if denom <= 1e-12 { 0.0 } else { dot / denom }
     }
+
+    pub fn write_state(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.oov_count.to_le_bytes());
+        for &v in &self.state_matrix {
+            out.extend_from_slice(&v.to_le_bytes());
+        }
+        for &a in &self.axes {
+            out.extend_from_slice(&a.to_le_bytes());
+        }
+        let b_len = self.buckets.len() as u32;
+        out.extend_from_slice(&b_len.to_le_bytes());
+        for (&epoch, b) in &self.buckets {
+            out.extend_from_slice(&epoch.to_le_bytes());
+            out.extend_from_slice(&b.count.to_le_bytes());
+            for &v in &b.b_sum {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+            for &v in &b.k_gram {
+                out.extend_from_slice(&v.to_le_bytes());
+            }
+        }
+    }
+
+    pub fn read_state(&mut self, data: &[u8], pos: &mut usize) -> bool {
+        fn ru32(data: &[u8], pos: &mut usize) -> Option<u32> {
+            let end = pos.checked_add(4)?;
+            let slice = data.get(*pos..end)?;
+            *pos = end;
+            Some(u32::from_le_bytes(slice.try_into().ok()?))
+        }
+        fn ru64(data: &[u8], pos: &mut usize) -> Option<u64> {
+            let end = pos.checked_add(8)?;
+            let slice = data.get(*pos..end)?;
+            *pos = end;
+            Some(u64::from_le_bytes(slice.try_into().ok()?))
+        }
+        fn ri64(data: &[u8], pos: &mut usize) -> Option<i64> {
+            Some(ru64(data, pos)? as i64)
+        }
+        fn rf32(data: &[u8], pos: &mut usize) -> Option<f32> {
+            Some(f32::from_bits(ru32(data, pos)?))
+        }
+
+        let Some(oov) = ru32(data, pos) else { return false; };
+        self.oov_count = oov;
+        for slot in &mut self.state_matrix {
+            let Some(v) = ri64(data, pos) else { return false; };
+            *slot = v;
+        }
+        for slot in &mut self.axes {
+            let Some(v) = rf32(data, pos) else { return false; };
+            *slot = v;
+        }
+        let Some(b_len) = ru32(data, pos) else { return false; };
+        if b_len > 4096 {
+            return false;
+        }
+        self.buckets.clear();
+        for _ in 0..b_len {
+            let Some(epoch) = ru64(data, pos) else { return false; };
+            let Some(count) = ri64(data, pos) else { return false; };
+            let mut b = EpochBucket::new();
+            b.count = count;
+            for slot in &mut b.b_sum {
+                let Some(v) = ri64(data, pos) else { return false; };
+                *slot = v;
+            }
+            for slot in &mut b.k_gram {
+                let Some(v) = ri64(data, pos) else { return false; };
+                *slot = v;
+            }
+            self.buckets.insert(epoch, b);
+        }
+        true
+    }
 }

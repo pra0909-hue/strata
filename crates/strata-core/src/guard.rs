@@ -84,4 +84,45 @@ impl RiverbedBoundaryGuard {
             }
         }
     }
+
+    pub fn write_state(&self, out: &mut Vec<u8>) {
+        out.extend_from_slice(&self.blocked_interventions.to_le_bytes());
+        out.extend_from_slice(&self.atomic_violations.to_le_bytes());
+        out.extend_from_slice(&self.welford_n.to_le_bytes());
+        out.extend_from_slice(&self.welford_mean.to_le_bytes());
+        out.extend_from_slice(&self.welford_m2.to_le_bytes());
+        out.extend_from_slice(&(self.verdict as u32).to_le_bytes());
+    }
+
+    pub fn read_state(&mut self, data: &[u8], pos: &mut usize) -> bool {
+        fn ru32(data: &[u8], pos: &mut usize) -> Option<u32> {
+            let end = pos.checked_add(4)?;
+            let slice = data.get(*pos..end)?;
+            *pos = end;
+            Some(u32::from_le_bytes(slice.try_into().ok()?))
+        }
+        fn ru64(data: &[u8], pos: &mut usize) -> Option<u64> {
+            let end = pos.checked_add(8)?;
+            let slice = data.get(*pos..end)?;
+            *pos = end;
+            Some(u64::from_le_bytes(slice.try_into().ok()?))
+        }
+        let Some(blocked) = ru32(data, pos) else { return false; };
+        let Some(atomic) = ru32(data, pos) else { return false; };
+        let Some(wn) = ru64(data, pos) else { return false; };
+        let Some(wmean_bits) = ru64(data, pos) else { return false; };
+        let Some(wm2_bits) = ru64(data, pos) else { return false; };
+        let Some(vcode) = ru32(data, pos) else { return false; };
+        self.blocked_interventions = blocked;
+        self.atomic_violations = atomic;
+        self.welford_n = wn;
+        self.welford_mean = f64::from_bits(wmean_bits);
+        self.welford_m2 = f64::from_bits(wm2_bits);
+        self.verdict = match vcode {
+            1 => EnvelopeVerdict::Flagged,
+            2 => EnvelopeVerdict::Restricted,
+            _ => EnvelopeVerdict::Normal,
+        };
+        true
+    }
 }

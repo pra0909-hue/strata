@@ -71,7 +71,13 @@ function validateDigest(raw) {
     megastructures: clampInt(raw.megastructures, 0, 20000, 0),
     cautious_ratio: clampFloat(raw.cautious_ratio, 0, 1, 0),
     ruin_dweller_ratio: clampFloat(raw.ruin_dweller_ratio, 0, 1, 0),
-    climate_vector: climate
+    climate_vector: climate,
+    dialect_divergence: clampFloat(raw.dialect_divergence, 0, 1, 0),
+    rumor_carriers: clampInt(raw.rumor_carriers, 0, 20000, 0),
+    rumor_peak_carriers: clampInt(raw.rumor_peak_carriers, 0, 20000, 0),
+    rumor_gen_span: clampInt(raw.rumor_gen_span, 0, 999, 0),
+    rumor_tone: clampFloat(raw.rumor_tone, -1, 1, 0),
+    rumor_echo_hint: sanitizeJargon(String(raw.rumor_echo_hint || "").slice(0, 120))
   };
 }
 
@@ -82,6 +88,8 @@ function synthesizeDeterministicChronicle(d) {
   const seasonWord = ["", "雪解けの増水期", "濃霧と湿潤期", "乾燥した強風期", "凍結と沈降期"][d.season] || "転換期";
   const verticalTilt = d.climate_vector[0] || 0;
   const resonanceTilt = d.climate_vector[3] || 0;
+  const hasDialectSplit = d.dialect_divergence > 0.28;
+  const hasRumorWave = d.rumor_peak_carriers >= 6 || d.rumor_gen_span >= 1;
 
   let eraTitle;
   let excavationNote;
@@ -140,6 +148,18 @@ function synthesizeDeterministicChronicle(d) {
       "「最初に歩かれた細い獣道が、何十年経ってもそのまま大通りの輪郭になっている」",
       "「川霧が濃い季節に積まれた石ほど、乾いた年になっても崩れにくいと石工たちは語る」"
     ]);
+  }
+
+  if (hasDialectSplit) {
+    excavationNote += " 東西の川岸で赤土瓦の切妻屋根と藍石板の方形屋根が明確に別々の文化圏を形成している。";
+  }
+  if (hasRumorWave) {
+    const spanTxt = d.rumor_gen_span >= 1 ? `約${d.rumor_gen_span + 1}世代にわたり` : "路地や中庭の焚き火づてに";
+    const toneWord = d.rumor_tone >= 0.12 ? "不思議な安らぎの言い伝え" : d.rumor_tone <= -0.12 ? "不吉な風の予兆" : "姿なき声の噂";
+    excavationNote += ` さらに${spanTxt}最大${d.rumor_peak_carriers}名へ広がった「${toneWord}」の残響が、石積みの向きや禁忌跡に微かな痕跡として刻まれている。`;
+    if (d.rumor_echo_hint) {
+      mythicRumor = `「${d.rumor_echo_hint}——やがて元の言葉は忘れられ、夜の中庭にだけ言い伝えが残った」`;
+    }
   }
 
   return {
@@ -222,6 +242,8 @@ async function generateWithGemini(digest, env) {
     "絶対制約:",
     "- 専門理論用語・システム用語（川底、L0〜L3、SRP、DeltaNet、WASM、OU過程、シミュレーション、エージェント、パラメータ等）は一切禁止。",
     "- 物理的・感覚的な考古学フィールドノートとして簡潔に描写する。",
+    "- dialect_divergence > 0.28 の場合は東西や地区ごとの屋根様式（赤土瓦・藍石板）の文化分化に言及する。",
+    "- rumor_peak_carriers >= 6 または rumor_gen_span >= 1 の場合は、rumor_echo_hint と世代を跨いだ噂・言い伝えの痕跡を織り込む。",
     "",
     "発掘データ:",
     JSON.stringify(digest)
@@ -326,7 +348,14 @@ function validateChatRequest(raw) {
       in_catastrophe: Boolean(p.in_catastrophe),
       catastrophe_label: String(p.catastrophe_label || "").slice(0, 40),
       vortex_active: Boolean(p.vortex_active),
-      just_inherited: Boolean(p.just_inherited)
+      just_inherited: Boolean(p.just_inherited),
+      dialect_label: sanitizeJargon(String(p.dialect_label || "石畳の混成地区").slice(0, 60)),
+      is_night: Boolean(p.is_night),
+      carrying_rumor: Boolean(p.carrying_rumor),
+      rumor_tone_hint: sanitizeJargon(String(p.rumor_tone_hint || "").slice(0, 40)),
+      nearby_rumor_carriers: clampInt(p.nearby_rumor_carriers, 0, 500, 0),
+      rumor_echo_hint: sanitizeJargon(String(p.rumor_echo_hint || "").slice(0, 120)),
+      city_rumor_carriers: clampInt(p.city_rumor_carriers, 0, 20000, 0)
     }
   };
 }
@@ -480,18 +509,26 @@ function synthesizeLocalResidentReply(req) {
     innerDelusion = "あの声が警告した方角には何か嫌な澱みが溜まっている気がする";
   } else {
     const recent = p.recent_sensations.length ? `さっき${p.recent_sensations[0]}ばかりなんだが、` : "";
+    const nightNote = p.is_night ? "焚き火の明かりのそばで体を休めながら、" : "";
+    const rumorNote = p.nearby_rumor_carriers >= 2
+      ? `そういや近所の連中のあいだで「${p.rumor_echo_hint || "風の声"}」って噂が${p.nearby_rumor_carriers}人くらいに回ってるぞ。`
+      : p.carrying_rumor && p.rumor_echo_hint
+      ? `さっき耳に残った「${p.rumor_echo_hint}」って感覚がまだ消えないんだ。`
+      : "";
     if (isIrritable) {
       reply = isWarm
-        ? `……急に愛想よく話しかけてきても、こっちは${p.somatic_state}んだ。${recent}余計な罠じゃないんだろうな。今は${p.place_desc}にいる。`
-        : `なんだ、また風の向こうから声がする。${recent}${crowdNote}。こっちは${p.place_desc}を歩くだけで手一杯だ。`;
+        ? `……急に愛想よく話しかけてきても、こっちは${p.somatic_state}んだ。${recent}余計な罠じゃないんだろうな。今は${p.dialect_label}の${p.place_desc}にいる。`
+        : `なんだ、また風の向こうから声がする。${recent}${nightNote}${crowdNote}。こっちは${p.place_desc}で手一杯だ。${rumorNote}`;
       fearDelta = 0.05;
       valence = -0.15;
       innerDelusion = "親切そうな声ほど裏があるかもしれないと疑っている";
     } else {
-      reply = `……ああ、聞こえてるよ。${recent}${p.time_of_day_label}の${p.place_desc}で${p.action_state}ところだ。${crowdNote}。${p.vortex_active ? "さっきの声の余韻がまだ耳の奥に残ってるな。" : "不思議と、あんたの声だけは壁の反射と違う響き方をする。"}`;
+      reply = `……ああ、聞こえてるよ。${recent}${nightNote}${p.time_of_day_label}の${p.place_desc}（${p.dialect_label}）で${p.action_state}ところだ。${crowdNote}。${rumorNote || (p.vortex_active ? "さっきの声の余韻がまだ耳の奥に残ってるな。" : "不思議と、あんたの声だけは壁の反射と違う響き方をする。")}`;
       scentDelta = isWarm ? 0.08 : 0.04;
       valence = isWarm ? 0.22 : 0.08;
-      innerDelusion = `${p.place_desc}の風に混ざる声に少しだけ耳を傾けてしまった`;
+      innerDelusion = p.carrying_rumor && p.rumor_echo_hint
+        ? p.rumor_echo_hint.slice(0, 40)
+        : `${p.place_desc}の風に混ざる声に少しだけ耳を傾けてしまった`;
     }
   }
 
@@ -561,7 +598,14 @@ async function generateResidentChatWithGemini(req, env) {
       ancestor_legacy: p.ancestor_legacy,
       prev_delusion: p.prev_delusion,
       in_catastrophe: p.in_catastrophe,
-      catastrophe_label: p.catastrophe_label
+      catastrophe_label: p.catastrophe_label,
+      district_architecture_dialect: p.dialect_label,
+      is_night_hearth_time: p.is_night,
+      carrying_rumor: p.carrying_rumor,
+      rumor_tone_hint: p.rumor_tone_hint,
+      nearby_rumor_carriers: p.nearby_rumor_carriers,
+      city_rumor_carriers: p.city_rumor_carriers,
+      rumor_echo_hint: p.rumor_echo_hint
     },
     recent_dialogue: req.chat_history,
     incoming_voice_from_wind: req.user_message
@@ -618,7 +662,7 @@ export default {
       return Response.json({
         status: "ok",
         service: "strata-city",
-        version: "0.5.1",
+        version: "1.0.0",
         default_model: resolveGeminiModel(env, null),
         asset_ref: env.ASSET_GIT_REF || "main",
         llm_configured: Boolean(env.GEMINI_API_KEY)

@@ -3,6 +3,7 @@
 
 pub mod guard;
 pub mod rng;
+pub mod snapshot;
 pub mod srp;
 pub mod wasm_ffi;
 pub mod world;
@@ -193,5 +194,89 @@ mod tests {
         assert!(w.focus_generation_hops >= 1, "Expected at least 1 generational handoff within 85 years");
         assert!(w.focus_last_ancestor_age > 15.0);
         assert!(w.focus_last_ancestor_cause >= 1);
+    }
+
+    #[test]
+    fn test_diurnal_rhythm_and_night_hearth_resting() {
+        let mut w = StrataWorld::new(4201, 48);
+        w.fast_forward_years(3);
+
+        // Midday (12:00) vs Midnight (00:00)
+        w.day_seconds = 12.0 * 3600.0;
+        let day_n = w.night_factor();
+        assert!(day_n < 0.05, "Expected bright midday night_factor < 0.05, got {day_n}");
+
+        w.day_seconds = 0.0;
+        let night_n = w.night_factor();
+        assert!(night_n > 0.90, "Expected deep midnight night_factor > 0.90, got {night_n}");
+
+        let mut resting_seen = 0usize;
+        for _ in 0..8 {
+            w.step_realtime(15.0, 1.0);
+            resting_seen += w.agents.iter().filter(|a| a.state == 4).count();
+        }
+        assert!(resting_seen > 0, "Expected citizens to rest at shelters/courtyard hearths at night");
+        assert!(w.telemetry_packed[33] > 0.85);
+    }
+
+    #[test]
+    fn test_uzu_rumor_physical_contagion_and_dialect_divergence() {
+        let mut w = StrataWorld::new(4201, 64);
+        w.fast_forward_years(4);
+        let id = w.focus_pick_interesting();
+        assert!(id > 0);
+        assert!(w.dialect_divergence > 0.05, "Expected riverbank dialect divergence, got {}", w.dialect_divergence);
+
+        // Seed a strong rumor onto focused resident
+        let code = w.focus_receive_voice(0.65, 0.35, 0.12, -0.02);
+        assert_eq!(code, 0);
+        assert_eq!(w.active_rumor_carriers, 1);
+
+        // Step 2 years so rumor spreads across alley encounters and generations
+        w.fast_forward_years(2);
+        assert!(
+            w.active_rumor_peak_carriers > 1,
+            "Expected UZU rumor to spread beyond seed citizen, peak={}",
+            w.active_rumor_peak_carriers
+        );
+        assert!(w.telemetry_packed[29] >= w.active_rumor_peak_carriers as f64);
+        assert!(w.matter_error < 1e-9);
+    }
+
+    #[test]
+    fn test_binary_snapshot_roundtrip_bit_exact_determinism() {
+        let mut orig = StrataWorld::new(5150, 48);
+        orig.fast_forward_years(6);
+        let fid = orig.focus_pick_interesting();
+        assert!(fid > 0);
+        orig.focus_receive_voice(0.4, 0.3, 0.08, 0.02);
+        orig.step_n(12);
+
+        let bytes = orig.save_snapshot();
+        assert!(bytes.len() > 1000);
+        let mut restored = StrataWorld::load_snapshot(&bytes).expect("snapshot load must succeed");
+
+        // Advance both worlds identically and assert 0-bit drift!
+        orig.step_n(120);
+        restored.step_n(120);
+
+        assert_eq!(orig.year, restored.year);
+        assert_eq!(orig.tick, restored.tick);
+        assert_eq!(orig.agents.len(), restored.agents.len());
+        assert_eq!(orig.srp.state_matrix, restored.srp.state_matrix);
+        assert_eq!(orig.active_rumor_carriers, restored.active_rumor_carriers);
+        assert_eq!(orig.active_rumor_peak_carriers, restored.active_rumor_peak_carriers);
+        assert_eq!(orig.focused_agent_id, restored.focused_agent_id);
+        for i in 0..orig.cells {
+            assert_eq!(orig.soil_matter[i].to_bits(), restored.soil_matter[i].to_bits());
+            assert_eq!(orig.strata_matter[i].to_bits(), restored.strata_matter[i].to_bits());
+            assert_eq!(orig.struct_alive[i], restored.struct_alive[i]);
+            assert_eq!(orig.struct_dialect[i].to_bits(), restored.struct_dialect[i].to_bits());
+        }
+        assert!(restored.matter_error < 1e-9);
+
+        // Corrupt/truncated payloads must return Err cleanly (never panic)
+        assert!(StrataWorld::load_snapshot(&bytes[..32]).is_err());
+        assert!(StrataWorld::load_snapshot(b"BADMAGIC1234").is_err());
     }
 }
