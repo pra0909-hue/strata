@@ -683,12 +683,11 @@ export default {
       return new Response("Not Found", { status: 404 });
     }
 
+    const ref = env.ASSET_GIT_REF || "main";
     const cache = caches.default;
-    const cacheKey = new Request(url.toString(), { method: "GET" });
+    const cacheKey = new Request(`${url.origin}${url.pathname}?v=${encodeURIComponent(ref)}`, { method: "GET" });
     const cached = await cache.match(cacheKey);
     if (cached) return cached;
-
-    const ref = env.ASSET_GIT_REF || "main";
     const upstreamUrls = [
       `https://raw.githubusercontent.com/pra0909-hue/strata/${ref}/web/${asset.file}`,
       `https://cdn.jsdelivr.net/gh/pra0909-hue/strata@${ref}/web/${asset.file}`
