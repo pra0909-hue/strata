@@ -289,6 +289,96 @@ async function generateWithGemini(digest, env) {
  * UZU L3 FOCUSED RESIDENT DIALOGUE (/api/chat)
  * ============================================================================ */
 
+function normalizeSex(rawSex, citizenId) {
+  const s = String(rawSex || "").trim().toLowerCase();
+  if (s === "female" || s === "f" || s === "0" || s === "女性") return "female";
+  if (s === "male" || s === "m" || s === "1" || s === "男性") return "male";
+  const h = (Math.imul(Number(citizenId || 1), 2654435761) >>> 0);
+  return (((h >>> 16) ^ (h >>> 8)) & 1) === 1 ? "male" : "female";
+}
+
+function classifyAgeGroup(ageYears) {
+  const age = Number(ageYears || 24);
+  if (age < 15) return "child";
+  if (age < 30) return "youth";
+  if (age < 55) return "adult";
+  return "elder";
+}
+
+function getVoiceProfile(ageYears, sex) {
+  const age = Math.floor(ageYears);
+  const group = classifyAgeGroup(age);
+  const isMale = sex === "male";
+  const key = `${group}_${isMale ? "m" : "f"}`;
+
+  // Conjugation-safe endings:
+  // d    : after noun / na-adj ("ところだ", "普通だよ", "手一杯じゃ")
+  // nda  : after verb / i-adj  ("集まるんだ", "歩いているのよ", "眠っておるのじゃ")
+  // neV  : exclamation after verb / i-adj / ta-form ("きたな", "おもしろいね", "きたわね")
+  // neN  : exclamation after noun ("ところだね", "ところだな", "ところわね" -> "ところね")
+  // yo   : emphatic after verb / i-adj ("いるよ", "いるわよ", "おるわい")
+  // ka   : question after verb / じゃない ("じゃないか", "じゃないかしら", "じゃないかのう")
+  const profiles = {
+    child_m: {
+      group, sex: "male", sexLabel: "男性", groupLabel: "子ども（男の子）",
+      pronoun: "ぼく", you: "きみ",
+      styleHint: "一人称「ぼく」。素直で好奇心が強く、背の低い子ども目線（石積みの高さや大人の動きを見上げる）。語尾は「〜だよ」「〜んだ」「〜ね」「〜かな？」。背伸びしつつも怖がりな一面がある。",
+      d: "だよ", nda: "んだ", neV: "ね", neN: "だね", yo: "よ", na: "なあ", ka: "かな",
+      sigh: "うーん……", huh: "えっ、なに？", listen: "……うん、聞こえてるよ！"
+    },
+    child_f: {
+      group, sex: "female", sexLabel: "女性", groupLabel: "子ども（女の子）",
+      pronoun: "わたし", you: "あなた",
+      styleHint: "一人称「わたし」。無邪気で感覚が鋭く、匂いや音や光によく気づく子ども目線。語尾は「〜だよ」「〜の」「〜ね」「〜かな？」。不安な時は少し心細くなる。",
+      d: "だよ", nda: "の", neV: "ね", neN: "だね", yo: "よ", na: "なぁ", ka: "かな",
+      sigh: "うぅ……", huh: "えっ、だあれ？", listen: "……うん、聞こえてるよ。"
+    },
+    youth_m: {
+      group, sex: "male", sexLabel: "男性", groupLabel: "若者（青年）",
+      pronoun: "俺", you: "あんた",
+      styleHint: "一人称「俺」。勢いがあり率直で少しぶっきらぼうな若い男性口調。語尾は「〜だぜ」「〜んだ」「〜な」「〜かよ」。街の変化や自分の腕に勢いと少しの焦りがある。",
+      d: "だぜ", nda: "んだぜ", neV: "な", neN: "だな", yo: "ぜ", na: "な", ka: "かよ",
+      sigh: "ったく……", huh: "なんだよ、", listen: "……ああ、聞こえてるぜ。"
+    },
+    youth_f: {
+      group, sex: "female", sexLabel: "女性", groupLabel: "若者（若い女性）",
+      pronoun: "あたし", you: "あんた",
+      styleHint: "一人称「あたし」。快活で少し勝気、でも周囲の空気や噂には敏感な若い女性口調。語尾は「〜よ」「〜のよ」「〜よね」「〜じゃない」。",
+      d: "よ", nda: "のよ", neV: "よね", neN: "よね", yo: "よ", na: "ね", ka: "よ",
+      sigh: "はぁ……", huh: "なに、急に？", listen: "……ええ、聞こえてるわよ。"
+    },
+    adult_m: {
+      group, sex: "male", sexLabel: "男性", groupLabel: "壮年（男性）",
+      pronoun: "俺", you: "あんた",
+      styleHint: "一人称「俺」。現実的で生活感と職人気質のある壮年男性口調。語尾は「〜だ」「〜んだ」「〜な」「〜だろう」。石積みや日々の暮らしに根ざした落ち着いた語り。",
+      d: "だ", nda: "んだ", neV: "な", neN: "だな", yo: "よ", na: "な", ka: "か",
+      sigh: "ふぅ……", huh: "なんだ、", listen: "……ああ、聞こえてるよ。"
+    },
+    adult_f: {
+      group, sex: "female", sexLabel: "女性", groupLabel: "壮年（女性）",
+      pronoun: "私", you: "あなた",
+      styleHint: "一人称「私」。落ち着いて芯があり、街の暮らしや人の流れをよく見ている壮年女性口調。語尾は「〜よ」「〜のよ」「〜わね」「〜かしら」。",
+      d: "よ", nda: "のよ", neV: "わね", neN: "ね", yo: "わ", na: "ね", ka: "かしら",
+      sigh: "ふぅ……", huh: "まあ、どなた？", listen: "……ええ、聞こえているわ。"
+    },
+    elder_m: {
+      group, sex: "male", sexLabel: "男性", groupLabel: "高齢（長老・男性）",
+      pronoun: "わし", you: "おぬし",
+      styleHint: "一人称「わし」。長い歳月と何層もの崩落を見てきた重みと達観のある高齢男性口調。語尾は「〜じゃ」「〜のじゃ」「〜のう」「〜わい」。昔と今を静かに比べる視点。",
+      d: "じゃ", nda: "のじゃ", neV: "のう", neN: "じゃのう", yo: "わい", na: "のう", ka: "かのう",
+      sigh: "やれやれ……", huh: "むっ、何者じゃ。", listen: "……うむ、ちゃんと聞こえておるぞ。"
+    },
+    elder_f: {
+      group, sex: "female", sexLabel: "女性", groupLabel: "高齢（長老・女性）",
+      pronoun: "あたし", you: "あんた",
+      styleHint: "一人称「あたし」。穏やかで含蓄があり、長い暮らしの知恵と静かな諦観が滲む高齢女性口調。語尾は「〜だよ」「〜のさ」「〜ねぇ」「〜もんだよ」。",
+      d: "だよ", nda: "のさ", neV: "ねぇ", neN: "だねぇ", yo: "よ", na: "ねぇ", ka: "かねぇ",
+      sigh: "やれやれ……", huh: "おやまあ、", listen: "……ああ、ちゃんと聞こえてるよ。"
+    }
+  };
+  return profiles[key] || profiles.adult_m;
+}
+
 function validateChatRequest(raw) {
   if (!raw || typeof raw !== "object" || !raw.perception || typeof raw.perception !== "object") {
     return null;
@@ -305,6 +395,9 @@ function validateChatRequest(raw) {
     : [];
 
   const reqModel = typeof raw.model === "string" ? raw.model.trim() : "";
+  const citizenId = clampInt(p.citizen_id, 1, 99999999, 1);
+  const ageYears = clampFloat(p.age_years, 0, 150, 24);
+  const sex = normalizeSex(p.sex, citizenId);
 
   return {
     user_message: userMessage,
@@ -312,11 +405,13 @@ function validateChatRequest(raw) {
     requested_model: ALLOWED_BYOK_MODELS.has(reqModel) ? reqModel : "",
     chat_history: history,
     perception: {
-      citizen_id: clampInt(p.citizen_id, 1, 99999999, 1),
+      citizen_id: citizenId,
       lineage_id: clampInt(p.lineage_id, 1, 99999999, 1),
       generation: clampInt(p.generation, 1, 9999, 1),
       generation_hops: clampInt(p.generation_hops, 0, 999, 0),
-      age_years: clampFloat(p.age_years, 0, 150, 24),
+      age_years: ageYears,
+      sex,
+      age_group: classifyAgeGroup(ageYears),
       year: clampInt(p.year, 1, 100000, 5),
       day_of_year: clampInt(p.day_of_year, 1, 365, 1),
       time_of_day_label: String(p.time_of_day_label || "昼").slice(0, 20),
@@ -364,8 +459,8 @@ function synthesizeLocalResidentReply(req) {
   const p = req.perception;
   const msg = req.user_message;
   const age = Math.floor(p.age_years);
-  const hash = ((p.citizen_id * 41) ^ (p.year * 17) ^ (msg.length * 131) ^ Math.floor(p.day_of_year * 7)) >>> 0;
-  const pick = (arr) => arr[hash % arr.length];
+  const v = getVoiceProfile(age, p.sex);
+  const isMale = v.sex === "male";
 
   const isIrritable = p.gut_tone < -0.22 || p.energy < 0.35;
   const isCalm = p.gut_tone > 0.22 && p.energy > 0.55;
@@ -381,11 +476,24 @@ function synthesizeLocalResidentReply(req) {
 
   // 1. Sovereign Catastrophe overrides everything (cannot be calmed by user!)
   if (p.in_catastrophe) {
-    reply = pick([
-      `……今は話しかけるな！${p.catastrophe_label || "大崩落"}がすぐそこまで来てるんだ、足元の石が軋んでる！`,
-      `声が煙にかき消されて聞こえない！壁が傾いてるんだ、とにかく風上へ走らないと！`,
-      `あんたの声なんか気にしてる余裕はない！${p.place_desc}の奥が崩れ始めてるんだ！`
-    ]);
+    const cat = p.catastrophe_label || "大崩落";
+    if (v.group === "child") {
+      reply = isMale
+        ? `……うわっ、今はむりだよ！${cat}がすぐそこまで来てる、足元の石がガタガタ揺れてるんだ！`
+        : `……やだ、今は話しかけないで！${cat}がすぐそこまで来てるの、壁が崩れそうでこわいよ！`;
+    } else if (v.group === "elder") {
+      reply = isMale
+        ? `……今は口を利いておる場合じゃない！${cat}が迫っておる、昔よりずっと激しい揺れじゃ！`
+        : `……今はだめだよ、${cat}がすぐそこまで来てるのさ！石が鳴いてる、早く風上へ逃げなくちゃ！`;
+    } else if (v.group === "youth") {
+      reply = isMale
+        ? `……今は話しかけるな！${cat}がすぐそこまで来てるんだ、足元の石が軋んでる！`
+        : `……ちょっと、今は無理よ！${cat}がすぐそこまで来てるの、とにかく風上へ走らないと！`;
+    } else {
+      reply = isMale
+        ? `……今は手が離せん！${cat}がすぐそこまで来てるんだ、${p.place_desc}の奥が崩れ始めてる！`
+        : `……今は構っていられないわ！${cat}が迫ってるの、${p.place_desc}の壁が傾き始めてるわ！`;
+    }
     innerDelusion = "崩落の轟音の中で奇妙な声が響いていた気がしたが、生き延びるだけで精一杯だった";
     return {
       reply: sanitizeJargon(reply),
@@ -397,9 +505,23 @@ function synthesizeLocalResidentReply(req) {
 
   // 2. Lineage Inheritance handoff reaction (first chat after parent passed away)
   if (p.just_inherited && p.ancestor_legacy) {
-    reply = isIrritable
-      ? `……なんだ、その声は。まさか${p.ancestor_legacy}っていう、あの奇妙な「風の声」か？ 気味が悪いな、俺は今年で${age}だが、今は${p.place_desc}を歩くだけで精一杯だよ。`
-      : `……あれ、今だれか呼んだか？ 昔、${p.ancestor_legacy}と聞いていたけど、まさか本当に俺の耳にも届くとはな。今は${p.place_desc}にいる。もう${p.year}年目の${p.time_of_day_label}だ。`;
+    if (v.group === "child") {
+      reply = isMale
+        ? `……えっ、今だれか呼んだ？ まえの人から「${p.ancestor_legacy}」って聞いたことがあるけど、ほんとにぼくにも聞こえるんだ！ 今は${p.place_desc}にいるよ。`
+        : `……あれ、だれかの声？ まえに「${p.ancestor_legacy}」って聞いたけど、ほんとにわたしの耳にも届いたみたい。今は${p.place_desc}にいるの。`;
+    } else if (v.group === "elder") {
+      reply = isMale
+        ? `……ほぉ、その声はまさか。昔、${p.ancestor_legacy}と聞いておったが、わしが${age}歳になってから降りてくるとはのう。今は${p.place_desc}におるわい。`
+        : `……おやまあ、その声かい。昔、${p.ancestor_legacy}と聞いていたけど、あたしが${age}歳になって本当に聞こえるとはねぇ。今は${p.place_desc}にいるよ。`;
+    } else if (v.group === "youth") {
+      reply = isMale
+        ? `……おい、今の声ってまさか${p.ancestor_legacy}っていう噂の「風の声」かよ？ 俺はまだ${age}歳だぜ、今は${p.place_desc}を歩いてるところだ。`
+        : `……ちょっと待って、今の声って${p.ancestor_legacy}っていう噂の「風の声」？ あたしも${age}歳になったけど、まさか本当に聞こえるなんてね。今は${p.place_desc}よ。`;
+    } else {
+      reply = isMale
+        ? `……なんだ、その声は。${p.ancestor_legacy}と聞いていたが、まさか俺の代にも届くとはな。もう${p.year}年目の${p.time_of_day_label}、今は${p.place_desc}にいる。`
+        : `……あら、今だれか呼んだかしら。昔、${p.ancestor_legacy}と聞いていたけれど、本当に私の耳にも届くのね。今は${p.place_desc}にいるわ。`;
+    }
     innerDelusion = "先代が言い残していた『風の声』が自分の代にも降りてきた";
     return {
       reply: sanitizeJargon(reply),
@@ -413,13 +535,28 @@ function synthesizeLocalResidentReply(req) {
   if (p.time_gap_years >= 2.0) {
     const yrs = Math.round(p.time_gap_years);
     const towerChange = p.nearby_megas > 0
-      ? `見上げれば四方を支え合った高い尖塔が${p.nearby_megas}本も影を落としてる`
+      ? `高い尖塔が${p.nearby_megas}本も空へ伸びて影を落としてる`
       : p.nearby_bridges > 0
-      ? `川の上まで張り出し橋が伸びて、対岸の匂いまで届くようになった`
+      ? `川の上まで張り出し橋が伸びて対岸の匂いまで届くようになった`
       : `古い石の隙間にまた新しい壁が勝手に積み上がってる`;
-    reply = isIrritable
-      ? `……おい、${yrs}年ぶりか？ ずいぶん勝手な声だな。こっちはもう${age}歳だ。${towerChange}し、足元の石畳も昔とは別物だぞ。`
-      : `……その声、${yrs}年ぶりじゃないか。あれから俺も${age}歳になったよ。今は${p.place_desc}にいるんだが、${towerChange}。街は誰の指図もなしに勝手に形を変えていくな。`;
+
+    if (v.group === "child") {
+      reply = isMale
+        ? `……わっ、${yrs}年ぶり！？ ぼく、もう${age}歳になったんだよ！ 今は${p.place_desc}にいるんだけど、${towerChange}んだ。`
+        : `……あっ、その声${yrs}年ぶりだよね！ わたしもう${age}歳になったんだよ。${p.place_desc}のほうも${towerChange}みたい！`;
+    } else if (v.group === "elder") {
+      reply = isMale
+        ? `……おお、${yrs}年ぶりかのう。わしもすっかり${age}歳じゃ。今は${p.place_desc}におるが、${towerChange}わい。人の一生より石の巡りの方が早いのう。`
+        : `……おや、${yrs}年ぶりかねぇ。あれからあたしも${age}歳になったよ。今は${p.place_desc}にいるけど、${towerChange}ねぇ。街は誰の指図もなしに姿を変えていくもんだよ。`;
+    } else if (v.group === "youth") {
+      reply = isMale
+        ? `……おい、${yrs}年ぶりかよ！ あれから俺も${age}歳になったぜ。今は${p.place_desc}にいるんだが、${towerChange}し、昔とはすっかり別物だな。`
+        : `……ちょっと、${yrs}年ぶりじゃない！ あれからあたしも${age}歳になったのよ。今は${p.place_desc}にいるんだけど、${towerChange}わ。街が変わるのって早いわよね。`;
+    } else {
+      reply = isMale
+        ? `……その声、${yrs}年ぶりか。あれから俺も${age}歳になったよ。今は${p.place_desc}にいるんだが、${towerChange}。街は誰の指図もなしに形を変えていくな。`
+        : `……まあ、${yrs}年ぶりね。あれから私も${age}歳になったわ。今は${p.place_desc}にいるけれど、${towerChange}のよ。人の手より早く街の方が育っていくわね。`;
+    }
     innerDelusion = `${yrs}年ぶりに同じ声が戻ってきたが、街の石組みの方がずっと早く変わっている`;
     return {
       reply: sanitizeJargon(reply),
@@ -429,101 +566,205 @@ function synthesizeLocalResidentReply(req) {
     };
   }
 
-  // 4. Topic-grounded perceptual translation (non-verbal physical facts -> lived Japanese)
+  // 4. Topic-grounded perceptual translation (non-verbal physical facts -> age x gender lived Japanese)
   const askWhere = /どこ|場所|景色|見え|周り|街|建物|塔|橋|川|風景/.test(msg);
   const askAction = /何して|なに|仕事|作|積|歩|暮らし|生活/.test(msg);
   const askFeel = /体調|気分|元気|調子|疲れ|大丈夫|平気|腹|寒|暑/.test(msg);
-  const askPast = /昔|過去|親|先代|記憶|崩落|崩壊|年齢|歳|いく|誰|名前/.test(msg);
+  const askPast = /昔|過去|親|先代|記憶|崩落|崩壊|年齢|歳|いく|誰|名前|男|女/.test(msg);
   const askWarn = /危な|逃げ|気をつけ|やめ|止|怖|焦げ|煙/.test(msg);
   const isWarm = /ありがと|すごい|綺麗|きれい|好き|応援|お疲れ|頑張|がんば|こんにちは|やあ|元気/.test(msg);
 
   const crowdNote =
     p.nearby_people >= 10
       ? p.crowd_pref < 0
-        ? `近くに${p.nearby_people}人も固まってて、肩が触れそうで息苦しい`
-        : `周りに${p.nearby_people}人ほど往来してて、石畳の足音が賑やかだ`
+        ? v.group === "child"
+          ? `周りに大人が${p.nearby_people}人もいて、ちょっと人混みが息苦しい${v.nda}`
+          : `近くに${p.nearby_people}人も固まってて、肩が触れそうで息苦しい${v.neV}`
+        : `周りに${p.nearby_people}人ほど往来してて、石畳の足音が賑やか${v.d}`
       : p.nearby_people <= 2
-      ? `あたりは人影もまばらで、風の音だけが抜けていく`
-      : `すぐそばを${p.nearby_people}人ほどがすれ違っていった`;
+      ? `あたりは人影もまばらで、風の音だけが抜けていく${v.neV}`
+      : `すぐそばを${p.nearby_people}人ほどがすれ違っていった${v.yo}`;
 
   const scarNote =
     p.local_scar > 0.35
       ? isRuinDweller
-        ? "足元に古い焦げ跡と瓦礫が残ってるが、みんなが避けるから静かで落ち着くんだ"
-        : "この辺りは古い焦げ臭さがまだ抜けてなくて、長居したくない"
+        ? `足元に古い焦げ跡と瓦礫が残ってるけど、みんなが避けるから静かで落ち着く${v.nda}`
+        : `この辺りは古い焦げ臭さがまだ抜けてなくて、あまり長居したくない${v.neV}`
       : p.local_strata > 0.55
-      ? "足元の石畳の下に、もっと古い時代の崩れた壁が何層も埋まってるのが感触でわかる"
-      : "踏み固められた石と湿った土の匂いがする";
+      ? v.group === "elder" && isMale
+        ? `足元の石畳の下に、昔崩れた古い壁が何層も眠っておるのが足裏でわかるわい`
+        : `足元の石畳の下に、もっと古い時代の崩れた壁が何層も埋まってるのが感触でわかる${v.nda}`
+      : `踏み固められた石と湿った土の匂いがする${v.yo}`;
 
   if (askWhere) {
     const landmarkBits = [];
-    if (p.nearby_megas > 0) landmarkBits.push(`高い尖塔が${p.nearby_megas}本ほど空を区切ってる`);
+    if (p.nearby_megas > 0) {
+      landmarkBits.push(v.group === "child"
+        ? `すごく高い尖塔が${p.nearby_megas}本も見上げないとてっぺんが見えないくらい伸びてる`
+        : `高い尖塔が${p.nearby_megas}本ほど空を区切ってる`);
+    }
     if (p.nearby_courtyards > 0) landmarkBits.push(`壁に囲まれた中庭の空洞が${p.nearby_courtyards}か所見える`);
     if (p.nearby_bridges > 0) landmarkBits.push(`川を跨ぐ張り出し橋がすぐそばに伸びてる`);
     else if (p.nearby_water > 0) landmarkBits.push(`川面の冷たい湿気が頬に当たる`);
     const lm = landmarkBits.length ? landmarkBits.join("し、") + "。" : "";
-    reply = `${p.time_of_day_label}の${p.place_desc}にいるよ。${lm}${crowdNote}。${scarNote}。`;
+
+    if (v.group === "child") {
+      reply = `${p.time_of_day_label}の${p.place_desc}（${p.dialect_label}）にいる${v.nda}！ ${lm}${crowdNote}。${scarNote}。`;
+    } else if (v.group === "elder") {
+      reply = isMale
+        ? `${p.time_of_day_label}の${p.place_desc}（${p.dialect_label}）におるわい。${lm}${crowdNote}。${scarNote}。`
+        : `${p.time_of_day_label}の${p.place_desc}（${p.dialect_label}）にいるよ。${lm}${crowdNote}。${scarNote}。`;
+    } else {
+      reply = `${p.time_of_day_label}の${p.place_desc}（${p.dialect_label}）にいる${v.yo}。${lm}${crowdNote}。${scarNote}。`;
+    }
     innerDelusion = `${p.place_desc}の様子をやけに知りたがる声だった`;
     scentDelta = 0.05;
   } else if (askAction) {
     const buildHistory = p.structures_built > 0
-      ? `これまで自分の手で${p.structures_built}回ほど石を積み足してきた`
+      ? v.group === "child"
+        ? `大人に混じって、これまで${p.structures_built}回くらい石を積んだことがある`
+        : v.group === "elder"
+        ? `これまでの長い暮らしで${p.structures_built}回も石を積み足してきた`
+        : v.group === "youth"
+        ? `もう自分の腕で${p.structures_built}回は石を積み足してきた`
+        : `これまで自分の手で${p.structures_built}回ほど石を積み足してきた`
+      : v.group === "child"
+      ? `まだ背が低くて大きな石積みはできない`
       : `まだ大きな石積みには手をかけてない`;
-    reply = isIrritable
-      ? `見ればわかるだろ、今は${p.place_desc}で${p.action_state}ところだ。${buildHistory}が、腹の調子が妙に重くて手が鈍る。誰かに頼まれて積んでるわけでもないのにな。`
-      : `今は${p.place_desc}のあたりで${p.action_state}。${buildHistory}よ。誰が設計図を引いたわけでもないのに、人が歩いた跡の脇に自然と石が寄り集まるんだ。`;
-    innerDelusion = isIrritable ? "作業の手元を覗き込まれている気がして落ち着かない" : "自分の石積みの癖を誰かが覚えているのかもしれない";
-    valence = isIrritable ? -0.12 : 0.14;
+
+    if (isIrritable) {
+      if (v.group === "child") {
+        reply = `今は${p.place_desc}で${p.action_state}ところ${v.d}けど……なんだか体がだるくてうまく動けない${v.yo}。${buildHistory}のに。`;
+      } else if (v.group === "elder") {
+        reply = `${v.sigh}今は${p.place_desc}で${p.action_state}ところ${v.d}が、どうにも体の節々が重くて${v.neV}。${buildHistory}が、無理は禁物${v.d}。`;
+      } else if (!isMale) {
+        reply = `見ればわかるでしょ、今は${p.place_desc}で${p.action_state}ところ${v.d}。${buildHistory}けど、今日はなんだか気分が重くて手が鈍る${v.neV}。`;
+      } else {
+        reply = `見ればわかるだろ、今は${p.place_desc}で${p.action_state}ところ${v.d}。${buildHistory}が、腹の調子が妙に重くて手が鈍るんだ。`;
+      }
+      innerDelusion = "作業の手元を覗き込まれている気がして落ち着かない";
+      valence = -0.12;
+    } else {
+      if (v.group === "child") {
+        reply = `今は${p.place_desc}のあたりで${p.action_state}${v.nda}！ ${buildHistory}${v.yo}。みんなが歩いた道の横に、いつのまにか石が集まってくるのがおもしろい${v.neV}。`;
+      } else if (v.group === "youth") {
+        reply = isMale
+          ? `今は${p.place_desc}で${p.action_state}ところだぜ。${buildHistory}しな！ 誰の図面がなくても、人の足跡の脇にどんどん石が組み上がっていくのが痛快なんだ。`
+          : `今は${p.place_desc}で${p.action_state}ところよ。${buildHistory}のよね。誰の指図もないのに、みんなの足跡の脇に自然と石が積み上がっていくのが不思議よね。`;
+      } else if (v.group === "elder") {
+        reply = `今は${p.place_desc}で${p.action_state}ところ${v.d}。${buildHistory}${v.neV}。誰が図面を引くでもなく、足跡の脇に自然と石が寄り集まるもん${v.d}。`;
+      } else {
+        reply = `今は${p.place_desc}のあたりで${p.action_state}ところ${v.d}。${buildHistory}${v.neV}。誰が設計図を引いたわけでもないのに、人が歩いた跡の脇に自然と石が寄り集まる${v.nda}。`;
+      }
+      innerDelusion = "自分の石積みの癖を誰かが覚えているのかもしれない";
+      valence = 0.14;
+    }
     scentDelta = 0.04;
   } else if (askFeel) {
     if (isIrritable) {
-      reply = `正直あまり良くないな……${p.somatic_state}。${p.season_label}の湿気のせいか、さっきから壁の影まで妙に鬱陶しく見えて仕方ない。`;
+      reply = v.group === "child"
+        ? `${v.sigh}あんまり元気ない${v.nda}……${p.somatic_state}。${p.season_label}の風にあたってると、なんだか壁の影までこわく見えてきちゃう${v.yo}。`
+        : v.group === "elder"
+        ? `${v.sigh}年寄りにはこたえる日${v.d}……${p.somatic_state}。${p.season_label}の湿気が古い傷に障るのか、影まで鬱陶しく見える${v.neV}。`
+        : `正直あまり良くない${v.neV}……${p.somatic_state}。${p.season_label}の湿気のせいか、さっきから壁の影まで妙に鬱陶しく見える${v.nda}。`;
       fearDelta = 0.06;
       valence = -0.2;
       innerDelusion = "体調が悪い日に限って変な声が頭の中で響く";
     } else if (isCalm) {
-      reply = `${p.somatic_state}。${p.time_of_day_label}の風がちょうどいいし、${p.place_desc}の石の感触も悪くない。まぁ、こういう日ばかりじゃないがな。`;
+      reply = v.group === "child"
+        ? `うん、元気${v.d}！ ${p.somatic_state}。${p.time_of_day_label}の風が気持ちいいし、${p.place_desc}を走るのも楽しい${v.yo}！`
+        : v.group === "elder"
+        ? `おかげさんで悪くない${v.yo}。${p.somatic_state}。${p.time_of_day_label}の風がちょうどいいし、${p.place_desc}の石に腰を下ろすと落ち着くもん${v.d}。`
+        : `${p.somatic_state}。${p.time_of_day_label}の風がちょうどいいし、${p.place_desc}の石の感触も悪くない${v.neV}。まあ、こういう日ばかりじゃないけど${v.na}。`;
       scentDelta = 0.07;
       valence = 0.25;
       innerDelusion = "今日は腹の具合がいいせいか、風の声も悪く聞こえない";
     } else {
-      reply = `可もなく不可もなく、というところだな。${age}年生きてると、季節の変わり目ごとに体の方が先に街の軋みを察するようになる。`;
+      reply = v.group === "child"
+        ? `まあまあ普通${v.d}。まだ${age}歳だけど、${p.season_label}の匂いが変わるとすぐわかるんだよ。`
+        : v.group === "youth"
+        ? (isMale
+          ? `まあ悪くないぜ。まだ${age}歳だからな、多少風が冷たくても平気で歩き回れるさ。`
+          : `まあまあ普通よ。まだ${age}歳だもの、季節の変わり目くらい平気で動けるわよ。`)
+        : v.group === "elder"
+        ? (isMale
+          ? `まずまずといったところじゃ。${age}年も生きておると、季節が変わる前に体の方が先に街の軋みを察するようになるもんじゃ。`
+          : `まずまずといったところだよ。${age}年も生きてるとねぇ、季節が変わる前に体の方が先に街の軋みを察するようになるもんだよ。`)
+        : `可もなく不可もなく、というところ${v.neN}。${age}年生きてると、季節の変わり目ごとに体の方が先に街の軋みを察するようになる${v.nda}。`;
       scentDelta = 0.03;
     }
   } else if (askPast) {
-    const anc = p.ancestor_legacy ? `${p.ancestor_legacy}。` : `俺はこの家系の第${p.generation}世代で、今年${age}歳だ。`;
+    const selfIntro = p.ancestor_legacy
+      ? `${p.ancestor_legacy}。${v.pronoun}はこの家系の第${p.generation}世代で、今年${age}歳${v.d}。`
+      : v.group === "child"
+      ? `${v.pronoun}は第${p.generation}世代で、まだ${age}歳${v.d}。${isMale ? "男の子" : "女の子"}だって見ればわかるでしょ？`
+      : v.group === "elder"
+      ? `${v.pronoun}はこの家系の第${p.generation}世代で、もう${age}歳になる${isMale ? "年寄り" : "おばあさん"}${v.d}。`
+      : v.group === "youth"
+      ? `${v.pronoun}はこの家系の第${p.generation}世代、まだ${age}歳${v.d}。`
+      : `${v.pronoun}はこの家系の第${p.generation}世代、今年で${age}歳${v.d}。`;
     const surv = p.collapses_survived > 0
-      ? `大きな崩落も${p.collapses_survived}回くぐり抜けたから、地盤が軋む音だけは耳が覚えてる。`
-      : `まだ大きな崩落には巻き込まれていないが、古い埋没石の上を歩くと足裏がひやりとする。`;
-    reply = `${anc}${surv}名前なんて立派なものはここじゃ誰も呼ばない。どの道を通って、どんな石を積んだかだけが残る。`;
-    innerDelusion = "古い世代の記憶を掘り起こされた気がした";
+      ? `大きな崩落も${p.collapses_survived}回くぐり抜けたから、地盤が軋む音だけは耳が覚えてる${v.yo}。`
+      : `まだ大きな崩落には巻き込まれていないけど、古い埋没石の上を歩くと足裏がひやりとする${v.neV}。`;
+    reply = `${selfIntro}${surv}名前なんて立派なものはここじゃ誰も呼ばない。どの道を通って、どんな石を積んだかだけが残る${v.nda}。`;
+    innerDelusion = "古い世代の記憶や自分の生い立ちを掘り起こされた気がした";
     scentDelta = 0.06;
     arousal = 0.4;
   } else if (askWarn) {
     fearDelta = isCautious ? 0.14 : 0.06;
     arousal = 0.65;
     valence = -0.25;
-    reply = isRuinDweller
-      ? `そんな大げさに怖がるなよ。焦げた跡や古い瓦礫の窪地の方が、かえって人が来なくて安全だったりするんだ。……もっとも、本当に地面が割れる時は誰にも止められないがな。`
-      : `……やめろよ、縁起でもない。${scarNote}。あんたにそう言われると、さっきまで平気だった角の影まで急に不気味に見えてきたじゃないか。`;
+    if (isRuinDweller) {
+      reply = v.group === "child"
+        ? `そんなこわがらなくても平気${v.d}。焦げた跡のくぼみの方が人が来なくて秘密基地みたいに落ち着く${v.nda}。……ほんとに地面が割れたら逃げるけど！`
+        : v.group === "elder"
+        ? (isMale
+          ? `そう慌てるでない。焦げた跡や古い瓦礫の窪地の方が、かえって人が来ずに静かなもんじゃ。……もっとも、本当に地が割れる時は誰にも止められんがのう。`
+          : `そう慌てなくてもいいんだよ。焦げた跡や古い瓦礫の窪地の方が、かえって人が来ずに静かなもんさ。……本当に地面が割れる時は誰にも止められないけどねぇ。`)
+        : `そんな大げさに怖がらなくていい${v.yo}。焦げた跡や古い瓦礫の窪地の方が、かえって人が来なくて安全だったりする${v.nda}。……本当に地面が割れる時は誰にも止められないけど${v.na}。`;
+    } else {
+      reply = v.group === "child"
+        ? `……えっ、こわいこと言わないでよ！ ${scarNote}。そんなこと言われたら、あっちの暗い角まで変に見えてきちゃう${v.yo}！`
+        : v.group === "elder"
+        ? `……縁起でもないことを言うもんじゃない${v.yo}。${scarNote}。そう言われると、さっきまで何ともなかった角の影まで不気味に見えてくる${v.neV}。`
+        : `……やめてよ、縁起でもない。${scarNote}。${v.you}にそう言われると、さっきまで平気だった角の影まで急に不気味に見えてくるじゃない${v.ka}。`;
+    }
     innerDelusion = "あの声が警告した方角には何か嫌な澱みが溜まっている気がする";
   } else {
-    const recent = p.recent_sensations.length ? `さっき${p.recent_sensations[0]}ばかりなんだが、` : "";
+    const recent = p.recent_sensations.length ? `さっき${p.recent_sensations[0]}ばかり${v.d}けど、` : "";
     const nightNote = p.is_night ? "焚き火の明かりのそばで体を休めながら、" : "";
     const rumorNote = p.nearby_rumor_carriers >= 2
-      ? `そういや近所の連中のあいだで「${p.rumor_echo_hint || "風の声"}」って噂が${p.nearby_rumor_carriers}人くらいに回ってるぞ。`
+      ? `そういえば近所で「${p.rumor_echo_hint || "風の声"}」っていう噂が${p.nearby_rumor_carriers}人くらいに広まってる${v.yo}。`
       : p.carrying_rumor && p.rumor_echo_hint
-      ? `さっき耳に残った「${p.rumor_echo_hint}」って感覚がまだ消えないんだ。`
+      ? `さっき耳に残った「${p.rumor_echo_hint}」って感覚がまだ消えない${v.nda}。`
       : "";
+
     if (isIrritable) {
-      reply = isWarm
-        ? `……急に愛想よく話しかけてきても、こっちは${p.somatic_state}んだ。${recent}余計な罠じゃないんだろうな。今は${p.dialect_label}の${p.place_desc}にいる。`
-        : `なんだ、また風の向こうから声がする。${recent}${nightNote}${crowdNote}。こっちは${p.place_desc}で手一杯だ。${rumorNote}`;
+      if (isWarm) {
+        reply = v.group === "child"
+          ? `${v.sigh}やさしく言われても、今は${p.somatic_state}からあんまり話せない${v.yo}。${recent}${p.dialect_label}の${p.place_desc}にいるんだ。`
+          : v.group === "elder"
+          ? (isMale
+            ? `……急に愛想よくされても、こっちは${p.somatic_state}のじゃ。${recent}変な気まぐれじゃあるまいな。今は${p.dialect_label}の${p.place_desc}におる。`
+            : `……急に愛想よくされてもねぇ、こっちは${p.somatic_state}んだよ。${recent}変な気まぐれじゃないんだろうね。今は${p.dialect_label}の${p.place_desc}にいるよ。`)
+          : `……急に愛想よく話しかけてきても、こっちは${p.somatic_state}${v.nda}。${recent}余計な罠じゃないんだろう${v.na}。今は${p.dialect_label}の${p.place_desc}にいる${v.yo}。`;
+      } else {
+        reply = `${v.huh}また風の向こうから声がする${v.neV}。${recent}${nightNote}${crowdNote}。こっちは${p.place_desc}で手一杯${v.d}。${rumorNote}`;
+      }
       fearDelta = 0.05;
       valence = -0.15;
       innerDelusion = "親切そうな声ほど裏があるかもしれないと疑っている";
     } else {
-      reply = `……ああ、聞こえてるよ。${recent}${nightNote}${p.time_of_day_label}の${p.place_desc}（${p.dialect_label}）で${p.action_state}ところだ。${crowdNote}。${rumorNote || (p.vortex_active ? "さっきの声の余韻がまだ耳の奥に残ってるな。" : "不思議と、あんたの声だけは壁の反射と違う響き方をする。")}`;
+      const tail = rumorNote || (p.vortex_active
+        ? `さっきの声の余韻がまだ耳の奥に残ってる${v.neV}。`
+        : v.group === "child"
+        ? `ふしぎだね、${v.you}の声だけは壁の反響とちがう響き方をするんだ！`
+        : v.group === "elder"
+        ? (isMale
+          ? `不思議なものじゃ、${v.you}の声だけは壁の反響と違う響き方をするわい。`
+          : `不思議だねぇ、${v.you}の声だけは壁の反響と違う響き方をするよ。`)
+        : `不思議と、${v.you}の声だけは壁の反射と違う響き方をする${v.neV}。`);
+      reply = `${v.listen}${recent}${nightNote}${p.time_of_day_label}の${p.place_desc}（${p.dialect_label}）で${p.action_state}ところ${v.d}。${crowdNote}。${tail}`;
       scentDelta = isWarm ? 0.08 : 0.04;
       valence = isWarm ? 0.22 : 0.08;
       innerDelusion = p.carrying_rumor && p.rumor_echo_hint
@@ -553,25 +794,32 @@ async function generateResidentChatWithGemini(req, env) {
   const model = resolveGeminiModel(env, req.requested_model);
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const p = req.perception;
+  const v = getVoiceProfile(p.age_years, p.sex);
 
   const systemPrompt = [
     "あなたはある自己組織化都市の路地で今まさに生きている一人の住民です。",
     "話しかけてくる相手は、姿は見えず風の隙間からふいに聞こえてくる奇妙な声（観測者）として知覚しています。",
     "",
-    "【厳守ルール（人格創発・事後作話の原則）】",
+    "【厳守ルール（人格創発・事後作話・年齢と性別による自然な語り分け）】",
     "1. 専門理論用語・システム用語（川底、L0〜L3、SRP、WASM、シミュレーション、パラメータ、エージェント、NPC、AI等）は絶対に使わない。",
     "2. 親切なAIアシスタント口調・迎合・優等生的なまとめ（「お手伝いします」「素晴らしいですね」等）を厳禁とする。",
-    "3. 性格を決め打ちせず、渡された現在の身体感覚（somatic_state）・気質傾向（temperament_hint）・周囲の物理風景（place_desc, nearby_*）・経過歳月（time_gap_label）・先代の噂（ancestor_legacy）・前回の思い込み（prev_delusion）をフィルターにして、生々しい一人称の口語で答える。",
-    "4. 体調が不調・疲労なら、相手の優しい言葉さえ少し疑ったりそっけなく曲解してよい。快調なら少し余裕や達観が出る。",
-    "5. in_catastrophe が true のときは崩壊・逃走の切迫感を最優先し、相手の言葉で落ち着かない。",
-    "6. time_gap_years >= 2 なら経過した年月と自分の年齢・周囲の街並みの変化に必ず触れる。",
-    "7. just_inherited が true なら、先代から聞いた『風の声』の噂を受け継いだ子孫として反応する。",
-    "8. replyは55〜140文字の自然な日本語の台詞、inner_delusionは45文字以内の胸の内の勝手な思い込み、scent_deltaとfear_deltaは-0.18〜0.18の範囲で返す。"
+    "3. 渡された性別（sex_label: 男性/女性）・年齢（age_years）・年代区分（age_group_label）・口調指針（speech_style_hint）を必ず反映し、一人称・語尾・語彙・世界の捉え方（子どもの低い目線、若者の勢い、壮年の生活感、高齢者の歳月と達観）を自然に演じ分ける。ただし誇張しすぎたアニメ的役割語は避け、路地に実在する生身の人間らしい自然な口語にする。",
+    "4. 性格を固定せず、現在の身体感覚（somatic_state）・気質傾向（temperament_hint）・周囲の物理風景（place_desc, nearby_*）・経過歳月（time_gap_label）・先代の噂（ancestor_legacy）・前回の思い込み（prev_delusion）をフィルターにして答える。",
+    "5. 体調が不調・疲労なら、相手の優しい言葉さえ少し疑ったりそっけなく曲解してよい。快調なら少し余裕が出る。",
+    "6. in_catastrophe が true のときは崩壊・逃走の切迫感を最優先し、相手の言葉で落ち着かない。",
+    "7. time_gap_years >= 2 なら経過した年月と自分の年齢・成長や老い・周囲の街並みの変化に必ず触れる。",
+    "8. just_inherited が true なら、先代から聞いた『風の声』の噂を受け継いだ子孫として反応する。",
+    "9. replyは55〜145文字の自然な日本語の台詞、inner_delusionは45文字以内の胸の内の勝手な思い込み、scent_deltaとfear_deltaは-0.18〜0.18の範囲で返す。"
   ].join("\n");
 
   const userPayload = {
     current_world_and_body: {
       age_years: Math.floor(p.age_years),
+      sex: v.sex,
+      sex_label: v.sexLabel,
+      age_group: v.group,
+      age_group_label: v.groupLabel,
+      speech_style_hint: v.styleHint,
       generation: p.generation,
       year: p.year,
       season: p.season_label,
@@ -662,7 +910,7 @@ export default {
       return Response.json({
         status: "ok",
         service: "strata-city",
-        version: "1.0.0",
+        version: "1.1.0",
         default_model: resolveGeminiModel(env, null),
         asset_ref: env.ASSET_GIT_REF || "main",
         llm_configured: Boolean(env.GEMINI_API_KEY)

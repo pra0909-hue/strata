@@ -3,10 +3,10 @@
 //! SRP v6.0 buckets, sparse alive structures, cultural dialect, rumor carriers, and focus lineage).
 
 use crate::rng::Mulberry32;
-use crate::world::{Agent, Catastrophe, Genome, StrataWorld, Vortex, EMBED_DIM};
+use crate::world::{derive_agent_sex, Agent, Catastrophe, Genome, StrataWorld, Vortex, EMBED_DIM};
 
 const SNAPSHOT_MAGIC: &[u8; 8] = b"STRATA01";
-const SNAPSHOT_VERSION: u32 = 1;
+const SNAPSHOT_VERSION: u32 = 2;
 
 #[inline]
 fn put_u8(out: &mut Vec<u8>, v: u8) {
@@ -265,6 +265,7 @@ impl StrataWorld {
             put_u16(&mut out, ag.rumor_id);
             put_f32(&mut out, ag.rumor_tone);
             put_f32(&mut out, ag.rumor_strength);
+            put_u8(&mut out, ag.sex);
         }
 
         out
@@ -278,7 +279,8 @@ impl StrataWorld {
             return Err(1);
         }
         pos += 8;
-        if get_u32(data, &mut pos) != Some(SNAPSHOT_VERSION) {
+        let version = get_u32(data, &mut pos).ok_or(1u32)?;
+        if version != 1 && version != SNAPSHOT_VERSION {
             return Err(1);
         }
 
@@ -509,12 +511,18 @@ impl StrataWorld {
             let rumor_id = get_u16(data, &mut pos).ok_or(3u32)?;
             let rumor_tone = get_f32(data, &mut pos).ok_or(3u32)?;
             let rumor_strength = get_f32(data, &mut pos).ok_or(3u32)?;
+            let sex = if version >= 2 {
+                get_u8(data, &mut pos).ok_or(3u32)? & 1
+            } else {
+                derive_agent_sex(seed, id)
+            };
 
             w.agents.push(Agent {
                 id,
                 parent_id,
                 lineage_id,
                 birth_year,
+                sex,
                 x,
                 y,
                 target_x,

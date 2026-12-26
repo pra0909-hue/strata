@@ -279,4 +279,32 @@ mod tests {
         assert!(StrataWorld::load_snapshot(&bytes[..32]).is_err());
         assert!(StrataWorld::load_snapshot(b"BADMAGIC1234").is_err());
     }
+
+    #[test]
+    fn test_agent_sex_and_age_cohorts_and_snapshot_preservation() {
+        let mut w = StrataWorld::new(4201, 64);
+        let females = w.agents.iter().filter(|a| a.sex == 0).count();
+        let males = w.agents.iter().filter(|a| a.sex == 1).count();
+        assert_eq!(females + males, w.agents.len());
+        assert!(females > w.agents.len() / 3 && males > w.agents.len() / 3, "Expected balanced gender ratio");
+
+        let children = w.agents.iter().filter(|a| a.age_years < 15.0).count();
+        let youth = w.agents.iter().filter(|a| a.age_years >= 15.0 && a.age_years < 30.0).count();
+        let adult = w.agents.iter().filter(|a| a.age_years >= 30.0 && a.age_years < 55.0).count();
+        let elder = w.agents.iter().filter(|a| a.age_years >= 55.0).count();
+        assert!(children > 0 && youth > 0 && adult > 0 && elder > 0, "Expected all 4 age cohorts at spawn");
+
+        let fid = w.focus_pick_interesting();
+        assert!(fid > 0);
+        let sex_val = w.focus_packed[56];
+        assert!(sex_val == 0.0 || sex_val == 1.0);
+
+        let snap = w.save_snapshot();
+        let restored = StrataWorld::load_snapshot(&snap).expect("v2 snapshot load must succeed");
+        assert_eq!(restored.focus_packed[56], sex_val);
+        for (a, b) in w.agents.iter().zip(restored.agents.iter()) {
+            assert_eq!(a.sex, b.sex);
+            assert_eq!(a.age_years.to_bits(), b.age_years.to_bits());
+        }
+    }
 }

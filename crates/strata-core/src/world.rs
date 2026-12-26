@@ -11,9 +11,17 @@ pub const TILE_STRIDE: usize = 8;
 pub const STRUCT_STRIDE: usize = 16;
 pub const AGENT_STRIDE: usize = 8;
 pub const TELEMETRY_LEN: usize = 34;
-pub const FOCUS_LEN: usize = 56;
+pub const FOCUS_LEN: usize = 57;
 pub const EMBED_DIM: usize = 24;
 pub const SIM_SECONDS_PER_YEAR: f64 = 365.0 * 86_400.0;
+
+/// Deterministic 50/50 biological sex assignment (`0 = female`, `1 = male`) that
+/// does not consume simulation PRNG streams and remains backward-compatible with v1 snapshots.
+#[inline]
+pub fn derive_agent_sex(seed: u32, id: u32) -> u8 {
+    let h = id.wrapping_mul(2_654_435_761) ^ seed.wrapping_mul(2_246_822_519);
+    (((h >> 16) ^ (h >> 8)) & 1) as u8
+}
 
 #[derive(Clone, Debug)]
 pub struct Genome {
@@ -34,6 +42,7 @@ pub struct Agent {
     pub parent_id: u32,
     pub lineage_id: u32,
     pub birth_year: u32,
+    pub sex: u8, // 0 = female, 1 = male
     pub x: usize,
     pub y: usize,
     pub target_x: usize,
@@ -485,15 +494,17 @@ impl StrataWorld {
             dna.dialect = (bank_bias + self.evo_rng.range_f64(-0.18, 0.18) as f32).clamp(-1.0, 1.0);
             let gut = self.l1_rng.range_f64(-0.25, 0.25);
             let energy = self.agent_rng.range_f64(0.62, 0.92);
-            let age_years = self.agent_rng.range_f64(16.0, 44.0) as f32;
+            let age_years = self.agent_rng.range_f64(9.0, 65.0) as f32;
             let walk_phase = self.agent_rng.next_f64() as f32;
             let id = self.next_agent_id;
             self.next_agent_id += 1;
+            let sex = derive_agent_sex(self.seed, id);
             self.agents.push(Agent {
                 id,
                 parent_id: 0,
                 lineage_id: id,
                 birth_year: self.year,
+                sex,
                 x,
                 y,
                 target_x: x,
@@ -624,10 +635,20 @@ impl StrataWorld {
     }
 
     /// Selects a vivid resident standing near emergent topology (bridges, courtyards, megastructures).
+    /// Encourages sampling across distinct age cohorts and genders on repeated clicks.
     pub fn focus_pick_interesting(&mut self) -> u32 {
         if self.agents.is_empty() {
             return 0;
         }
+        let cohort = |age: f32| -> u8 {
+            if age < 15.0 { 0 } else if age < 30.0 { 1 } else if age < 55.0 { 2 } else { 3 }
+        };
+        let prev_info = self
+            .agents
+            .iter()
+            .find(|a| a.id == self.focused_agent_id)
+            .map(|a| (a.sex, cohort(a.age_years)));
+
         let n = self.n;
         let mut best_i = 0usize;
         let mut best_score = -1e9f64;
@@ -638,18 +659,22 @@ impl StrataWorld {
             let ci = ag.y * n + ag.x;
             let topo = self.struct_topo[ci];
             let alive = self.struct_alive[ci];
-            let mut score = (ag.structures_built as f64).min(20.0) * 0.45
+            let mut score = (ag.structures_built as f64).min(20.0) * 0.35
                 + (ag.dna.gen as f64) * 0.3
-                + if ag.age_years >= 18.0 && ag.age_years <= 46.0 { 2.4 } else { 0.4 }
-                + (self.trails[ci] as f64) * 1.2
-                + (self.strata_matter[ci].min(2.0)) * 0.8;
-            if alive == 2 { score += 2.6; }
-            if topo == 3 { score += 2.8; }
-            if topo == 1 { score += 2.2; }
-            if topo == 2 { score += 1.6; }
-            // Deterministic tie-breaker so repeated clicks cycle across distinct neighborhoods
-            let jitter = ((ag.id.wrapping_mul(2654435761) ^ (self.tick as u32)) & 0xFFFF) as f64 / 65535.0;
-            score += jitter * 1.4;
+                + if ag.age_years >= 9.0 && ag.age_years <= 74.0 { 1.6 } else { 0.4 }
+                + (self.trails[ci] as f64) * 1.1
+                + (self.strata_matter[ci].min(2.0)) * 0.7;
+            if let Some((p_sex, p_coh)) = prev_info {
+                if ag.sex != p_sex { score += 1.3; }
+                if cohort(ag.age_years) != p_coh { score += 1.5; }
+            }
+            if alive == 2 { score += 2.2; }
+            if topo == 3 { score += 2.4; }
+            if topo == 1 { score += 2.0; }
+            if topo == 2 { score += 1.4; }
+            // Deterministic tie-breaker so repeated clicks cycle across distinct neighborhoods & personas
+            let jitter = ((ag.id.wrapping_mul(2654435761) ^ (self.tick as u32).wrapping_mul(1597334677) ^ self.focused_agent_id.wrapping_mul(2246822519)) & 0xFFFF) as f64 / 65535.0;
+            score += jitter * 2.4;
             if score > best_score {
                 best_score = score;
                 best_i = i;
@@ -2010,6 +2035,7 @@ impl StrataWorld {
                 let gut = self.l1_rng.range_f64(-0.2, 0.2);
                 let id = self.next_agent_id;
                 self.next_agent_id += 1;
+                let sex = derive_agent_sex(self.seed, id);
                 let (child_rumor_id, child_rumor_tone, child_rumor_str) = if ag.rumor_strength > 0.18 && ag.rumor_id != 0 {
                     (ag.rumor_id, ag.rumor_tone, ag.rumor_strength * 0.58)
                 } else {
@@ -2020,6 +2046,7 @@ impl StrataWorld {
                     parent_id: ag.id,
                     lineage_id: ag.lineage_id,
                     birth_year: self.year,
+                    sex,
                     x: ag.x,
                     y: ag.y,
                     target_x: ag.x,
@@ -2063,11 +2090,13 @@ impl StrataWorld {
             let ry = self.evo_rng.range_usize(2, self.n - 2);
             let id = self.next_agent_id;
             self.next_agent_id += 1;
+            let sex = derive_agent_sex(self.seed, id);
             survivors.push(Agent {
                 id,
                 parent_id: p_id,
                 lineage_id: l_id,
                 birth_year: self.year,
+                sex,
                 x: rx,
                 y: ry,
                 target_x: rx,
@@ -2606,5 +2635,6 @@ impl StrataWorld {
         self.focus_packed[53] = self.active_rumor_carriers as f64;
         self.focus_packed[54] = self.night_factor();
         self.focus_packed[55] = near_rumor_carriers as f64;
+        self.focus_packed[56] = ag.sex as f64;
     }
 }

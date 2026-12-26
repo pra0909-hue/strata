@@ -4,7 +4,7 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <link rel="icon" href="data:," />
-<title>STRATA v1.0 — 自律進化・建築様式・噂伝播・永続化 3D世界箱庭</title>
+<title>STRATA v1.1 — 自律進化・建築様式・噂伝播・永続化 3D世界箱庭</title>
 <style>
   :root {
     --bg: #080b10;
@@ -249,7 +249,7 @@
 <body>
 
 <div id="bootOverlay">
-  <div style="letter-spacing:0.16em;font-weight:700;font-size:15px;">STRATA v1.0 · LIVING MINIATURE × UZU FOLKLORE × VAULT</div>
+  <div style="letter-spacing:0.16em;font-weight:700;font-size:15px;">STRATA v1.1 · LIVING MINIATURE × UZU FOLKLORE × VAULT</div>
   <div id="bootStatus" style="color:#8a95a6;font-size:11px;">Initializing 128×128 Living World Core...</div>
 </div>
 
@@ -259,7 +259,7 @@
 <div class="topbar">
   <div class="glass brand">
     <div class="brand-title">
-      STRATA v1.0
+      STRATA v1.1
       <span class="wasm-tag" id="engineBadge">LIVING 3D · FOLKLORE · VAULT</span>
     </div>
     <div class="brand-meta">
@@ -342,7 +342,7 @@
 
 <aside id="drawer" class="glass">
   <div class="drawer-head">
-    <span>STRATA v1.0 · LIVING ARCHIVE</span>
+    <span>STRATA v1.1 · LIVING ARCHIVE</span>
     <span id="seedTag" style="font-family:monospace; color:var(--muted);">SEED 4201</span>
   </div>
   <div class="drawer-tabs">
@@ -484,7 +484,7 @@
     </div>
 
     <div class="hint" id="guardStats">
-      Markspace Guard: NORMAL · 遮断介入: 0 · STRATA v1.0
+      Markspace Guard: NORMAL · 遮断介入: 0 · STRATA v1.1
     </div>
   </div>
 
@@ -858,6 +858,26 @@ function describeRumorTone(tone) {
   return '奇妙な風の噂';
 }
 
+function getFocusSex(f) {
+  if (f && f.length > 56) return f[56] >= 0.5 ? 'male' : 'female';
+  const id = Math.floor((f && f[1]) || 1);
+  const h = (Math.imul(id, 2654435761) >>> 0);
+  return (((h >>> 16) ^ (h >>> 8)) & 1) === 1 ? 'male' : 'female';
+}
+
+function describeSex(sex) {
+  return sex === 'male' ? '男性' : '女性';
+}
+
+function describeAgeCohort(age, sex) {
+  const a = Math.floor(age || 0);
+  const m = sex === 'male';
+  if (a < 15) return m ? '子ども・男の子' : '子ども・女の子';
+  if (a < 30) return m ? '若者・男性' : '若者・女性';
+  if (a < 55) return m ? '壮年・男性' : '壮年・女性';
+  return m ? '高齢・男性' : '高齢・女性';
+}
+
 function describePlace(f) {
   const hereTopo = Math.round(f[40]);
   const nearWater = Math.round(f[30]);
@@ -1117,6 +1137,7 @@ class StrataArchiveTracker {
       citizenId: Math.floor(f[1]),
       lineageId: Math.floor(f[2]),
       gen: Math.floor(f[3]),
+      sex: getFocusSex(f),
       yearBorn: Math.max(1, Math.floor(t[0] - f[8])),
       age: Math.floor(f[8]),
       cause: '',
@@ -1143,6 +1164,7 @@ class StrataArchiveTracker {
       citizenId: Math.floor(f[1]),
       lineageId: Math.floor(f[2]),
       gen: Math.floor(f[3]),
+      sex: getFocusSex(f),
       yearBorn: Math.max(1, Math.floor(t[0] - f[8])),
       age: Math.floor(f[8]),
       cause: '',
@@ -1160,6 +1182,7 @@ class StrataArchiveTracker {
     const cur = this.lineageTree[this.lineageTree.length - 1];
     if (cur && cur.citizenId === Math.floor(f[1])) {
       cur.age = Math.floor(f[8]);
+      cur.sex = cur.sex || getFocusSex(f);
       cur.builds = Math.floor(f[25]);
       cur.dialect = describeDialect(f[48] || 0);
       if (delusion) cur.delusion = delusion;
@@ -1236,7 +1259,7 @@ class StrataArchiveTracker {
     el.innerHTML = this.lineageTree.slice().reverse().map(n => `
       <div class="tree-node ${n.current ? 'current' : ''}">
         <div style="display:flex;justify-content:space-between;gap:4px;">
-          <strong style="color:${n.current ? '#ffe8b0' : '#d6dde8'};">第${n.gen}世代 · #${n.citizenId} (${n.age}歳)</strong>
+          <strong style="color:${n.current ? '#ffe8b0' : '#d6dde8'};">第${n.gen}世代 · #${n.citizenId} (${n.age}歳・${n.sex ? describeSex(n.sex) : '住民'})</strong>
           <span style="font-family:monospace;color:var(--muted);">${n.current ? '生存中' : `${escHtml(n.cause)}没`}</span>
         </div>
         <div style="color:#9eacc0;">${escHtml(n.dialect)} · 石積み ${n.builds}回</div>
@@ -1391,8 +1414,9 @@ class ResidentDialogueUZU {
     this.lastSpokenDay = Math.floor(f[45] || 1);
     this.lastSpokenSec = f[46] || 0;
     const place = describePlace(f);
+    const sex = getFocusSex(f);
     if (this.archive) this.archive.recordLineageStart(f, t);
-    this.pushSystem(`住民 #${this.currentCitizenId}（第${Math.floor(f[3])}世代・${Math.floor(f[8])}歳・${describeDialect(f[48] || 0)}）にフォーカス — ${place}`);
+    this.pushSystem(`住民 #${this.currentCitizenId}（${describeAgeCohort(f[8], sex)}・${Math.floor(f[8])}歳・第${Math.floor(f[3])}世代・${describeDialect(f[48] || 0)}）にフォーカス — ${place}`);
   }
 
   onClear() {
@@ -1417,13 +1441,14 @@ class ResidentDialogueUZU {
 
     if (this.currentCitizenId !== 0 && id !== this.currentCitizenId && hops > this.currentHops) {
       const causeWord = ['', '老衰', '飢え', '大崩落'][Math.floor(f[41])] || '寿命';
+      const sex = getFocusSex(f);
       this.currentCitizenId = id;
       this.currentHops = hops;
       this.pendingInheritanceNotice = true;
       const oldDel = this.prevDelusion;
       this.prevDelusion = `先代（${Math.floor(f[42])}歳没）が語り残した「風の声」の噂が気にかかっている`;
       if (this.archive) this.archive.recordLineageHop(f, t, oldDel);
-      this.pushSystem(`先代（${Math.floor(f[42])}歳・${causeWord}で他界、石積み${Math.floor(f[43])}基）から直系の子孫 #${id}（第${Math.floor(f[3])}世代・${Math.floor(f[8])}歳）へ継承されました`);
+      this.pushSystem(`先代（${Math.floor(f[42])}歳・${causeWord}で他界、石積み${Math.floor(f[43])}基）から直系の子孫 #${id}（${describeAgeCohort(f[8], sex)}・${Math.floor(f[8])}歳・第${Math.floor(f[3])}世代）へ継承されました`);
     } else if (this.archive) {
       this.archive.updateCurrentNode(f, this.prevDelusion);
     }
@@ -1465,12 +1490,17 @@ class ResidentDialogueUZU {
     }
 
     const rHint = (this.archive && this.archive.latestRumorHint()) || this.prevDelusion;
+    const sex = getFocusSex(f);
+    const ageNum = Number(f[8].toFixed(1));
+    const ageGroup = ageNum < 15 ? 'child' : ageNum < 30 ? 'youth' : ageNum < 55 ? 'adult' : 'elder';
     return {
       citizen_id: Math.floor(f[1]),
       lineage_id: Math.floor(f[2]),
       generation: Math.floor(f[3]),
       generation_hops: Math.floor(f[4]),
-      age_years: Number(f[8].toFixed(1)),
+      age_years: ageNum,
+      sex,
+      age_group: ageGroup,
       year,
       day_of_year: day,
       time_of_day_label: describeTimeOfDay(daySec),
@@ -1513,38 +1543,78 @@ class ResidentDialogueUZU {
 
   fallbackLocalReply(userMessage, p) {
     const age = Math.floor(p.age_years);
+    const isMale = p.sex === 'male';
+    const g = p.age_group || (age < 15 ? 'child' : age < 30 ? 'youth' : age < 55 ? 'adult' : 'elder');
+    const v = {
+      child_m: { p: 'ぼく', d: 'だよ', nda: 'んだ', neV: 'ね', yo: 'よ', listen: '……うん、聞こえてるよ！', huh: 'えっ、なに？' },
+      child_f: { p: 'わたし', d: 'だよ', nda: 'の', neV: 'ね', yo: 'よ', listen: '……うん、聞こえてるよ。', huh: 'えっ、だあれ？' },
+      youth_m: { p: '俺', d: 'だぜ', nda: 'んだぜ', neV: 'な', yo: 'ぜ', listen: '……ああ、聞こえてるぜ。', huh: 'なんだよ、' },
+      youth_f: { p: 'あたし', d: 'よ', nda: 'のよ', neV: 'よね', yo: 'よ', listen: '……ええ、聞こえてるわよ。', huh: 'なに、急に？' },
+      adult_m: { p: '俺', d: 'だ', nda: 'んだ', neV: 'な', yo: 'よ', listen: '……ああ、聞こえてるよ。', huh: 'なんだ、' },
+      adult_f: { p: '私', d: 'よ', nda: 'のよ', neV: 'わね', yo: 'わ', listen: '……ええ、聞こえているわ。', huh: 'まあ、どなた？' },
+      elder_m: { p: 'わし', d: 'じゃ', nda: 'のじゃ', neV: 'のう', yo: 'わい', listen: '……うむ、ちゃんと聞こえておるぞ。', huh: 'むっ、何者じゃ。' },
+      elder_f: { p: 'あたし', d: 'だよ', nda: 'のさ', neV: 'ねぇ', yo: 'よ', listen: '……ああ、ちゃんと聞こえてるよ。', huh: 'おやまあ、' }
+    }[`${g}_${isMale ? 'm' : 'f'}`];
+
     if (p.in_catastrophe) {
+      const cat = p.catastrophe_label || '大崩落';
+      const reply = g === 'child'
+        ? (isMale ? `……うわっ、今はむりだよ！${cat}がすぐそこまで来てる、石がガタガタ揺れてるんだ！` : `……やだ、今は話しかけないで！${cat}がすぐそこまで来てるの、こわいよ！`)
+        : g === 'elder'
+        ? (isMale ? `……今は口を利いておる場合じゃない！${cat}が迫っておるぞ！` : `……今はだめだよ、${cat}がすぐそこまで来てるのさ！`)
+        : (isMale ? `……今は話しかけるな！${cat}が迫ってるんだ、足元の石が軋んでる！` : `……今は無理よ！${cat}が迫ってるの、風上へ逃げないと！`);
       return {
-        reply: `……今は話しかけるな！${p.catastrophe_label || '大崩落'}が迫ってるんだ、足元の石が軋んでる！`,
+        reply,
         inner_delusion: '崩落の轟音の中で奇妙な声が響いていた',
         writeback: { valence: -0.4, arousal: 0.95, scent_delta: 0, fear_delta: 0.14 },
         source: 'uzu-offline-L3'
       };
     }
     if (p.just_inherited && p.ancestor_legacy) {
+      const reply = g === 'child'
+        ? `……えっ、まえの人から聞いた「風の声」なの？ ${v.p}、まだ${age}歳だけど${p.dialect_label}の${p.place_desc}にいる${v.yo}。`
+        : g === 'elder'
+        ? (isMale ? `……ほぉ、先代が言い残した「風の声」がわしの代にも届くとはのう。もう${age}歳、${p.place_desc}におるわい。` : `……おやまあ、先代が言ってた「風の声」が本当に届くとはねぇ。あたしも${age}歳だよ。今は${p.place_desc}にいるよ。`)
+        : `……その声、先代から聞いた「風の声」${isMale ? 'か' : 'かしら'}？ ${v.p}は今年${age}歳${v.d}。今は${p.dialect_label}の${p.place_desc}にいる${v.yo}。`;
       return {
-        reply: `……その声、${p.ancestor_legacy}っていう「風の声」か？ 俺は今年${age}歳だ。今は${p.dialect_label}の${p.place_desc}にいる。`,
+        reply,
         inner_delusion: '先代が語り残した風の声が自分にも届いた',
         writeback: { valence: 0.15, arousal: 0.5, scent_delta: 0.06, fear_delta: 0.04 },
         source: 'uzu-offline-L3'
       };
     }
     if (p.time_gap_years >= 2) {
+      const yrs = Math.round(p.time_gap_years);
+      const reply = g === 'child'
+        ? `……わっ、${yrs}年ぶり！？ ${v.p}もう${age}歳になった${v.nda}！ ${p.place_desc}の屋根の並びもすっかり変わった${v.neV}。`
+        : g === 'elder'
+        ? (isMale ? `……おお、${yrs}年ぶりかのう。わしもすっかり${age}歳じゃ。${p.place_desc}の景色も昔とは別物じゃよ。` : `……おや、${yrs}年ぶりかねぇ。あたしも${age}歳になったよ。${p.place_desc}の屋根もすっかり変わったねぇ。`)
+        : `……${yrs}年ぶり${isMale ? 'か' : 'ね'}？ ${v.p}ももう${age}歳${v.d}。今は${p.place_desc}にいるけど、屋根の並びもすっかり別物になった${v.yo}。`;
       return {
-        reply: `……${Math.round(p.time_gap_years)}年ぶりか？ 俺ももう${age}歳だ。今は${p.place_desc}にいるが、屋根の並びもすっかり別物になったよ。`,
+        reply,
         inner_delusion: '何年も経ってから同じ声が戻ってきた',
         writeback: { valence: 0.15, arousal: 0.4, scent_delta: 0.07, fear_delta: 0.0 },
         source: 'uzu-offline-L3'
       };
     }
+    const askPast = /昔|過去|親|先代|記憶|年齢|歳|いく|誰|名前|男|女/.test(userMessage || '');
+    if (askPast) {
+      const reply = `${v.p}はこの家系の第${p.generation}世代で、今年${age}歳${v.d}。名前なんて立派なものはここじゃ誰も呼ばない。どの道を歩いてどんな石を積んだかだけが残る${v.nda}。`;
+      return {
+        reply,
+        inner_delusion: '自分の生い立ちを聞き出された気がした',
+        writeback: { valence: 0.08, arousal: 0.35, scent_delta: 0.05, fear_delta: 0.0 },
+        source: 'uzu-offline-L3'
+      };
+    }
     const nightBit = p.is_night ? '焚き火の明かりで暖まりながら、' : '';
     const rumorBit = p.nearby_rumor_carriers >= 2
-      ? `そういや近所で「${p.rumor_echo_hint || '風の声'}」の噂が広まってるぞ。`
+      ? `そういえば近所で「${p.rumor_echo_hint || '風の声'}」の噂が広まってる${v.yo}。`
       : '';
     const irritable = p.gut_tone < -0.20;
     const reply = irritable
-      ? `……なんだ、風の隙間から変な声がする。${nightBit}${p.place_desc}で${p.action_state}ところだが、${p.somatic_state}んだ。${rumorBit}`
-      : `……聞こえてるよ。${nightBit}${p.time_of_day_label}の${p.dialect_label}・${p.place_desc}で${p.action_state}。近くに${p.nearby_people}人ほどいるよ。${rumorBit}`;
+      ? `${v.huh}風の隙間から変な声がする${v.neV}。${nightBit}${p.place_desc}で${p.action_state}ところ${v.d}けど、${p.somatic_state}${v.yo}。${rumorBit}`
+      : `${v.listen}${nightBit}${p.time_of_day_label}の${p.dialect_label}・${p.place_desc}で${p.action_state}ところ${v.d}。近くに${p.nearby_people}人ほどいる${v.yo}。${rumorBit}`;
     return {
       reply,
       inner_delusion: irritable ? '体の調子が悪い日に限って奇妙な声が聞こえる' : `${p.place_desc}の風に混ざる声に耳が反応した`,
@@ -1630,7 +1700,7 @@ class ResidentDialogueUZU {
       role: 'resident',
       text: resData.reply,
       delusion: resData.inner_delusion || '',
-      meta: `#${perception.citizen_id} (${Math.floor(perception.age_years)}歳) · ${this.lastSource}`
+      meta: `#${perception.citizen_id} (${Math.floor(perception.age_years)}歳・${describeAgeCohort(perception.age_years, perception.sex)}) · ${this.lastSource}`
     });
     if (this.messages.length > 44) this.messages.shift();
     this.updateEngineLabel();
@@ -1768,7 +1838,7 @@ class StrataSoundscape {
 }
 
 /* ============================================================================
- * PART 4: STRATA v1.0 6-PASS LIVING MINIATURE WEBGL2 RENDERER
+ * PART 4: STRATA v1.1 6-PASS LIVING MINIATURE WEBGL2 RENDERER
  * Pass 0: Procedural Sky Dome & Twinkling Starfield
  * Pass 1: Living Terrain, Flowing Specular River, Cobblestone & Courtyard Hearths
  * Pass 2: Soft Radial Ground Shadows
@@ -2757,7 +2827,7 @@ async function boot() {
   const hudCtx = hudCanvas.getContext('2d');
   const gl = glCanvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
   if (!gl) {
-    bootStatus.textContent = 'WebGL2 is required for STRATA v1.0 3D rendering.';
+    bootStatus.textContent = 'WebGL2 is required for STRATA v1.1 3D rendering.';
     return;
   }
 
@@ -3525,7 +3595,8 @@ async function boot() {
     if (focusActive && f[0] > 0.5) {
       residentChat.syncWithCore(f, t);
       const stIdx = Math.floor(f[11]);
-      document.getElementById('focusTitle').textContent = `住民 #${Math.floor(f[1])} · 第${Math.floor(f[3])}世代 · ${Math.floor(f[8])}歳`;
+      const fSex = getFocusSex(f);
+      document.getElementById('focusTitle').textContent = `住民 #${Math.floor(f[1])} · ${describeAgeCohort(f[8], fSex)} · ${Math.floor(f[8])}歳 · 第${Math.floor(f[3])}世代`;
       const pill = document.getElementById('focusStatePill');
       pill.textContent = focusStateNames[stIdx] || '歩行中';
       pill.classList.toggle('flee', stIdx === 3 || locked);
@@ -3564,7 +3635,7 @@ async function boot() {
       sHtml += `<div class="bar-row"><span class="bar-name">${srpNames[i]}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${srp[i]>=0?'#7cc4b5':'#e09160'};"></div></div><span class="bar-num">${srp[i]>=0?'+':''}${srp[i].toFixed(2)}</span></div>`;
     }
     document.getElementById('srpBars').innerHTML = sHtml;
-    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[22])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[23])} · STRATA v1.0`;
+    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[22])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[23])} · STRATA v1.1`;
     if (selectedTile) updateInspector();
   }
 
@@ -3766,7 +3837,8 @@ async function boot() {
         hudCtx.lineWidth = 1.2;
         hudCtx.beginPath(); hudCtx.arc(fp[0], fp[1], 17 * pulse, 0, Math.PI * 2); hudCtx.stroke();
 
-        const tag = `#${Math.floor(f[1])} · ${Math.floor(f[8])}歳`;
+        const fSexMark = getFocusSex(f) === 'male' ? '♂' : '♀';
+        const tag = `#${Math.floor(f[1])} · ${Math.floor(f[8])}歳${fSexMark}`;
         hudCtx.font = '600 10.5px ui-monospace, sans-serif';
         const tw = hudCtx.measureText(tag).width + 12;
         const bx = fp[0] - tw * 0.5, by = fp[1] - 32;
