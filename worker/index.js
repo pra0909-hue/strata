@@ -150,11 +150,71 @@ function synthesizeDeterministicChronicle(d) {
   };
 }
 
+const DEFAULT_GEMINI_MODEL = "gemini-helium";
+const ALLOWED_BYOK_MODELS = new Set([
+  "gemini-helium",
+  "gemini-3.5-flash-lite",
+  "gemini-4-neon",
+  "gemini-4-carbon"
+]);
+
+function resolveGeminiModel(env, requestedModel) {
+  if (requestedModel && ALLOWED_BYOK_MODELS.has(requestedModel)) {
+    return requestedModel;
+  }
+  const envModel = String(env.LLM_MODEL || "").trim();
+  if (envModel) return envModel;
+  return DEFAULT_GEMINI_MODEL;
+}
+
+function resolveThinkingLevel(model, preferred) {
+  // MINIMAL is supported on gemini-helium and gemini-3.5-flash-lite; other Gemini 4 models start at LOW.
+  if (preferred === "MINIMAL" && model !== "gemini-helium" && model !== "gemini-3.5-flash-lite") {
+    return "LOW";
+  }
+  return preferred;
+}
+
+function extractCandidateJson(data) {
+  const parts = data?.candidates?.[0]?.content?.parts;
+  if (!Array.isArray(parts)) return null;
+  const text = parts
+    .filter((pt) => pt && !pt.thought && typeof pt.text === "string")
+    .map((pt) => pt.text)
+    .join("")
+    .trim();
+  if (!text) return null;
+  return JSON.parse(text);
+}
+
+const CHRONICLE_JSON_SCHEMA = {
+  type: "object",
+  properties: {
+    era_title: { type: "string", description: "8〜14文字の時代名" },
+    excavation_note: { type: "string", description: "90〜150文字の発掘調査ノート" },
+    mythic_rumor: { type: "string", description: "40〜70文字の当時の噂話（鉤括弧付き）" }
+  },
+  required: ["era_title", "excavation_note", "mythic_rumor"]
+};
+
+const CHAT_JSON_SCHEMA = {
+  type: "object",
+  properties: {
+    reply: { type: "string", description: "55〜140文字の自然な日本語の一人称台詞" },
+    inner_delusion: { type: "string", description: "会話後に胸の内に沈殿した1文の勝手な思い込み(45文字以内)" },
+    valence: { type: "number" },
+    arousal: { type: "number" },
+    scent_delta: { type: "number" },
+    fear_delta: { type: "number" }
+  },
+  required: ["reply", "inner_delusion", "valence", "arousal", "scent_delta", "fear_delta"]
+};
+
 async function generateWithGemini(digest, env) {
   const apiKey = env.GEMINI_API_KEY;
   if (!apiKey) return null;
 
-  const model = env.LLM_MODEL || "gemini-2.5-flash";
+  const model = resolveGeminiModel(env, null);
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
 
   const prompt = [
@@ -162,15 +222,13 @@ async function generateWithGemini(digest, env) {
     "絶対制約:",
     "- 専門理論用語・システム用語（川底、L0〜L3、SRP、DeltaNet、WASM、OU過程、シミュレーション、エージェント、パラメータ等）は一切禁止。",
     "- 物理的・感覚的な考古学フィールドノートとして簡潔に描写する。",
-    "- 必ず以下のJSON形式のみを返す:",
-    '{"era_title":"8〜14文字の時代名","excavation_note":"90〜150文字の発掘調査ノート","mythic_rumor":"40〜70文字の当時の噂話（鉤括弧付き）"}',
     "",
     "発掘データ:",
     JSON.stringify(digest)
   ].join("\n");
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 7500);
+  const timeout = setTimeout(() => controller.abort(), 9000);
   try {
     const res = await fetch(endpoint, {
       method: "POST",
@@ -181,24 +239,22 @@ async function generateWithGemini(digest, env) {
       body: JSON.stringify({
         contents: [{ role: "user", parts: [{ text: prompt }] }],
         generationConfig: {
-          temperature: 0.7,
-          maxOutputTokens: 320,
-          responseMimeType: "application/json"
+          thinkingConfig: { thinkingLevel: resolveThinkingLevel(model, "LOW") },
+          responseMimeType: "application/json",
+          responseJsonSchema: CHRONICLE_JSON_SCHEMA
         }
       }),
       signal: controller.signal
     });
     if (!res.ok) return null;
     const data = await res.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) return null;
-    const parsed = JSON.parse(text);
+    const parsed = extractCandidateJson(data);
     if (!parsed?.era_title || !parsed?.excavation_note) return null;
     return {
       era_title: sanitizeJargon(parsed.era_title),
       excavation_note: sanitizeJargon(parsed.excavation_note),
       mythic_rumor: sanitizeJargon(parsed.mythic_rumor || ""),
-      source: `gemini-${model}`
+      source: model
     };
   } catch (_) {
     return null;
@@ -226,9 +282,12 @@ function validateChatRequest(raw) {
       }))
     : [];
 
+  const reqModel = typeof raw.model === "string" ? raw.model.trim() : "";
+
   return {
     user_message: userMessage,
     byok_key: typeof raw.api_key === "string" ? raw.api_key.trim().slice(0, 180) : "",
+    requested_model: ALLOWED_BYOK_MODELS.has(reqModel) ? reqModel : "",
     chat_history: history,
     perception: {
       citizen_id: clampInt(p.citizen_id, 1, 99999999, 1),
@@ -454,7 +513,7 @@ async function generateResidentChatWithGemini(req, env) {
   const apiKey = serverKey || req.byok_key;
   if (!apiKey) return null;
 
-  const model = env.LLM_MODEL || "gemini-2.5-flash";
+  const model = resolveGeminiModel(env, req.requested_model);
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
   const p = req.perception;
 
@@ -470,8 +529,7 @@ async function generateResidentChatWithGemini(req, env) {
     "5. in_catastrophe が true のときは崩壊・逃走の切迫感を最優先し、相手の言葉で落ち着かない。",
     "6. time_gap_years >= 2 なら経過した年月と自分の年齢・周囲の街並みの変化に必ず触れる。",
     "7. just_inherited が true なら、先代から聞いた『風の声』の噂を受け継いだ子孫として反応する。",
-    "8. 必ず以下のJSONのみを返す（replyは55〜140文字の自然な日本語の台詞）：",
-    '{"reply":"住民の台詞","inner_delusion":"会話後に胸の内に沈殿した1文の勝手な思い込み(45文字以内)","valence":-1.0〜1.0,"arousal":0.0〜1.0,"scent_delta":-0.18〜0.18,"fear_delta":-0.18〜0.18}'
+    "8. replyは55〜140文字の自然な日本語の台詞、inner_delusionは45文字以内の胸の内の勝手な思い込み、scent_deltaとfear_deltaは-0.18〜0.18の範囲で返す。"
   ].join("\n");
 
   const userPayload = {
@@ -510,7 +568,7 @@ async function generateResidentChatWithGemini(req, env) {
   };
 
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 9000);
+  const timeout = setTimeout(() => controller.abort(), 10000);
   try {
     const res = await fetch(endpoint, {
       method: "POST",
@@ -522,18 +580,16 @@ async function generateResidentChatWithGemini(req, env) {
         systemInstruction: { parts: [{ text: systemPrompt }] },
         contents: [{ role: "user", parts: [{ text: JSON.stringify(userPayload) }] }],
         generationConfig: {
-          temperature: 0.82,
-          maxOutputTokens: 340,
-          responseMimeType: "application/json"
+          thinkingConfig: { thinkingLevel: resolveThinkingLevel(model, "MINIMAL") },
+          responseMimeType: "application/json",
+          responseJsonSchema: CHAT_JSON_SCHEMA
         }
       }),
       signal: controller.signal
     });
     if (!res.ok) return null;
     const data = await res.json();
-    const text = data?.candidates?.[0]?.content?.parts?.[0]?.text;
-    if (!text) return null;
-    const parsed = JSON.parse(text);
+    const parsed = extractCandidateJson(data);
     if (!parsed?.reply) return null;
     return {
       reply: sanitizeJargon(parsed.reply),
@@ -544,7 +600,7 @@ async function generateResidentChatWithGemini(req, env) {
         scent_delta: clampFloat(parsed.scent_delta, -0.18, 0.18, 0),
         fear_delta: clampFloat(parsed.fear_delta, -0.18, 0.18, 0)
       },
-      source: serverKey ? `gemini-${model}` : "gemini-byok"
+      source: serverKey ? model : `${model}-byok`
     };
   } catch (_) {
     return null;
@@ -562,7 +618,8 @@ export default {
       return Response.json({
         status: "ok",
         service: "strata-city",
-        version: "0.5.0",
+        version: "0.5.1",
+        default_model: resolveGeminiModel(env, null),
         asset_ref: env.ASSET_GIT_REF || "main",
         llm_configured: Boolean(env.GEMINI_API_KEY)
       });

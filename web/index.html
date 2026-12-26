@@ -341,7 +341,11 @@
       </div>
 
       <div class="key-box" id="keyBox">
-        <div class="hint">任意：Gemini APIキーをブラウザ内のみに保存すると、Cloudflare Worker経由で本格的なGemini事後作話会話に切り替わります（未入力でもオフラインUZU対話が動きます）。</div>
+        <div class="hint">任意：Google AI Studio の API キーをブラウザ内のみに保存すると、最新モデル（既定: <strong>gemini-helium</strong>）で本格的な事後作話会話に切り替わります（未入力でもオフラインUZU対話が動きます）。</div>
+        <select id="geminiModelSelect" class="chat-input" style="padding:4px 6px;font-size:10.5px;">
+          <option value="gemini-helium">gemini-helium（最新・推奨 / 無料枠対応）</option>
+          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite（最速・最安 / 無料枠対応）</option>
+        </select>
         <div style="display:flex;gap:4px;">
           <input id="geminiKeyInput" class="chat-input" type="password" placeholder="AIza... (任意・localStorage保存)" />
           <button id="btnSaveKey" class="active">保存</button>
@@ -793,14 +797,21 @@ class ResidentDialogueUZU {
     this.lastVortexEvapSeen = false;
     this.lastSource = 'uzu-local-L3';
     this.apiKey = '';
-    try { this.apiKey = localStorage.getItem('strata_gemini_key') || ''; } catch (_) {}
+    this.model = 'gemini-helium';
+    try {
+      this.apiKey = localStorage.getItem('strata_gemini_key') || '';
+      const savedModel = localStorage.getItem('strata_gemini_model');
+      if (savedModel === 'gemini-helium' || savedModel === 'gemini-3.5-flash-lite') this.model = savedModel;
+    } catch (_) {}
   }
 
-  setApiKey(k) {
+  setApiKey(k, model) {
     this.apiKey = (k || '').trim();
+    if (model === 'gemini-helium' || model === 'gemini-3.5-flash-lite') this.model = model;
     try {
       if (this.apiKey) localStorage.setItem('strata_gemini_key', this.apiKey);
       else localStorage.removeItem('strata_gemini_key');
+      localStorage.setItem('strata_gemini_model', this.model);
     } catch (_) {}
     this.updateEngineLabel();
   }
@@ -808,7 +819,7 @@ class ResidentDialogueUZU {
   updateEngineLabel() {
     const el = document.getElementById('chatEngineLabel');
     if (!el) return;
-    if (this.apiKey) el.textContent = '応答: Gemini BYOK（ブラウザ鍵有効）';
+    if (this.apiKey) el.textContent = `応答: ${this.model} (BYOK有効)`;
     else el.textContent = `応答: ${this.lastSource}（非言語→五感翻訳）`;
   }
 
@@ -998,6 +1009,7 @@ class ResidentDialogueUZU {
           body: JSON.stringify({
             user_message: text,
             api_key: this.apiKey || undefined,
+            model: this.apiKey ? this.model : undefined,
             chat_history: history,
             perception
           })
@@ -2000,16 +2012,18 @@ async function boot() {
   // BYOK Gemini key UI
   const keyBox = document.getElementById('keyBox');
   const keyInput = document.getElementById('geminiKeyInput');
+  const modelSelect = document.getElementById('geminiModelSelect');
   if (residentChat.apiKey) keyInput.value = residentChat.apiKey;
+  if (modelSelect) modelSelect.value = residentChat.model;
   residentChat.updateEngineLabel();
   document.getElementById('btnToggleKey').addEventListener('click', () => keyBox.classList.toggle('open'));
   document.getElementById('btnSaveKey').addEventListener('click', () => {
-    residentChat.setApiKey(keyInput.value);
+    residentChat.setApiKey(keyInput.value, modelSelect ? modelSelect.value : 'gemini-helium');
     keyBox.classList.remove('open');
   });
   document.getElementById('btnClearKey').addEventListener('click', () => {
     keyInput.value = '';
-    residentChat.setApiKey('');
+    residentChat.setApiKey('', modelSelect ? modelSelect.value : 'gemini-helium');
     keyBox.classList.remove('open');
   });
 
