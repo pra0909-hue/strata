@@ -140,4 +140,58 @@ mod tests {
             w.matter_error
         );
     }
+
+    #[test]
+    fn test_realtime_1x_clock_and_27s_uzu_vortex_evaporation() {
+        let mut w = StrataWorld::new(4201, 48);
+        w.fast_forward_years(2);
+        let id = w.focus_pick_interesting();
+        assert!(id > 0);
+
+        // Trigger UZU voice write-back -> must clamp strictly to [-0.18, +0.18] and start 27.0s vortex
+        let code = w.focus_receive_voice(0.8, 0.3, 0.99, -0.99);
+        assert_eq!(code, 0);
+        assert!((w.focus_bias_scent - 0.18).abs() < 1e-6);
+        assert!((w.focus_bias_fear + 0.18).abs() < 1e-6);
+        assert!((w.focus_vortex_ttl - 27.0).abs() < 1e-4);
+
+        let start_sec = w.day_seconds;
+        for _ in 0..28 {
+            w.step_realtime(1.0, 1.0); // Exact 1x real-world speed (1 sim-sec = 1 real-sec)
+        }
+        let elapsed = (w.day_seconds - start_sec + 86_400.0) % 86_400.0;
+        assert!((elapsed - 28.0).abs() < 1e-5, "Expected 28.0s elapsed, got {elapsed}");
+        assert_eq!(w.focus_vortex_ttl, 0.0, "27s vortex should have evaporated after 28s");
+        assert_ne!(w.focus_recent_events & (1 << 8), 0, "Expected vortex_evaporated event bit");
+        assert!(w.matter_error < 1e-9);
+    }
+
+    #[test]
+    fn test_focus_human_aging_and_direct_lineage_inheritance() {
+        let mut w = StrataWorld::new(4201, 48);
+        w.fast_forward_years(2);
+        let first_id = w.focus_pick_interesting();
+        assert!(first_id > 0);
+        let initial_lineage = w.focused_lineage_id;
+        let initial_age = w.focus_packed[8];
+
+        // +10 years jump: if same citizen survives, age increases by ~10 years
+        w.fast_forward_years(10);
+        assert_eq!(w.focus_packed[0], 1.0, "Focus should stay active across +10 years");
+        if w.focused_agent_id == first_id {
+            let age_diff = w.focus_packed[8] - initial_age;
+            assert!(
+                (age_diff - 10.0).abs() < 0.25,
+                "Expected ~10 years of aging, got {age_diff}"
+            );
+        }
+
+        // Advance 75 more years -> natural human end-of-life MUST trigger direct lineage inheritance!
+        w.fast_forward_years(75);
+        assert_eq!(w.focus_packed[0], 1.0, "Lineage inheritance should preserve focus");
+        assert_eq!(w.focused_lineage_id, initial_lineage, "Lineage ID should be preserved across generations");
+        assert!(w.focus_generation_hops >= 1, "Expected at least 1 generational handoff within 85 years");
+        assert!(w.focus_last_ancestor_age > 15.0);
+        assert!(w.focus_last_ancestor_cause >= 1);
+    }
 }

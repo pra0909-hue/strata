@@ -4,11 +4,11 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <link rel="icon" href="data:," />
-<title>STRATA v0.4 — 128×128 3D自由回転カメラ × Rust/WASM × L3考古学年代記</title>
+<title>STRATA v0.5 — 1個体フォーカス × UZU住民対話 × 3D自由回転 × 実時間リンク</title>
 <style>
   :root {
     --bg: #080b10;
-    --panel: rgba(13, 17, 23, 0.88);
+    --panel: rgba(13, 17, 23, 0.90);
     --border: rgba(255, 255, 255, 0.10);
     --text: #e8ecf2;
     --muted: #8c97a8;
@@ -51,19 +51,22 @@
   .era-pill {
     font-family: ui-monospace, monospace; font-size: 11px; color: var(--accent);
     background: rgba(124,196,181,0.12); border: 1px solid rgba(124,196,181,0.25);
-    padding: 1px 7px; border-radius: 999px;
+    padding: 1px 8px; border-radius: 999px;
   }
   .controls { padding: 6px 8px; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
   button {
     background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.09);
     color: var(--text); font-size: 11px; font-weight: 500; padding: 5px 8px;
-    border-radius: 6px; cursor: pointer; transition: 0.15s;
+    border-radius: 6px; cursor: pointer; transition: 0.15s; white-space: nowrap;
   }
   button:hover:not(:disabled) { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.24); }
   button.active { background: rgba(124,196,181,0.22); border-color: rgba(124,196,181,0.58); color: #e2fcf6; }
   button.audio-on { background: rgba(240,194,110,0.20); border-color: rgba(240,194,110,0.55); color: #ffebc2; }
   button.jump-btn { background: rgba(179,146,255,0.16); border-color: rgba(179,146,255,0.40); color: #ece5ff; }
   button.jump-btn:hover:not(:disabled) { background: rgba(179,146,255,0.28); }
+  button.focus-btn { background: rgba(240,194,110,0.16); border-color: rgba(240,194,110,0.46); color: #ffe7b8; }
+  button.focus-btn:hover:not(:disabled) { background: rgba(240,194,110,0.28); }
+  button.focus-btn.active { background: rgba(240,194,110,0.32); border-color: rgba(240,194,110,0.78); color: #fff6df; }
   button:disabled { opacity: 0.34; cursor: not-allowed; }
   .sep { width: 1px; height: 18px; background: rgba(255,255,255,0.10); margin: 0 3px; }
 
@@ -78,31 +81,39 @@
   .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff7b6b; animation: pulse 1.1s infinite ease-in-out; }
   @keyframes pulse { 0%,100% { opacity: 0.35; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.25); } }
 
-  .bottom-dock { position: fixed; bottom: 12px; left: 12px; display: flex; flex-direction: column; gap: 6px; z-index: 20; pointer-events: none; max-width: calc(100vw - 360px); }
+  .bottom-dock { position: fixed; bottom: 12px; left: 12px; display: flex; flex-direction: column; gap: 6px; z-index: 20; pointer-events: none; max-width: calc(100vw - 380px); }
   .dock-row { padding: 6px 9px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
   .dock-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin-right: 3px; }
   .pebble-budget { font-family: ui-monospace, monospace; font-size: 11px; color: #c7d2e0; margin-left: 4px; padding: 2px 7px; border-radius: 5px; background: rgba(255,255,255,0.05); }
   .lock-tag { font-size: 10px; color: #ff9c94; font-weight: 600; display: none; margin-left: 4px; }
   .lock-tag.visible { display: inline; }
   .slice-wrap { display: inline-flex; align-items: center; gap: 5px; margin-left: 3px; font-size: 10px; color: #c8d2e0; }
-  input[type="range"] { width: 76px; accent-color: var(--accent); cursor: pointer; }
+  input[type="range"] { width: 72px; accent-color: var(--accent); cursor: pointer; }
 
   #drawerToggle { position: fixed; bottom: 12px; right: 12px; z-index: 22; padding: 7px 12px; font-size: 11px; }
   #drawer {
-    position: fixed; top: 60px; right: 12px; bottom: 52px; width: 332px; z-index: 21;
+    position: fixed; top: 60px; right: 12px; bottom: 52px; width: 356px; z-index: 21;
     display: flex; flex-direction: column; overflow: hidden;
     transition: transform 0.22s ease, opacity 0.22s ease;
   }
-  #drawer.collapsed { transform: translateX(355px); opacity: 0; pointer-events: none; }
+  #drawer.collapsed { transform: translateX(380px); opacity: 0; pointer-events: none; }
   .drawer-head {
-    padding: 9px 12px; border-bottom: 1px solid var(--border);
+    padding: 8px 12px; border-bottom: 1px solid var(--border);
     display: flex; justify-content: space-between; align-items: center;
     font-size: 11px; font-weight: 600; letter-spacing: 0.08em; color: #d5dbe5;
   }
-  .drawer-body { padding: 10px 12px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 10px; font-size: 11px; }
+  .drawer-tabs {
+    display: grid; grid-template-columns: 1fr 1fr; gap: 4px;
+    padding: 6px 10px; border-bottom: 1px solid var(--border);
+    background: rgba(255,255,255,0.02);
+  }
+  .tab-btn { font-size: 11px; padding: 5px 8px; text-align: center; }
+  .tab-panel { display: none; flex: 1; overflow-y: auto; flex-direction: column; gap: 9px; padding: 10px 12px; font-size: 11px; }
+  .tab-panel.active { display: flex; }
+
   .sec-title {
-    font-size: 10px; color: var(--muted); letter-spacing: 0.08em; text-transform: uppercase;
-    margin-bottom: 4px; display: flex; justify-content: space-between; align-items: center;
+    font-size: 10px; color: var(--muted); letter-spacing: 0.06em; text-transform: uppercase;
+    margin-bottom: 4px; display: flex; justify-content: space-between; align-items: center; gap: 6px;
   }
   .stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
   .topo-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
@@ -114,7 +125,7 @@
   .bar-track { flex: 1; height: 6px; background: rgba(255,255,255,0.07); border-radius: 3px; overflow: hidden; }
   .bar-fill { height: 100%; border-radius: 3px; }
   .bar-num { width: 38px; text-align: right; font-size: 10px; color: var(--muted); font-family: ui-monospace, monospace; }
-  .hint { font-size: 10px; color: var(--muted); line-height: 1.42; }
+  .hint { font-size: 10px; color: var(--muted); line-height: 1.45; }
   #tileInspector { background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.08); border-radius: 7px; padding: 7px 9px; }
 
   /* Ultra-Low-Frequency L3 Archaeological Chronicle */
@@ -131,6 +142,69 @@
   .chron-body { font-size: 10.5px; color: #d6dde8; }
   .chron-rumor { font-size: 10px; color: #b7a9d8; margin-top: 4px; font-style: italic; }
 
+  /* v0.5 Focused Resident UZU Chat UI */
+  .focus-empty {
+    background: rgba(240,194,110,0.06); border: 1px dashed rgba(240,194,110,0.34);
+    border-radius: 8px; padding: 14px 12px; display: flex; flex-direction: column; gap: 9px;
+    line-height: 1.5; color: #d9e0ea; font-size: 11px;
+  }
+  .focus-card {
+    background: rgba(240,194,110,0.07); border: 1px solid rgba(240,194,110,0.28);
+    border-radius: 8px; padding: 8px 10px; display: flex; flex-direction: column; gap: 5px;
+  }
+  .focus-head { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+  .focus-id { font-weight: 700; color: #ffebb8; font-size: 12px; }
+  .focus-state-pill {
+    font-size: 9.5px; font-family: ui-monospace, monospace; padding: 1px 6px; border-radius: 999px;
+    background: rgba(124,196,181,0.18); border: 1px solid rgba(124,196,181,0.42); color: #b6f5e6;
+  }
+  .focus-state-pill.flee { background: rgba(235,90,82,0.28); border-color: rgba(245,120,110,0.65); color: #ffd9d4; }
+  .focus-env { font-size: 10.5px; color: #cfd8e4; line-height: 1.42; }
+  .focus-sub { font-size: 9.5px; color: var(--muted); font-family: ui-monospace, monospace; display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+  .chat-log {
+    flex: 1; min-height: 160px; overflow-y: auto; display: flex; flex-direction: column; gap: 7px;
+    padding: 6px 2px; user-select: text;
+  }
+  .chat-msg {
+    padding: 7px 9px; border-radius: 8px; font-size: 11px; line-height: 1.5; max-width: 94%;
+    word-break: break-word;
+  }
+  .chat-msg.user {
+    align-self: flex-end; background: rgba(124,196,181,0.16);
+    border: 1px solid rgba(124,196,181,0.34); color: #e9fcf8;
+  }
+  .chat-msg.resident {
+    align-self: flex-start; background: rgba(255,255,255,0.05);
+    border: 1px solid rgba(255,255,255,0.10); color: #eef2f7;
+  }
+  .chat-msg-meta {
+    font-size: 9px; font-family: ui-monospace, monospace; color: var(--muted);
+    margin-bottom: 3px; display: flex; justify-content: space-between; gap: 8px;
+  }
+  .chat-delusion {
+    margin-top: 5px; padding-top: 4px; border-top: 1px dashed rgba(255,255,255,0.09);
+    font-size: 9.5px; color: #bba8e4; font-style: italic;
+  }
+  .chat-sys {
+    align-self: center; font-size: 9.5px; color: #f0c26e; text-align: center;
+    background: rgba(240,194,110,0.08); border: 1px solid rgba(240,194,110,0.22);
+    border-radius: 999px; padding: 2px 10px; line-height: 1.4;
+  }
+  .chat-chips { display: flex; flex-wrap: wrap; gap: 4px; }
+  .chip-btn { font-size: 10px; padding: 3px 7px; color: #cbd5e2; background: rgba(255,255,255,0.04); }
+  .chat-input-row { display: flex; gap: 5px; align-items: center; }
+  .chat-input {
+    flex: 1; background: rgba(255,255,255,0.06); border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 6px; padding: 6px 8px; color: var(--text); font-size: 11px; outline: none;
+    user-select: text;
+  }
+  .chat-input:focus { border-color: rgba(124,196,181,0.65); }
+  .key-box {
+    display: none; flex-direction: column; gap: 5px; padding: 7px 8px;
+    background: rgba(179,146,255,0.08); border: 1px solid rgba(179,146,255,0.28); border-radius: 7px;
+  }
+  .key-box.open { display: flex; }
+
   #bootOverlay {
     position: fixed; inset: 0; background: #080b10; z-index: 50;
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
@@ -141,8 +215,8 @@
 <body>
 
 <div id="bootOverlay">
-  <div style="letter-spacing:0.16em;font-weight:700;font-size:15px;">STRATA v0.4 · 3D ORBIT RUST/WASM</div>
-  <div id="bootStatus" style="color:#8a95a6;font-size:11px;">Initializing 128×128 Spatial Topology Core...</div>
+  <div style="letter-spacing:0.16em;font-weight:700;font-size:15px;">STRATA v0.5 · UZU RESIDENT FOCUS × 3D ORBIT</div>
+  <div id="bootStatus" style="color:#8a95a6;font-size:11px;">Initializing 128×128 Unified Real-Time Core...</div>
 </div>
 
 <canvas id="glCanvas"></canvas>
@@ -151,15 +225,15 @@
 <div class="topbar">
   <div class="glass brand">
     <div class="brand-title">
-      STRATA v0.4
-      <span class="wasm-tag" id="engineBadge">3D ORBIT · RUST/WASM · 128×128</span>
+      STRATA v0.5
+      <span class="wasm-tag" id="engineBadge">3D ORBIT · UZU FOCUS · RUST/WASM</span>
     </div>
     <div class="brand-meta">
-      <span class="era-pill" id="clockLabel">YEAR 001 · S1</span>
+      <span class="era-pill" id="clockLabel">YEAR 001 · D001 · 09:30:00</span>
       <span id="popLabel">住民 0</span>
       <span id="structLabel">構造 0</span>
       <span id="bridgeLabel">架橋 0</span>
-      <span id="camLabel" style="font-family:monospace;color:#a9b4c4;">YAW 45° · PITCH 36°</span>
+      <span id="camLabel" style="font-family:monospace;color:#a9b4c4;">YAW 45° · PITCH 34°</span>
       <span id="perfLabel" style="font-family:monospace;color:#7cc4b5;">-- fps</span>
     </div>
   </div>
@@ -168,11 +242,11 @@
     <button id="btnAudio" title="都市の生態・川底・SRP気候からリアルタイム合成する環境音">🔇 環境音</button>
     <div class="sep"></div>
     <button id="btnPause">一時停止</button>
-    <button class="speed-btn active" data-speed="1">1×</button>
-    <button class="speed-btn" data-speed="4">4×</button>
-    <button class="speed-btn" data-speed="12">12×</button>
+    <button class="gear-btn" data-gear="rt1x" title="実世界と同じ1倍速（1秒＝街の1秒・住民と自然なテンポで会話）">1× 実時間</button>
+    <button class="gear-btn" data-gear="daymin" title="1分で街の1日が巡る昼夜観測モード">1日/分</button>
+    <button class="gear-btn active" data-gear="year10s" title="10秒で1年が進む都市自己進化モード">1年/10秒</button>
     <div class="sep"></div>
-    <button id="btnJump10" class="jump-btn">＋10年 自己進化</button>
+    <button id="btnJump10" class="jump-btn" title="10年分を一気に自己進化（フォーカス住民も10歳年を取り、寿命時は直系の子孫へ継承）">＋10年 自己進化</button>
     <button id="btnReseed">別世界シード</button>
   </div>
 </div>
@@ -184,12 +258,17 @@
 
 <div class="bottom-dock">
   <div class="glass dock-row">
+    <span class="dock-label">住民</span>
+    <button id="btnFocusPick" class="focus-btn" title="街の1人にフォーカスして実時間1×で追従・会話（ダブルクリックでも選択可能）">👤 1人にフォーカス</button>
+    <button id="btnFocusNext" style="display:none;" title="別の区画の住民へフォーカスを切替">別の住民</button>
+    <button id="btnFocusClear" style="display:none;" title="フォーカスを解除して都市俯瞰へ戻る">解除</button>
+    <div class="sep"></div>
     <span class="dock-label">3Dカメラ</span>
-    <button id="btnDragMode" class="active" title="左ドラッグ動作を「3D自由回転」と「平行移動」で切替（右ドラッグは常に回転）">左ドラッグ: 3D回転</button>
+    <button id="btnDragMode" class="active" title="左ドラッグ動作を「3D自由回転」と「平行移動」で切替">左: 3D回転</button>
     <button class="cam-preset" data-preset="iso">クォーター</button>
-    <button class="cam-preset" data-preset="skyline">低空スカイライン</button>
-    <button class="cam-preset" data-preset="strata">地層断面</button>
-    <button id="btnAutoOrbit">自動周回</button>
+    <button class="cam-preset" data-preset="skyline">低空</button>
+    <button class="cam-preset" data-preset="strata">断面</button>
+    <button id="btnAutoOrbit">周回</button>
     <div class="sep"></div>
     <span class="dock-label">光</span>
     <button class="light-btn active" data-light="0">昼夜</button>
@@ -222,14 +301,72 @@
   </div>
 </div>
 
-<button id="drawerToggle" class="glass">考古学・テレメトリ ▾</button>
+<button id="drawerToggle" class="glass">住民対話・考古学 ▾</button>
 
 <aside id="drawer" class="glass">
   <div class="drawer-head">
-    <span>STRATA v0.4 · ARCHAEOLOGY</span>
+    <span>STRATA v0.5 · UZU & ARCHAEOLOGY</span>
     <span id="seedTag" style="font-family:monospace; color:var(--muted);">SEED 4201</span>
   </div>
-  <div class="drawer-body">
+  <div class="drawer-tabs">
+    <button class="tab-btn" data-tab="resident" id="tabBtnResident">👤 住民対話 (UZU)</button>
+    <button class="tab-btn active" data-tab="arch" id="tabBtnArch">🏛 考古学・統計</button>
+  </div>
+
+  <!-- TAB 1: FOCUSED RESIDENT UZU DIALOGUE -->
+  <div class="tab-panel" id="panelResident">
+    <div id="focusEmptyBox" class="focus-empty">
+      <div style="font-weight:600;color:#ffe6b5;">1人の住民にフォーカスして「風の声」として会話</div>
+      <div>2,048人の中から1人を選ぶと、自動的に<strong>実世界1×（1秒＝1秒）</strong>へ切り替わり、その個体の五感・体調・記憶渦から生まれる非迎合な対話ができます。</div>
+      <div class="hint">フォーカスしたまま「＋10年 自己進化」を押すと、本人も10歳年を取り、寿命を迎えると直系の子孫へ記憶の噂が引き継がれます。</div>
+      <button id="btnFocusFromPanel" class="focus-btn" style="padding:7px 10px;font-weight:600;">👤 街の1人にフォーカスする</button>
+    </div>
+
+    <div id="focusActiveWrap" style="display:none;flex:1;flex-direction:column;gap:8px;min-height:0;">
+      <div class="focus-card">
+        <div class="focus-head">
+          <span class="focus-id" id="focusTitle">住民 #0 · 第1世代 · 24歳</span>
+          <span class="focus-state-pill" id="focusStatePill">歩行中</span>
+        </div>
+        <div class="focus-env" id="focusEnvText">周囲を観測中...</div>
+        <div class="focus-sub">
+          <span id="focusLineageMeta">家系 #0 · 石積み 0回</span>
+          <span id="focusVortexMeta" style="color:#f0c26e;">記憶渦 静穏</span>
+        </div>
+      </div>
+
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
+        <span class="hint" id="chatEngineLabel">応答: UZU L3（非言語→五感翻訳）</span>
+        <button id="btnToggleKey" style="padding:2px 7px;font-size:10px;">🔑 Gemini鍵</button>
+      </div>
+
+      <div class="key-box" id="keyBox">
+        <div class="hint">任意：Gemini APIキーをブラウザ内のみに保存すると、Cloudflare Worker経由で本格的なGemini事後作話会話に切り替わります（未入力でもオフラインUZU対話が動きます）。</div>
+        <div style="display:flex;gap:4px;">
+          <input id="geminiKeyInput" class="chat-input" type="password" placeholder="AIza... (任意・localStorage保存)" />
+          <button id="btnSaveKey" class="active">保存</button>
+          <button id="btnClearKey">消去</button>
+        </div>
+      </div>
+
+      <div class="chat-log" id="chatLog"></div>
+
+      <div class="chat-chips">
+        <button class="chip-btn" data-prompt="今どこにいて、周りに何が見える？">今どこ？</button>
+        <button class="chip-btn" data-prompt="今そこで何をしているの？">何してる？</button>
+        <button class="chip-btn" data-prompt="今日の体調や気分はどう？">調子は？</button>
+        <button class="chip-btn" data-prompt="昔の記憶や先代の話を聞かせて">昔の話</button>
+      </div>
+
+      <form id="chatForm" class="chat-input-row">
+        <input id="chatInput" class="chat-input" type="text" maxlength="220" placeholder="風の隙間から語りかける..." autocomplete="off" />
+        <button id="btnChatSend" type="submit" class="active">送る</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- TAB 2: ARCHAEOLOGY & MACRO TELEMETRY -->
+  <div class="tab-panel active" id="panelArch">
     <div>
       <div class="sec-title">
         <span>超低頻度 L3 考古学年代記（10年/決壊周期）</span>
@@ -296,7 +433,7 @@
     <div>
       <div class="sec-title"><span>選択区画の3Dレイピック断面</span></div>
       <div id="tileInspector" class="hint">
-        左ドラッグで360°自由回転・ホイール拡大・右ドラッグ/中ドラッグでパン。区画クリックで埋没地層と6次元建築ゲノムを観測できます。
+        左ドラッグで360°自由回転・ホイール拡大・ダブルクリックで近くの住民へフォーカス。区画クリックで埋没地層と建築ゲノムを観測できます。
       </div>
     </div>
 
@@ -559,6 +696,369 @@ class ArchaeologicalChronicleL3 {
         ${e.mythic_rumor ? `<div class="chron-rumor">${e.mythic_rumor}</div>` : ''}
       </div>
     `).join('');
+  }
+}
+
+/* ============================================================================
+ * PART 2B: UZU FOCUSED RESIDENT PERCEPTUAL TRANSLATOR & L3 DIALOGUE ENGINE
+ * Translates non-verbal WASM focus_packed[48] -> 1st-person sensory JSON -> /api/chat
+ * (Gemini server key / optional browser BYOK / offline deterministic UZU fallback)
+ * ============================================================================ */
+
+function escHtml(s) {
+  return String(s || '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
+}
+
+function formatDayClock(daySec) {
+  const s = ((Math.floor(daySec) % 86400) + 86400) % 86400;
+  const hh = String(Math.floor(s / 3600)).padStart(2, '0');
+  const mm = String(Math.floor((s % 3600) / 60)).padStart(2, '0');
+  const ss = String(s % 60).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+function describeTimeOfDay(daySec) {
+  const h = (((daySec || 0) % 86400) + 86400) % 86400 / 3600;
+  if (h < 5.5) return '深夜';
+  if (h < 8.5) return '早朝';
+  if (h < 11.5) return '午前';
+  if (h < 15.5) return '真昼';
+  if (h < 18.8) return '夕暮れ';
+  return '夜更け';
+}
+
+function describePlace(f) {
+  const hereTopo = Math.round(f[40]);
+  const nearWater = Math.round(f[30]);
+  const nearBridge = Math.round(f[31]);
+  const nearCourt = Math.round(f[32]);
+  const nearMega = Math.round(f[34]);
+  const scar = f[37];
+  const strata = f[38];
+
+  if (hereTopo === 4) return '川霧が立ち上る張り出し橋の上';
+  if (hereTopo === 3) return '四方を壁に支えられた高層尖塔の足元';
+  if (hereTopo === 2) return '往来が速い直線回廊の石畳';
+  if (hereTopo === 1) return '壁に囲まれて風が止んだ湿った中庭';
+  if (hereTopo === 5) return nearMega >= 2 ? '高い尖塔群に挟まれた古い石組の軒先' : '人が積み上げた石組の軒下';
+  if (nearBridge > 0) return '川を跨ぐ橋のたもと';
+  if (nearCourt > 0) return '囲い中庭へ抜ける狭い路地';
+  if (nearWater >= 3) return '冷たい湿気が漂う川岸の踏み分け道';
+  if (scar > 0.35) return '焦げた匂いの残る古い窪地の縁';
+  if (strata > 0.60) return '過去の瓦礫が厚く埋まった高台の獣道';
+  return '踏み固められた自然街路の途中';
+}
+
+function describeSomatic(gutTone, energy) {
+  if (energy < 0.32) return '空腹と疲労で足元がふらつき、気が立っている';
+  if (gutTone < -0.35) return '腹の奥が重くムカムカして、周囲すべてに苛立っている';
+  if (gutTone < -0.15) return '少し体が重だるく、妙に疑り深い気分';
+  if (gutTone > 0.32 && energy > 0.60) return '体が軽く、風や石の感触を落ち着いて味わえる余裕がある';
+  if (gutTone > 0.15) return '穏やかで足取りが軽い';
+  return '良くも悪くも平常で、淡々としている';
+}
+
+function describeTemperament(gScar, crowdPref, niche) {
+  const scarPart = gScar > 0.30 ? '焦げ跡や異変に敏感で慎重な気質' : gScar < -0.10 ? '人が避ける古い瓦礫や廃墟の静けさを好む気質' : '境界や新しい路地をためらわず越境する気質';
+  const crowdPart = crowdPref < -0.18 ? '人混みが苦手で一人の距離を好む' : crowdPref > 0.18 ? '人の気配が近い賑やかな場所を好む' : '群れとも孤独ともつかず離れず';
+  const nichePart = niche[1] > niche[0] && niche[1] > niche[2] ? '古い埋没石に惹かれやすい' : niche[2] > niche[0] ? '踏み固められた街道を歩き回るのが癖' : '水辺の湿った土を好む';
+  return `${scarPart}・${crowdPart}・${nichePart}`;
+}
+
+function decodeRecentSensations(mask) {
+  const m = Math.floor(mask || 0);
+  const out = [];
+  if (m & (1 << 6)) out.push('激しい崩壊の揺れと煙から逃れた');
+  if (m & (1 << 8)) out.push('さっきまで気にしていた気配がふっと頭から抜けて立ち止まった');
+  if (m & (1 << 0)) out.push('自分の手で石材を一段積み足した');
+  if (m & (1 << 1)) out.push('川の上の張り出し橋を渡った');
+  if (m & (1 << 2)) out.push('壁に囲まれた中庭の空洞へ入った');
+  if (m & (1 << 4)) out.push('見上げるような高い尖塔の影をくぐった');
+  if (m & (1 << 5)) out.push('焦げた匂いに足がすくんでためらった');
+  return out;
+}
+
+class ResidentDialogueUZU {
+  constructor() {
+    this.messages = [];
+    this.prevDelusion = '';
+    this.inFlight = false;
+    this.currentCitizenId = 0;
+    this.currentHops = 0;
+    this.lastSpokenYear = 0;
+    this.lastSpokenDay = 0;
+    this.lastSpokenSec = 0;
+    this.hasSpoken = false;
+    this.pendingInheritanceNotice = false;
+    this.lastVortexEvapSeen = false;
+    this.lastSource = 'uzu-local-L3';
+    this.apiKey = '';
+    try { this.apiKey = localStorage.getItem('strata_gemini_key') || ''; } catch (_) {}
+  }
+
+  setApiKey(k) {
+    this.apiKey = (k || '').trim();
+    try {
+      if (this.apiKey) localStorage.setItem('strata_gemini_key', this.apiKey);
+      else localStorage.removeItem('strata_gemini_key');
+    } catch (_) {}
+    this.updateEngineLabel();
+  }
+
+  updateEngineLabel() {
+    const el = document.getElementById('chatEngineLabel');
+    if (!el) return;
+    if (this.apiKey) el.textContent = '応答: Gemini BYOK（ブラウザ鍵有効）';
+    else el.textContent = `応答: ${this.lastSource}（非言語→五感翻訳）`;
+  }
+
+  bindNewResident(f, t) {
+    this.currentCitizenId = Math.floor(f[1]);
+    this.currentHops = Math.floor(f[4]);
+    this.prevDelusion = '';
+    this.messages = [];
+    this.hasSpoken = false;
+    this.pendingInheritanceNotice = false;
+    this.lastVortexEvapSeen = false;
+    this.lastSpokenYear = Math.floor(t[0]);
+    this.lastSpokenDay = Math.floor(f[45] || 1);
+    this.lastSpokenSec = f[46] || 0;
+    const place = describePlace(f);
+    this.pushSystem(`住民 #${this.currentCitizenId}（第${Math.floor(f[3])}世代・${Math.floor(f[8])}歳）にフォーカスしました — 現在地: ${place}`);
+  }
+
+  onClear() {
+    this.currentCitizenId = 0;
+    this.messages = [];
+    this.prevDelusion = '';
+    this.hasSpoken = false;
+    this.render();
+  }
+
+  pushSystem(text) {
+    this.messages.push({ role: 'sys', text });
+    if (this.messages.length > 40) this.messages.shift();
+    this.render();
+  }
+
+  syncWithCore(f, t) {
+    if (f[0] < 0.5) return;
+    const id = Math.floor(f[1]);
+    const hops = Math.floor(f[4]);
+    const evMask = Math.floor(f[47] || 0);
+
+    // Detect Direct Lineage Inheritance handoff!
+    if (this.currentCitizenId !== 0 && id !== this.currentCitizenId && hops > this.currentHops) {
+      const causeWord = ['', '老衰', '飢え', '大崩落'][Math.floor(f[41])] || '寿命';
+      this.currentCitizenId = id;
+      this.currentHops = hops;
+      this.pendingInheritanceNotice = true;
+      this.prevDelusion = `先代（${Math.floor(f[42])}歳没）が語り残した「風の声」の噂が気にかかっている`;
+      this.pushSystem(`先代（${Math.floor(f[42])}歳・${causeWord}で他界、石積み${Math.floor(f[43])}基）から直系の子孫 #${id}（第${Math.floor(f[3])}世代・${Math.floor(f[8])}歳）へ継承されました`);
+    }
+
+    // Detect 27-second UZU memory vortex evaporation in real-time
+    if ((evMask & (1 << 8)) && !this.lastVortexEvapSeen) {
+      this.lastVortexEvapSeen = true;
+      this.pushSystem('27秒の記憶渦が蒸発 — ふと気が逸れて立ち止まった');
+    } else if (!(evMask & (1 << 8))) {
+      this.lastVortexEvapSeen = false;
+    }
+  }
+
+  buildPerception(f, t) {
+    const year = Math.floor(t[0]);
+    const season = Math.floor(t[1]);
+    const day = Math.floor(f[45] || 1);
+    const daySec = f[46] || 0;
+    const catNames = ['', '大崩落', '濃密な瘴気', '大火', '地盤陥没'];
+    const seasonNames = ['', '増水期', '濃霧の夏', '乾風の秋', '凍結の冬'];
+    const actNames = ['路地を歩いている', '石材を積み足している', '立ち止まって周囲をうかがっている', '崩落から必死に逃げている'];
+    const stateIdx = Math.floor(f[11]);
+
+    let timeGapYears = 0;
+    let timeGapLabel = '初めて';
+    if (this.hasSpoken) {
+      const prevTotal = this.lastSpokenYear + (this.lastSpokenDay - 1) / 365 + this.lastSpokenSec / (365 * 86400);
+      const curTotal = year + (day - 1) / 365 + daySec / (365 * 86400);
+      timeGapYears = Math.max(0, curTotal - prevTotal);
+      if (timeGapYears >= 1.5) timeGapLabel = `${Math.round(timeGapYears)}年ぶり`;
+      else if (timeGapYears * 365 >= 1.5) timeGapLabel = `${Math.round(timeGapYears * 365)}日ぶり`;
+      else if (timeGapYears * 365 * 24 >= 1.0) timeGapLabel = `${Math.round(timeGapYears * 365 * 24)}時間ぶり`;
+      else timeGapLabel = '数秒前';
+    }
+
+    let ancestorLegacy = '';
+    if (f[4] > 0.5 && f[42] > 0.5) {
+      const causeWord = ['', '老衰', '飢え', '大崩落'][Math.floor(f[41])] || '寿命';
+      ancestorLegacy = `先代（${Math.floor(f[42])}歳で${causeWord}により他界、生前に${Math.floor(f[43])}回石を積んだ）から風の声の噂を聞いた`;
+    }
+
+    return {
+      citizen_id: Math.floor(f[1]),
+      lineage_id: Math.floor(f[2]),
+      generation: Math.floor(f[3]),
+      generation_hops: Math.floor(f[4]),
+      age_years: Number(f[8].toFixed(1)),
+      year,
+      day_of_year: day,
+      time_of_day_label: describeTimeOfDay(daySec),
+      season_label: seasonNames[season] || '転換期',
+      place_desc: describePlace(f),
+      nearby_people: Math.floor(f[36]),
+      nearby_megas: Math.floor(f[34]),
+      nearby_courtyards: Math.floor(f[32]),
+      nearby_bridges: Math.floor(f[31]),
+      nearby_water: Math.floor(f[30]),
+      local_scar: Number(f[37].toFixed(2)),
+      local_strata: Number(f[38].toFixed(2)),
+      action_state: actNames[stateIdx] || '歩いている',
+      structures_built: Math.floor(f[25]),
+      collapses_survived: Math.floor(f[26]),
+      g_scar: Number(f[12].toFixed(2)),
+      crowd_pref: Number(f[13].toFixed(2)),
+      gut_tone: Number(f[10].toFixed(2)),
+      energy: Number(f[9].toFixed(2)),
+      somatic_state: describeSomatic(f[10], f[9]),
+      temperament_hint: describeTemperament(f[12], f[13], [f[16], f[17], f[18]]),
+      recent_sensations: decodeRecentSensations(f[47]),
+      time_gap_years: Number(timeGapYears.toFixed(2)),
+      time_gap_label: timeGapLabel,
+      ancestor_legacy: ancestorLegacy,
+      prev_delusion: this.prevDelusion,
+      in_catastrophe: t[16] > 0.5,
+      catastrophe_label: catNames[Math.floor(t[17])] || '',
+      vortex_active: f[27] > 0.5,
+      just_inherited: this.pendingInheritanceNotice
+    };
+  }
+
+  fallbackLocalReply(userMessage, p) {
+    const age = Math.floor(p.age_years);
+    if (p.in_catastrophe) {
+      return {
+        reply: `……今は話しかけるな！${p.catastrophe_label || '大崩落'}が迫ってるんだ、足元の石が軋んでる！`,
+        inner_delusion: '崩落の轟音の中で奇妙な声が響いていた',
+        writeback: { valence: -0.4, arousal: 0.95, scent_delta: 0, fear_delta: 0.14 },
+        source: 'uzu-offline-L3'
+      };
+    }
+    if (p.just_inherited && p.ancestor_legacy) {
+      return {
+        reply: `……その声、${p.ancestor_legacy}っていう「風の声」か？ 俺は今年${age}歳だ。今は${p.place_desc}にいる。`,
+        inner_delusion: '先代が語り残した風の声が自分にも届いた',
+        writeback: { valence: 0.15, arousal: 0.5, scent_delta: 0.06, fear_delta: 0.04 },
+        source: 'uzu-offline-L3'
+      };
+    }
+    if (p.time_gap_years >= 2) {
+      return {
+        reply: `……${Math.round(p.time_gap_years)}年ぶりか？ 俺ももう${age}歳だ。今は${p.place_desc}にいるが、周りの石組もすっかり別物になったよ。`,
+        inner_delusion: '何年も経ってから同じ声が戻ってきた',
+        writeback: { valence: 0.15, arousal: 0.4, scent_delta: 0.07, fear_delta: 0.0 },
+        source: 'uzu-offline-L3'
+      };
+    }
+    const irritable = p.gut_tone < -0.20;
+    const reply = irritable
+      ? `……なんだ、風の隙間から変な声がする。今は${p.place_desc}で${p.action_state}ところだが、${p.somatic_state}んだ。余計な気を引きたいわけじゃないだろな。`
+      : `……聞こえてるよ。今は${p.time_of_day_label}の${p.place_desc}で${p.action_state}。近くに${p.nearby_people}人ほど往来してるよ。`;
+    return {
+      reply,
+      inner_delusion: irritable ? '体の調子が悪い日に限って奇妙な声が聞こえる' : `${p.place_desc}の風に混ざる声に耳が反応した`,
+      writeback: { valence: irritable ? -0.1 : 0.1, arousal: 0.3, scent_delta: 0.04, fear_delta: irritable ? 0.05 : 0.0 },
+      source: 'uzu-offline-L3'
+    };
+  }
+
+  async send(userMessage, f, t, wasm, worldPtr) {
+    const text = (userMessage || '').trim();
+    if (!text || this.inFlight || f[0] < 0.5) return;
+    this.inFlight = true;
+
+    const perception = this.buildPerception(f, t);
+    const history = this.messages
+      .filter(m => m.role === 'user' || m.role === 'resident')
+      .slice(-6)
+      .map(m => ({ role: m.role, text: m.text }));
+
+    this.messages.push({ role: 'user', text, meta: `Y${String(perception.year).padStart(3,'0')} ${formatDayClock(f[46] || 0)}` });
+    this.render();
+
+    const btn = document.getElementById('btnChatSend');
+    if (btn) { btn.disabled = true; btn.textContent = '...'; }
+
+    let resData = null;
+    const isHostedWorker = (location.protocol === 'http:' || location.protocol === 'https:') && INLINE_WASM_BASE64.startsWith('__STRATA');
+    if (isHostedWorker) {
+      try {
+        const res = await fetch('/api/chat', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            user_message: text,
+            api_key: this.apiKey || undefined,
+            chat_history: history,
+            perception
+          })
+        });
+        if (res.ok) {
+          const json = await res.json();
+          if (json && json.reply) resData = json;
+        }
+      } catch (_) {}
+    }
+    if (!resData) resData = this.fallbackLocalReply(text, perception);
+
+    this.prevDelusion = resData.inner_delusion || this.prevDelusion;
+    this.lastSource = resData.source || 'uzu-local-L3';
+    this.hasSpoken = true;
+    this.pendingInheritanceNotice = false;
+    this.lastSpokenYear = perception.year;
+    this.lastSpokenDay = perception.day_of_year;
+    this.lastSpokenSec = f[46] || 0;
+
+    // Apply UZU L3 -> L2 safety-braked write-back into Rust/WASM core!
+    const wb = resData.writeback || {};
+    wasm.world_focus_receive_voice(
+      worldPtr,
+      Number(wb.valence || 0),
+      Number(wb.arousal || 0.25),
+      Number(wb.scent_delta || 0),
+      Number(wb.fear_delta || 0)
+    );
+    wasm.world_focus_clear_events(worldPtr);
+    this.lastVortexEvapSeen = false;
+
+    this.messages.push({
+      role: 'resident',
+      text: resData.reply,
+      delusion: resData.inner_delusion || '',
+      meta: `#${perception.citizen_id} (${Math.floor(perception.age_years)}歳) · ${this.lastSource}`
+    });
+    if (this.messages.length > 44) this.messages.shift();
+    this.updateEngineLabel();
+    this.render();
+
+    if (btn) { btn.disabled = false; btn.textContent = '送る'; }
+    this.inFlight = false;
+  }
+
+  render() {
+    const el = document.getElementById('chatLog');
+    if (!el) return;
+    el.innerHTML = this.messages.map(m => {
+      if (m.role === 'sys') return `<div class="chat-sys">${escHtml(m.text)}</div>`;
+      if (m.role === 'user') {
+        return `<div class="chat-msg user"><div class="chat-msg-meta"><span>風の声（あなた）</span><span>${escHtml(m.meta || '')}</span></div><div>${escHtml(m.text)}</div></div>`;
+      }
+      return `<div class="chat-msg resident">
+        <div class="chat-msg-meta"><span>${escHtml(m.meta || '住民')}</span></div>
+        <div>${escHtml(m.text)}</div>
+        ${m.delusion ? `<div class="chat-delusion">胸の内の思い込み: 「${escHtml(m.delusion)}」</div>` : ''}
+      </div>`;
+    }).join('');
+    el.scrollTop = el.scrollHeight;
   }
 }
 
@@ -1089,18 +1589,25 @@ uniform float uPointScale;
 out vec3 vColor;
 
 void main() {
-  float gx = aAgent.x, gz = aAgent.y, gScar = aAgent.z, st = aAgent.w;
+  float gx = aAgent.x, gz = aAgent.y, gScar = aAgent.z, stRaw = aAgent.w;
   if (gx >= uSliceMax || gz >= uSliceMax) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     gl_PointSize = 0.0;
     return;
   }
-  vec3 wp = vec3(gx - uN * 0.5, 2.6, gz - uN * 0.5);
+  bool isFocused = stRaw >= 9.5;
+  float st = isFocused ? (stRaw - 10.0) : stRaw;
+  vec3 wp = vec3(gx - uN * 0.5, isFocused ? 3.2 : 2.6, gz - uN * 0.5);
   gl_Position = uViewProj * vec4(wp, 1.0);
-  gl_PointSize = clamp((st > 0.5 && st < 1.5 ? 4.4 : 3.0) * uPointScale, 2.0, 7.5);
-  if (gScar > 0.30) vColor = vec3(0.48, 0.88, 0.74);
-  else if (gScar < -0.10) vColor = vec3(0.80, 0.64, 1.0);
-  else vColor = vec3(0.78, 0.84, 0.90);
+  if (isFocused) {
+    gl_PointSize = clamp(9.5 * uPointScale, 7.5, 16.0);
+    vColor = vec3(1.0, 0.88, 0.36);
+  } else {
+    gl_PointSize = clamp((st > 0.5 && st < 1.5 ? 4.4 : 3.0) * uPointScale, 2.0, 7.5);
+    if (gScar > 0.30) vColor = vec3(0.48, 0.88, 0.74);
+    else if (gScar < -0.10) vColor = vec3(0.80, 0.64, 1.0);
+    else vColor = vec3(0.78, 0.84, 0.90);
+  }
 }
 `;
 
@@ -1120,9 +1627,11 @@ async function boot() {
   const wasm = await loadStrataWasm();
   const sound = new StrataSoundscape();
   const chronicle = new ArchaeologicalChronicleL3();
+  const residentChat = new ResidentDialogueUZU();
 
   const GRID_N = 128;
   const CELLS = GRID_N * GRID_N;
+  const FOCUS_LEN = wasm.world_focus_len();
   let currentSeed = 4201;
   let worldPtr = wasm.world_create(currentSeed, GRID_N);
 
@@ -1137,7 +1646,7 @@ async function boot() {
       await new Promise(r => setTimeout(r, 0));
     }
   }
-  await runChunkedTicks(4 * 4 * 60, 'Warming up 128×128 3D Riverbed Core');
+  await runChunkedTicks(4 * 4 * 60, 'Warming up 128×128 Unified Real-Time Core');
 
   const glCanvas = document.getElementById('glCanvas');
   const hudCanvas = document.getElementById('hudCanvas');
@@ -1263,7 +1772,6 @@ async function boot() {
   gl.enable(gl.BLEND);
   gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
 
-  // True 3D Orbit Camera State (with smooth target interpolation)
   const cam = {
     yaw: 0.785, targetYaw: 0.785,
     pitch: 0.60, targetPitch: 0.60,
@@ -1277,9 +1785,72 @@ async function boot() {
   };
 
   let viewW = window.innerWidth, viewH = window.innerHeight;
-  let lens = 0, lightMode = 0, activeTool = 0, paused = false, simSpeed = 1, jumping = false;
+  let lens = 0, lightMode = 0, activeTool = 0, paused = false, jumping = false;
+  let timeGear = 'year10s'; // 'rt1x' | 'daymin' | 'year10s'
   let sliceMax = GRID_N;
   let selectedTile = null;
+  let focusActive = false;
+
+  function getTelemetry() {
+    return new Float64Array(wasm.memory.buffer, wasm.world_telemetry_ptr(worldPtr), wasm.world_telemetry_len());
+  }
+  function getFocus() {
+    return new Float64Array(wasm.memory.buffer, wasm.world_focus_ptr(worldPtr), FOCUS_LEN);
+  }
+
+  function setTimeGear(gear) {
+    timeGear = gear;
+    document.querySelectorAll('.gear-btn').forEach(b => b.classList.toggle('active', b.dataset.gear === gear));
+  }
+
+  function setDrawerTab(tabName) {
+    document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabName));
+    document.getElementById('panelResident').classList.toggle('active', tabName === 'resident');
+    document.getElementById('panelArch').classList.toggle('active', tabName === 'arch');
+    drawer.classList.remove('collapsed');
+    dToggle.textContent = '住民対話・考古学 ▾';
+  }
+
+  function enterFocusMode(id) {
+    if (!id) return;
+    focusActive = true;
+    uploadBuffers();
+    const f = getFocus();
+    const t = getTelemetry();
+    residentChat.bindNewResident(f, t);
+
+    // Automatically align to real-world 1x speed & glide 3D orbit camera in close!
+    setTimeGear('rt1x');
+    cam.autoOrbit = false;
+    document.getElementById('btnAutoOrbit').classList.remove('active');
+    cam.targetTx = f[5] - GRID_N * 0.5;
+    cam.targetTz = f[6] - GRID_N * 0.5;
+    cam.targetDist = 30;
+    cam.targetPitch = 0.42;
+
+    document.getElementById('btnFocusPick').classList.add('active');
+    document.getElementById('btnFocusNext').style.display = 'inline-block';
+    document.getElementById('btnFocusClear').style.display = 'inline-block';
+    document.getElementById('focusEmptyBox').style.display = 'none';
+    document.getElementById('focusActiveWrap').style.display = 'flex';
+    setDrawerTab('resident');
+    updateUI();
+  }
+
+  function exitFocusMode() {
+    focusActive = false;
+    wasm.world_focus_clear(worldPtr);
+    residentChat.onClear();
+    uploadBuffers();
+    document.getElementById('btnFocusPick').classList.remove('active');
+    document.getElementById('btnFocusNext').style.display = 'none';
+    document.getElementById('btnFocusClear').style.display = 'none';
+    document.getElementById('focusEmptyBox').style.display = 'flex';
+    document.getElementById('focusActiveWrap').style.display = 'none';
+    cam.targetDist = 115;
+    cam.targetPitch = 0.58;
+    updateUI();
+  }
 
   function resize() {
     const dpr = Math.min(1.5, window.devicePixelRatio || 1);
@@ -1293,6 +1864,13 @@ async function boot() {
   window.addEventListener('resize', resize);
 
   function updateCameraMatrices() {
+    if (focusActive) {
+      const f = getFocus();
+      if (f[0] > 0.5) {
+        cam.targetTx = f[5] - GRID_N * 0.5;
+        cam.targetTz = f[6] - GRID_N * 0.5;
+      }
+    }
     if (cam.autoOrbit) cam.targetYaw += 0.0045;
     cam.yaw += (cam.targetYaw - cam.yaw) * 0.14;
     cam.pitch += (cam.targetPitch - cam.pitch) * 0.14;
@@ -1302,13 +1880,14 @@ async function boot() {
 
     const cp = Math.cos(cam.pitch), sp = Math.sin(cam.pitch);
     const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
+    const lookY = focusActive ? 3.0 : 2.2;
     cam.eye = [
       cam.tx + cam.dist * cp * sy,
-      2.2 + cam.dist * sp,
+      lookY + cam.dist * sp,
       cam.tz + cam.dist * cp * cy
     ];
-    const proj = mat4Perspective(38 * Math.PI / 180, viewW / Math.max(1, viewH), 1.0, 620.0);
-    const view = mat4LookAt(cam.eye, [cam.tx, 2.2, cam.tz], [0, 1, 0]);
+    const proj = mat4Perspective(38 * Math.PI / 180, viewW / Math.max(1, viewH), 0.8, 620.0);
+    const view = mat4LookAt(cam.eye, [cam.tx, lookY, cam.tz], [0, 1, 0]);
     cam.viewProj = mat4Mul(proj, view);
     cam.invViewProj = mat4Invert(cam.viewProj);
   }
@@ -1319,7 +1898,6 @@ async function boot() {
     return [(p[0] / p[3] * 0.5 + 0.5) * viewW, (0.5 - p[1] / p[3] * 0.5) * viewH];
   }
 
-  // Exact 3D Ray-Plane Ground Picking at ANY 360° yaw & pitch!
   function screenToGrid3D(sx, sy) {
     if (!cam.invViewProj) return null;
     const nx = (sx / viewW) * 2.0 - 1.0;
@@ -1356,8 +1934,8 @@ async function boot() {
       cam.autoOrbit = false;
       document.getElementById('btnAutoOrbit').classList.remove('active');
       cam.targetYaw -= dx * 0.0065;
-      cam.targetPitch = Math.max(0.16, Math.min(1.42, cam.targetPitch + dy * 0.0055));
-    } else {
+      cam.targetPitch = Math.max(0.14, Math.min(1.42, cam.targetPitch + dy * 0.0055));
+    } else if (!focusActive) {
       const panScale = cam.dist * 0.0013;
       const cy = Math.cos(cam.yaw), sy = Math.sin(cam.yaw);
       cam.targetTx = Math.max(-55, Math.min(55, cam.targetTx - (dx * cy + dy * sy) * panScale));
@@ -1380,21 +1958,84 @@ async function boot() {
       }
     }
   });
+  glCanvas.addEventListener('dblclick', (e) => {
+    const tile = screenToGrid3D(e.clientX, e.clientY);
+    if (tile) enterFocusMode(wasm.world_focus_nearest(worldPtr, tile.x, tile.y));
+  });
   glCanvas.addEventListener('wheel', (e) => {
     e.preventDefault();
-    cam.targetDist = Math.max(24, Math.min(240, cam.targetDist * (e.deltaY < 0 ? 0.89 : 1.12)));
+    cam.targetDist = Math.max(12, Math.min(240, cam.targetDist * (e.deltaY < 0 ? 0.89 : 1.12)));
   }, { passive: false });
   window.addEventListener('keydown', (e) => {
+    const tag = document.activeElement && document.activeElement.tagName;
+    if (tag === 'INPUT' || tag === 'TEXTAREA') return;
     if (e.key === 'q' || e.key === 'Q') cam.targetYaw -= 0.16;
     if (e.key === 'e' || e.key === 'E') cam.targetYaw += 0.16;
-    if (e.key === 'r' || e.key === 'R') { cam.targetYaw = 0.785; cam.targetPitch = 0.60; cam.targetDist = 132; cam.targetTx = 0; cam.targetTz = 0; }
+    if (e.key === 'r' || e.key === 'R') {
+      if (focusActive) { cam.targetYaw = 0.785; cam.targetPitch = 0.42; cam.targetDist = 30; }
+      else { cam.targetYaw = 0.785; cam.targetPitch = 0.60; cam.targetDist = 132; cam.targetTx = 0; cam.targetTz = 0; }
+    }
   });
 
   // UI Bindings
+  const drawer = document.getElementById('drawer'), dToggle = document.getElementById('drawerToggle');
+  dToggle.addEventListener('click', () => {
+    const c = drawer.classList.toggle('collapsed');
+    dToggle.textContent = c ? '住民対話・考古学 ▴' : '住民対話・考古学 ▾';
+  });
+  document.querySelectorAll('.tab-btn').forEach(b => b.addEventListener('click', () => setDrawerTab(b.dataset.tab)));
+
+  document.getElementById('btnFocusPick').addEventListener('click', () => {
+    if (focusActive) { setDrawerTab('resident'); return; }
+    enterFocusMode(wasm.world_focus_pick_interesting(worldPtr));
+  });
+  document.getElementById('btnFocusFromPanel').addEventListener('click', () => {
+    enterFocusMode(wasm.world_focus_pick_interesting(worldPtr));
+  });
+  document.getElementById('btnFocusNext').addEventListener('click', () => {
+    enterFocusMode(wasm.world_focus_pick_interesting(worldPtr));
+  });
+  document.getElementById('btnFocusClear').addEventListener('click', exitFocusMode);
+
+  // BYOK Gemini key UI
+  const keyBox = document.getElementById('keyBox');
+  const keyInput = document.getElementById('geminiKeyInput');
+  if (residentChat.apiKey) keyInput.value = residentChat.apiKey;
+  residentChat.updateEngineLabel();
+  document.getElementById('btnToggleKey').addEventListener('click', () => keyBox.classList.toggle('open'));
+  document.getElementById('btnSaveKey').addEventListener('click', () => {
+    residentChat.setApiKey(keyInput.value);
+    keyBox.classList.remove('open');
+  });
+  document.getElementById('btnClearKey').addEventListener('click', () => {
+    keyInput.value = '';
+    residentChat.setApiKey('');
+    keyBox.classList.remove('open');
+  });
+
+  // Chat submit & quick chips
+  const chatInput = document.getElementById('chatInput');
+  document.getElementById('chatForm').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const msg = chatInput.value.trim();
+    if (!msg) return;
+    chatInput.value = '';
+    await residentChat.send(msg, getFocus(), getTelemetry(), wasm, worldPtr);
+    uploadBuffers();
+    updateUI();
+  });
+  document.querySelectorAll('.chip-btn').forEach(b => b.addEventListener('click', async () => {
+    const prompt = b.dataset.prompt;
+    if (!prompt || !focusActive) return;
+    await residentChat.send(prompt, getFocus(), getTelemetry(), wasm, worldPtr);
+    uploadBuffers();
+    updateUI();
+  }));
+
   const btnDragMode = document.getElementById('btnDragMode');
   btnDragMode.addEventListener('click', () => {
     cam.leftDragOrbit = !cam.leftDragOrbit;
-    btnDragMode.textContent = cam.leftDragOrbit ? '左ドラッグ: 3D回転' : '左ドラッグ: 移動';
+    btnDragMode.textContent = cam.leftDragOrbit ? '左: 3D回転' : '左: 移動';
     btnDragMode.classList.toggle('active', cam.leftDragOrbit);
   });
   const btnAutoOrbit = document.getElementById('btnAutoOrbit');
@@ -1405,11 +2046,12 @@ async function boot() {
   document.querySelectorAll('.cam-preset').forEach(b => b.addEventListener('click', () => {
     const p = b.dataset.preset;
     cam.autoOrbit = false; btnAutoOrbit.classList.remove('active');
-    if (p === 'iso') { cam.targetYaw = 0.785; cam.targetPitch = 0.60; cam.targetDist = 132; cam.targetTx = 0; cam.targetTz = 0; }
-    else if (p === 'skyline') { cam.targetYaw = 1.15; cam.targetPitch = 0.22; cam.targetDist = 66; cam.targetTx = 0; cam.targetTz = 0; }
+    if (p === 'iso') { cam.targetYaw = 0.785; cam.targetPitch = 0.60; cam.targetDist = focusActive ? 38 : 132; if (!focusActive) { cam.targetTx = 0; cam.targetTz = 0; } }
+    else if (p === 'skyline') { cam.targetYaw = 1.15; cam.targetPitch = 0.22; cam.targetDist = focusActive ? 22 : 66; if (!focusActive) { cam.targetTx = 0; cam.targetTz = 0; } }
     else if (p === 'strata') {
       sliceMax = 92; document.getElementById('sliceSlider').value = '92'; document.getElementById('sliceVal').textContent = '92';
-      cam.targetYaw = 0.55; cam.targetPitch = 0.34; cam.targetDist = 84; cam.targetTx = 14; cam.targetTz = 14;
+      cam.targetYaw = 0.55; cam.targetPitch = 0.34; cam.targetDist = 84;
+      if (!focusActive) { cam.targetTx = 14; cam.targetTz = 14; }
     }
   }));
 
@@ -1421,22 +2063,31 @@ async function boot() {
   });
   const btnPause = document.getElementById('btnPause');
   btnPause.addEventListener('click', () => { paused = !paused; btnPause.textContent = paused ? '再開' : '一時停止'; btnPause.classList.toggle('active', paused); });
-  document.querySelectorAll('.speed-btn').forEach(b => b.addEventListener('click', () => {
-    simSpeed = Number(b.dataset.speed);
-    document.querySelectorAll('.speed-btn').forEach(x => x.classList.remove('active'));
-    b.classList.add('active');
-  }));
+  document.querySelectorAll('.gear-btn').forEach(b => b.addEventListener('click', () => setTimeGear(b.dataset.gear)));
+
   const btnJump10 = document.getElementById('btnJump10');
   btnJump10.addEventListener('click', async () => {
     if (jumping) return;
     jumping = true; btnJump10.disabled = true; btnJump10.textContent = '進化演算中...';
+    const prevId = focusActive ? Math.floor(getFocus()[1]) : 0;
     await runChunkedTicks(10 * 4 * 60, null);
-    uploadBuffers(); updateUI();
+    uploadBuffers();
+    const f = getFocus();
+    const t = getTelemetry();
+    if (focusActive && f[0] > 0.5) {
+      residentChat.syncWithCore(f, t);
+      if (Math.floor(f[1]) === prevId) {
+        residentChat.pushSystem(`10年が経過しました（YEAR ${String(Math.floor(t[0])).padStart(3,'0')} · 住民 #${prevId} は ${Math.floor(f[8])}歳に成長）`);
+      }
+    }
+    updateUI();
     btnJump10.textContent = '＋10年 自己進化'; btnJump10.disabled = false; jumping = false;
   });
+
   document.getElementById('btnReseed').addEventListener('click', async () => {
     if (jumping) return;
     jumping = true;
+    if (focusActive) exitFocusMode();
     wasm.world_destroy(worldPtr);
     currentSeed = Math.floor(Math.random() * 90000) + 1000;
     worldPtr = wasm.world_create(currentSeed, GRID_N);
@@ -1448,9 +2099,8 @@ async function boot() {
     jumping = false;
   });
   document.getElementById('btnExcavate').addEventListener('click', () => {
-    const mem = wasm.memory.buffer;
-    const t = new Float64Array(mem, wasm.world_telemetry_ptr(worldPtr), wasm.world_telemetry_len());
-    const srp = new Float32Array(mem, wasm.world_srp_axes_ptr(worldPtr), 6);
+    const t = getTelemetry();
+    const srp = new Float32Array(wasm.memory.buffer, wasm.world_srp_axes_ptr(worldPtr), 6);
     chronicle.excavate(currentSeed, t, srp, 'manual');
   });
   document.querySelectorAll('.lens-btn').forEach(b => b.addEventListener('click', () => {
@@ -1471,11 +2121,6 @@ async function boot() {
   }));
   const sliceSlider = document.getElementById('sliceSlider'), sliceVal = document.getElementById('sliceVal');
   sliceSlider.addEventListener('input', () => { sliceMax = Number(sliceSlider.value); sliceVal.textContent = String(sliceMax); });
-  const drawer = document.getElementById('drawer'), dToggle = document.getElementById('drawerToggle');
-  dToggle.addEventListener('click', () => {
-    const c = drawer.classList.toggle('collapsed');
-    dToggle.textContent = c ? '考古学・テレメトリ ▴' : '考古学・テレメトリ ▾';
-  });
 
   function uploadBuffers() {
     const mem = wasm.memory.buffer;
@@ -1506,23 +2151,31 @@ async function boot() {
       for (const [k, v, col] of genes) {
         html += `<div class="bar-row"><span class="bar-name">${k}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(v*100)}%;background:${col};"></div></div><span class="bar-num">${v.toFixed(2)}</span></div>`;
       }
-    } else html += `<div class="hint">構造なし（街路・閉鎖中庭・未開地）</div>`;
+    } else html += `<div class="hint" style="margin-bottom:5px;">構造なし（街路・閉鎖中庭・未開地）</div>`;
+    html += `<button id="btnFocusNearTile" class="focus-btn" style="width:100%;margin-top:5px;padding:4px 8px;">👤 この付近の住民にフォーカス</button>`;
     box.innerHTML = html;
+    const nearBtn = document.getElementById('btnFocusNearTile');
+    if (nearBtn) {
+      nearBtn.addEventListener('click', () => enterFocusMode(wasm.world_focus_nearest(worldPtr, selectedTile.x, selectedTile.y)));
+    }
   }
 
   const srpNames = ['垂直傾性','透過傾性','代謝傾性','共鳴傾性','連結傾性','剛性傾性'];
   const catNames = ['', '臨界構造決壊', '瘴気氾濫', '臨界大火', '地盤陥没'];
   const verdicts = ['NORMAL', 'FLAGGED', 'RESTRICTED'];
+  const focusStateNames = ['歩行中', '石積み中', 'ためらい', '逃走中'];
 
   function updateUI() {
-    const mem = wasm.memory.buffer;
-    const t = new Float64Array(mem, wasm.world_telemetry_ptr(worldPtr), wasm.world_telemetry_len());
-    const srp = new Float32Array(mem, wasm.world_srp_axes_ptr(worldPtr), 6);
+    const t = getTelemetry();
+    const f = getFocus();
+    const srp = new Float32Array(wasm.memory.buffer, wasm.world_srp_axes_ptr(worldPtr), 6);
 
     sound.update(t, srp, cam.dist);
     chronicle.maybeAutoTrigger(currentSeed, t, srp);
 
-    document.getElementById('clockLabel').textContent = `YEAR ${String(Math.floor(t[0])).padStart(3,'0')} · S${Math.floor(t[1])}`;
+    const dayNum = String(Math.floor(f[45] || 1)).padStart(3, '0');
+    const clockStr = formatDayClock(f[46] || 0);
+    document.getElementById('clockLabel').textContent = `YEAR ${String(Math.floor(t[0])).padStart(3,'0')} · D${dayNum} · ${clockStr}`;
     document.getElementById('popLabel').textContent = `住民 ${Math.floor(t[2])}`;
     document.getElementById('structLabel').textContent = `構造 ${Math.floor(t[3])}`;
     document.getElementById('bridgeLabel').textContent = `架橋 ${Math.floor(t[5])}`;
@@ -1538,6 +2191,23 @@ async function boot() {
     glCanvas.classList.toggle('locked', locked && activeTool > 0);
     if (locked) document.getElementById('sovereignText').textContent = `${catNames[Math.floor(t[17])] || '臨界決壊'} 進行中 — 介入不可`;
     document.querySelectorAll('.tool-btn').forEach(b => { if (Number(b.dataset.tool) > 0) b.disabled = locked || t[15] < 1; });
+
+    // Sync focused resident card (Anti-Skinner Box: NO raw gut_tone number exposed!)
+    if (focusActive && f[0] > 0.5) {
+      residentChat.syncWithCore(f, t);
+      const stIdx = Math.floor(f[11]);
+      document.getElementById('focusTitle').textContent = `住民 #${Math.floor(f[1])} · 第${Math.floor(f[3])}世代 · ${Math.floor(f[8])}歳`;
+      const pill = document.getElementById('focusStatePill');
+      pill.textContent = focusStateNames[stIdx] || '歩行中';
+      pill.classList.toggle('flee', stIdx === 3 || locked);
+      const place = describePlace(f);
+      document.getElementById('focusEnvText').textContent =
+        `現在地: ${place}（周囲: 尖塔${Math.floor(f[34])} · 中庭${Math.floor(f[32])} · 橋${Math.floor(f[31])} · 近隣${Math.floor(f[36])}人）`;
+      const hopTxt = f[4] > 0.5 ? ` · 継承${Math.floor(f[4])}代` : '';
+      document.getElementById('focusLineageMeta').textContent = `家系 #${Math.floor(f[2])}${hopTxt} · 石積み ${Math.floor(f[25])}回`;
+      const vTtl = f[27];
+      document.getElementById('focusVortexMeta').textContent = vTtl > 0.1 ? `記憶渦 ${Math.ceil(vTtl)}s` : '記憶渦 静穏';
+    }
 
     document.getElementById('statCourtyards').textContent = `${Math.floor(t[24] || 0)}`;
     document.getElementById('statCorridors').textContent = `${Math.floor(t[25] || 0)}`;
@@ -1561,16 +2231,16 @@ async function boot() {
       sHtml += `<div class="bar-row"><span class="bar-name">${srpNames[i]}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${srp[i]>=0?'#7cc4b5':'#e09160'};"></div></div><span class="bar-num">${srp[i]>=0?'+':''}${srp[i].toFixed(2)}</span></div>`;
     }
     document.getElementById('srpBars').innerHTML = sHtml;
-    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[22])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[23])} · True 3D Orbit`;
+    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[22])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[23])} · UZU Focus`;
     if (selectedTile) updateInspector();
   }
 
-  function computeAtmosphere(nowMs, inCat) {
+  function computeAtmosphere(daySec, inCat) {
     let phase;
-    if (lightMode === 1) phase = 0.72;
-    else if (lightMode === 2) phase = 0.35;
-    else if (lightMode === 3) phase = 0.02;
-    else phase = (nowMs * 0.000035 + 0.68) % 1.0;
+    if (lightMode === 1) phase = 0.48;      // Golden dusk (17:30)
+    else if (lightMode === 2) phase = 0.25; // High noon (12:00)
+    else if (lightMode === 3) phase = 0.78; // Moonlit night (00:45)
+    else phase = (((daySec / 86400.0) - 0.25) + 1.0) % 1.0; // 06:00=0(dawn), 12:00=0.25(noon), 18:00=0.5(dusk)
 
     const sunElev = Math.sin(phase * Math.PI * 2);
     const nightMix = Math.max(0, Math.min(1, 0.5 - sunElev * 0.75));
@@ -1602,20 +2272,41 @@ async function boot() {
   updateUI();
   document.getElementById('bootOverlay').style.display = 'none';
 
-  let frames = 0, fpsLast = performance.now(), uiTick = 0, lastSimMs = 0;
+  let frames = 0, fpsLast = performance.now(), uiTick = 0, lastFrameMs = performance.now(), macroAccumMs = 0;
 
   function renderFrame(nowMs) {
-    if (!paused && !jumping && (nowMs - lastSimMs >= 32)) {
-      wasm.world_step_n(worldPtr, simSpeed);
-      uploadBuffers();
-      lastSimMs = nowMs;
+    const rawDtMs = Math.max(0, nowMs - lastFrameMs);
+    lastFrameMs = nowMs;
+    const dtMs = Math.min(timeGear === 'rt1x' ? 1000 : 120, rawDtMs);
+
+    if (!paused && !jumping) {
+      const dtSec = dtMs * 0.001;
+      if (timeGear === 'rt1x') {
+        // True real-world 1x speed: 1.0 sim second = 1.0 real second!
+        wasm.world_step_realtime(worldPtr, dtSec, dtSec);
+        uploadBuffers();
+      } else if (timeGear === 'daymin') {
+        // 1 real minute = 1 full sim day (1440x circadian + brisk streets)
+        wasm.world_step_realtime(worldPtr, dtSec * 1440.0, dtSec);
+        uploadBuffers();
+      } else {
+        // Macro urban morphogenesis: 1 year / 10 seconds (24 macro ticks/sec)
+        macroAccumMs += dtMs;
+        const stepInterval = 1000 / 24;
+        if (macroAccumMs >= stepInterval) {
+          const steps = Math.min(2, Math.floor(macroAccumMs / stepInterval));
+          macroAccumMs -= steps * stepInterval;
+          wasm.world_step_n(worldPtr, steps);
+          uploadBuffers();
+        }
+      }
     }
 
     updateCameraMatrices();
-    const mem = wasm.memory.buffer;
-    const t = new Float64Array(mem, wasm.world_telemetry_ptr(worldPtr), wasm.world_telemetry_len());
+    const t = getTelemetry();
+    const f = getFocus();
     const inCat = t[16] > 0.5;
-    const atm = computeAtmosphere(nowMs, inCat);
+    const atm = computeAtmosphere(f[46] || 34200, inCat);
     const agCount = wasm.world_agent_count(worldPtr);
 
     gl.clearColor(atm.fogCol[0], atm.fogCol[1], atm.fogCol[2], 1.0);
@@ -1670,13 +2361,38 @@ async function boot() {
     gl.uniformMatrix4fv(uA.uViewProj, false, cam.viewProj);
     gl.uniform1f(uA.uN, GRID_N);
     gl.uniform1f(uA.uSliceMax, sliceMax);
-    gl.uniform1f(uA.uPointScale, 125.0 / Math.max(24.0, cam.dist));
+    gl.uniform1f(uA.uPointScale, 125.0 / Math.max(18.0, cam.dist));
     gl.bindVertexArray(vaoAgent);
     gl.drawArrays(gl.POINTS, 0, agCount);
     gl.bindVertexArray(null);
 
-    // 2D HUD Projection (selected tile marker & Sovereign Catastrophe wave)
+    // 2D HUD Projection (focused resident beacon, selected tile marker & Sovereign Catastrophe wave)
     hudCtx.clearRect(0, 0, viewW, viewH);
+    if (focusActive && f[0] > 0.5 && f[5] < sliceMax && f[6] < sliceMax) {
+      const fp = projectWorldToScreen(f[5] - GRID_N * 0.5, f[7] + 0.6, f[6] - GRID_N * 0.5);
+      if (fp) {
+        const pulse = 1.0 + 0.22 * Math.sin(nowMs * 0.006);
+        hudCtx.strokeStyle = 'rgba(255, 224, 118, 0.92)';
+        hudCtx.lineWidth = 2;
+        hudCtx.beginPath(); hudCtx.arc(fp[0], fp[1], 11 * pulse, 0, Math.PI * 2); hudCtx.stroke();
+        hudCtx.strokeStyle = 'rgba(124, 196, 181, 0.65)';
+        hudCtx.lineWidth = 1.2;
+        hudCtx.beginPath(); hudCtx.arc(fp[0], fp[1], 17 * pulse, 0, Math.PI * 2); hudCtx.stroke();
+
+        const tag = `#${Math.floor(f[1])} · ${Math.floor(f[8])}歳`;
+        hudCtx.font = '600 10.5px ui-monospace, sans-serif';
+        const tw = hudCtx.measureText(tag).width + 12;
+        const bx = fp[0] - tw * 0.5, by = fp[1] - 32;
+        hudCtx.fillStyle = 'rgba(13, 17, 23, 0.86)';
+        hudCtx.strokeStyle = 'rgba(240, 194, 110, 0.72)';
+        hudCtx.lineWidth = 1;
+        hudCtx.beginPath();
+        hudCtx.roundRect(bx, by, tw, 18, 5);
+        hudCtx.fill(); hudCtx.stroke();
+        hudCtx.fillStyle = '#ffe9b5';
+        hudCtx.fillText(tag, bx + 6, by + 12.5);
+      }
+    }
     if (selectedTile && selectedTile.x < sliceMax && selectedTile.y < sliceMax) {
       const p = projectWorldToScreen(selectedTile.x - GRID_N * 0.5, 2.5, selectedTile.y - GRID_N * 0.5);
       if (p) {
@@ -1702,7 +2418,7 @@ async function boot() {
       document.getElementById('perfLabel').textContent = `${Math.round((frames * 1000) / (nowMs - fpsLast))} fps`;
       frames = 0; fpsLast = nowMs;
     }
-    if (uiTick % 12 === 0) updateUI();
+    if (uiTick % 8 === 0) updateUI();
     requestAnimationFrame(renderFrame);
   }
   requestAnimationFrame(renderFrame);

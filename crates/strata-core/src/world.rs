@@ -11,7 +11,9 @@ pub const TILE_STRIDE: usize = 8;
 pub const STRUCT_STRIDE: usize = 12;
 pub const AGENT_STRIDE: usize = 4;
 pub const TELEMETRY_LEN: usize = 28;
+pub const FOCUS_LEN: usize = 48;
 pub const EMBED_DIM: usize = 24;
+pub const SIM_SECONDS_PER_YEAR: f64 = 365.0 * 86_400.0;
 
 #[derive(Clone, Debug)]
 pub struct Genome {
@@ -28,14 +30,23 @@ pub struct Genome {
 #[derive(Clone, Debug)]
 pub struct Agent {
     pub id: u32,
+    pub parent_id: u32,
+    pub lineage_id: u32,
+    pub birth_year: u32,
     pub x: usize,
     pub y: usize,
+    pub target_x: usize,
+    pub target_y: usize,
     pub fx: f32,
     pub fy: f32,
+    pub walk_phase: f32,
     pub dna: Genome,
     pub gut_tone: f64,
     pub energy: f64,
     pub age: u32,
+    pub age_years: f32,
+    pub structures_built: u32,
+    pub collapses_survived: u16,
     pub state: u8, // 0=wander, 1=build, 2=hesitate, 3=flee
     pub hesitate_ticks: u8,
 }
@@ -75,11 +86,14 @@ pub struct StrataWorld {
     pub srp: EpochCanonicalDeltaNetSrp,
     pub guard: RiverbedBoundaryGuard,
 
-    // Clock
+    // Unified Real-Time & Macro Clock
     pub tick: u64,
     pub ticks_per_season: u64,
     pub season: u32,
     pub year: u32,
+    pub day_of_year: u32, // 1..=365
+    pub day_seconds: f64, // 0.0..86400.0 (real-world 1x = 1.0 sim-sec / real-sec)
+    realtime_macro_accum: f64,
 
     // Terrain + Exact Conserved f64 Matter Reservoir (Flow-Lenia)
     pub elevation: Vec<f32>,
@@ -133,6 +147,7 @@ pub struct StrataWorld {
     pub catastrophe: Option<Catastrophe>,
     pub collapse_count: u32,
     collapse_cooldown: u32,
+    focus_counted_catastrophe_id: u32,
 
     // Minimal user pebble budget
     pub pebble_budget: u32,
@@ -144,6 +159,19 @@ pub struct StrataWorld {
     next_agent_id: u32,
     season_build_count: u32,
 
+    // v0.5 Focused Citizen UZU Micro-Layer & Direct Lineage Inheritance
+    pub focused_agent_id: u32,
+    pub focused_lineage_id: u32,
+    pub focus_generation_hops: u32,
+    pub focus_last_ancestor_cause: u8, // 0=none, 1=old_age, 2=starvation, 3=catastrophe
+    pub focus_last_ancestor_age: f32,
+    pub focus_last_ancestor_builds: u32,
+    pub focus_last_ancestor_death_year: u32,
+    pub focus_vortex_ttl: f32, // 0.0..=27.0 real-time seconds
+    pub focus_bias_scent: f32, // UZU L3->L2 write-back clamped [-0.18, +0.18]
+    pub focus_bias_fear: f32,  // UZU L3->L2 write-back clamped [-0.18, +0.18]
+    pub focus_recent_events: u32,
+
     // Live ASAL Open-Endedness embeddings
     asal_embeddings: Vec<[f64; EMBED_DIM]>,
     pub live_oe: f64,
@@ -154,6 +182,7 @@ pub struct StrataWorld {
     pub agent_packed: Vec<f32>,
     pub telemetry_packed: [f64; TELEMETRY_LEN],
     pub inspect_packed: [f64; 16],
+    pub focus_packed: [f64; FOCUS_LEN],
 }
 
 impl StrataWorld {
@@ -194,6 +223,9 @@ impl StrataWorld {
             ticks_per_season: 60,
             season: 1,
             year: 1,
+            day_of_year: 1,
+            day_seconds: 9.5 * 3600.0, // Start in clear morning light (09:30:00)
+            realtime_macro_accum: 0.0,
             elevation: vec![0.0; cells],
             water: vec![0.0; cells],
             fertility: vec![0.0; cells],
@@ -231,12 +263,24 @@ impl StrataWorld {
             catastrophe: None,
             collapse_count: 0,
             collapse_cooldown: 480,
+            focus_counted_catastrophe_id: 0,
             pebble_budget: 3,
             pebble_max: 3,
             pebble_recharge_ticks: 0,
             agents: Vec::with_capacity(max_pop),
             next_agent_id: 1,
             season_build_count: 0,
+            focused_agent_id: 0,
+            focused_lineage_id: 0,
+            focus_generation_hops: 0,
+            focus_last_ancestor_cause: 0,
+            focus_last_ancestor_age: 0.0,
+            focus_last_ancestor_builds: 0,
+            focus_last_ancestor_death_year: 0,
+            focus_vortex_ttl: 0.0,
+            focus_bias_scent: 0.0,
+            focus_bias_fear: 0.0,
+            focus_recent_events: 0,
             asal_embeddings: Vec::with_capacity(64),
             live_oe: 0.0,
             tile_packed: vec![0.0; cells * TILE_STRIDE],
@@ -244,6 +288,7 @@ impl StrataWorld {
             agent_packed: vec![0.0; max_pop * AGENT_STRIDE],
             telemetry_packed: [0.0; TELEMETRY_LEN],
             inspect_packed: [0.0; 16],
+            focus_packed: [0.0; FOCUS_LEN],
         };
 
         w.generate_basin();
@@ -398,18 +443,29 @@ impl StrataWorld {
             let dna = self.create_genome(None);
             let gut = self.l1_rng.range_f64(-0.25, 0.25);
             let energy = self.agent_rng.range_f64(0.62, 0.92);
+            let age_years = self.agent_rng.range_f64(16.0, 44.0) as f32;
+            let walk_phase = self.agent_rng.next_f64() as f32;
             let id = self.next_agent_id;
             self.next_agent_id += 1;
             self.agents.push(Agent {
                 id,
+                parent_id: 0,
+                lineage_id: id,
+                birth_year: self.year,
                 x,
                 y,
+                target_x: x,
+                target_y: y,
                 fx: x as f32,
                 fy: y as f32,
+                walk_phase,
                 dna,
                 gut_tone: gut,
                 energy,
                 age: 0,
+                age_years,
+                structures_built: 0,
+                collapses_survived: 0,
                 state: 0,
                 hesitate_ticks: 0,
             });
@@ -481,6 +537,320 @@ impl StrataWorld {
         InterventionError::Ok
     }
 
+    // =========================================================================
+    // v0.5 Focused Citizen UZU Micro-Layer & Real-Time Unified Clock APIs
+    // =========================================================================
+
+    fn bind_focus_index(&mut self, idx: usize) -> u32 {
+        let ag = &self.agents[idx];
+        self.focused_agent_id = ag.id;
+        self.focused_lineage_id = ag.lineage_id;
+        self.focus_generation_hops = 0;
+        self.focus_last_ancestor_cause = 0;
+        self.focus_last_ancestor_age = 0.0;
+        self.focus_last_ancestor_builds = 0;
+        self.focus_last_ancestor_death_year = 0;
+        self.focus_vortex_ttl = 0.0;
+        self.focus_bias_scent = 0.0;
+        self.focus_bias_fear = 0.0;
+        self.focus_recent_events = 0;
+        self.focus_counted_catastrophe_id = self.collapse_count;
+        let id = ag.id;
+        self.sync_focus_packed();
+        id
+    }
+
+    pub fn focus_nearest(&mut self, gx: f32, gy: f32) -> u32 {
+        if self.agents.is_empty() {
+            return 0;
+        }
+        let mut best_i = 0usize;
+        let mut best_d2 = f32::MAX;
+        for (i, ag) in self.agents.iter().enumerate() {
+            let dx = ag.fx - gx;
+            let dy = ag.fy - gy;
+            let d2 = dx * dx + dy * dy;
+            if d2 < best_d2 {
+                best_d2 = d2;
+                best_i = i;
+            }
+        }
+        self.bind_focus_index(best_i)
+    }
+
+    /// Selects a vivid resident standing near emergent topology (bridges, courtyards, megastructures).
+    pub fn focus_pick_interesting(&mut self) -> u32 {
+        if self.agents.is_empty() {
+            return 0;
+        }
+        let n = self.n;
+        let mut best_i = 0usize;
+        let mut best_score = -1e9f64;
+        for (i, ag) in self.agents.iter().enumerate() {
+            if ag.id == self.focused_agent_id && self.agents.len() > 1 {
+                continue;
+            }
+            let ci = ag.y * n + ag.x;
+            let topo = self.struct_topo[ci];
+            let alive = self.struct_alive[ci];
+            let mut score = (ag.structures_built as f64).min(20.0) * 0.45
+                + (ag.dna.gen as f64) * 0.3
+                + if ag.age_years >= 18.0 && ag.age_years <= 46.0 { 2.4 } else { 0.4 }
+                + (self.trails[ci] as f64) * 1.2
+                + (self.strata_matter[ci].min(2.0)) * 0.8;
+            if alive == 2 { score += 2.6; }
+            if topo == 3 { score += 2.8; }
+            if topo == 1 { score += 2.2; }
+            if topo == 2 { score += 1.6; }
+            // Deterministic tie-breaker so repeated clicks cycle across distinct neighborhoods
+            let jitter = ((ag.id.wrapping_mul(2654435761) ^ (self.tick as u32)) & 0xFFFF) as f64 / 65535.0;
+            score += jitter * 1.4;
+            if score > best_score {
+                best_score = score;
+                best_i = i;
+            }
+        }
+        self.bind_focus_index(best_i)
+    }
+
+    pub fn focus_clear(&mut self) {
+        self.focused_agent_id = 0;
+        self.focused_lineage_id = 0;
+        self.focus_generation_hops = 0;
+        self.focus_vortex_ttl = 0.0;
+        self.focus_bias_scent = 0.0;
+        self.focus_bias_fear = 0.0;
+        self.focus_recent_events = 0;
+        self.focus_packed.fill(0.0);
+    }
+
+    /// UZU L3 -> L2 Safety-Braked Voice Write-Back (clamped [-0.18, +0.18], blocked during Sovereign Catastrophe).
+    pub fn focus_receive_voice(
+        &mut self,
+        valence: f32,
+        arousal: f32,
+        scent_delta: f32,
+        fear_delta: f32,
+    ) -> u32 {
+        if self.focused_agent_id == 0 {
+            return 1;
+        }
+        // Sovereign Catastrophe Lockout (P40): voice cannot pacify or override catastrophe behavior!
+        if self.catastrophe.is_some() {
+            self.focus_recent_events |= 1 << 7; // heard_voice (even while fleeing)
+            self.sync_focus_packed();
+            return 2;
+        }
+
+        let ds = scent_delta.clamp(-0.18, 0.18);
+        let df = fear_delta.clamp(-0.18, 0.18);
+        self.focus_bias_scent = (self.focus_bias_scent + ds).clamp(-0.18, 0.18);
+        self.focus_bias_fear = (self.focus_bias_fear + df).clamp(-0.18, 0.18);
+        // Trigger genuine UZU 27.0-second personal memory vortex
+        self.focus_vortex_ttl = 27.0;
+        self.focus_recent_events |= 1 << 7; // heard_voice
+
+        if let Some(ag) = self.agents.iter_mut().find(|a| a.id == self.focused_agent_id) {
+            let v = valence.clamp(-1.0, 1.0) as f64;
+            let ar = arousal.clamp(0.0, 1.0) as f64;
+            // Subtle somatic ripple gated by L0 sensitivity (anti-Skinner box: cannot directly force mood!)
+            ag.gut_tone = (ag.gut_tone + v * 0.06 * ag.dna.alpha_sens).clamp(-1.0, 1.0);
+            if ar > 0.55 || df > 0.08 {
+                ag.hesitate_ticks = ag.hesitate_ticks.max(2);
+                ag.state = 2;
+            }
+        }
+        self.sync_focus_packed();
+        0
+    }
+
+    pub fn focus_clear_recent_events(&mut self) {
+        self.focus_recent_events = 0;
+        self.sync_focus_packed();
+    }
+
+    /// Real-time continuous simulation step (`1x` = 1.0 sim-sec per real-sec; `1 day/min` = 1440 sim-sec/sec).
+    /// Links smoothly to the macro morphogenesis clock so time, aging, lighting, and 27s vortices stay unified.
+    pub fn step_realtime(&mut self, dt_sim_sec: f64, dt_real_sec: f64) {
+        let sim_dt = dt_sim_sec.clamp(0.0, 86_400.0);
+        let real_dt = dt_real_sec.clamp(0.0, 2.0);
+        if sim_dt <= 0.0 && real_dt <= 0.0 {
+            return;
+        }
+
+        // 1. Advance continuous real-world calendar clock
+        self.day_seconds += sim_dt;
+        while self.day_seconds >= 86_400.0 {
+            self.day_seconds -= 86_400.0;
+            self.day_of_year += 1;
+            if self.day_of_year > 365 {
+                self.day_of_year = 1;
+                self.year += 1;
+            }
+            self.season = (((self.day_of_year - 1) * 4) / 365 + 1).clamp(1, 4);
+        }
+
+        // 2. Age citizens continuously & decay UZU L3 personal bias (half-life ~4 days, tau = 138h)
+        let d_years = (sim_dt / SIM_SECONDS_PER_YEAR) as f32;
+        let bias_decay = (-sim_dt / (138.0 * 3600.0)).exp() as f32;
+        self.focus_bias_scent *= bias_decay;
+        self.focus_bias_fear *= bias_decay;
+
+        // 3. Genuine 27.0-second UZU personal memory vortex countdown
+        let mut vortex_just_evaporated = false;
+        if self.focus_vortex_ttl > 0.0 {
+            let prev = self.focus_vortex_ttl;
+            self.focus_vortex_ttl = (self.focus_vortex_ttl - real_dt as f32).max(0.0);
+            if prev > 0.0 && self.focus_vortex_ttl == 0.0 {
+                vortex_just_evaporated = true;
+                self.focus_recent_events |= 1 << 8; // vortex_evaporated
+            }
+        }
+
+        // 4. Smooth human-pace locomotion (at 1x: ~0.42 tiles/sec; at 1 day/min: brisk ~2.0 tiles/sec)
+        let speed_ratio = if real_dt > 1e-6 { (sim_dt / real_dt).max(1.0) } else { 1.0 };
+        let visual_tiles_per_sec = (0.42 * (1.0 + speed_ratio.ln() * 0.45)).min(2.6) as f32;
+        let phase_inc = visual_tiles_per_sec * (real_dt as f32);
+        let n = self.n;
+        let dirs: [(isize, isize); 5] = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)];
+        let focused_id = self.focused_agent_id;
+        let f_scent = self.focus_bias_scent as f64;
+        let f_fear = self.focus_bias_fear as f64;
+        let in_cat = self.catastrophe.is_some();
+
+        for a_idx in 0..self.agents.len() {
+            let is_focused = self.agents[a_idx].id == focused_id && focused_id != 0;
+            self.agents[a_idx].age_years += d_years;
+
+            if is_focused && vortex_just_evaporated {
+                self.agents[a_idx].hesitate_ticks = 3;
+                self.agents[a_idx].state = 2;
+            }
+
+            // Continuous sub-tile glide toward target tile
+            let tx = self.agents[a_idx].target_x as f32;
+            let ty = self.agents[a_idx].target_y as f32;
+            let lerp = (phase_inc * 2.4).clamp(0.02, 0.65);
+            self.agents[a_idx].fx += (tx - self.agents[a_idx].fx) * lerp;
+            self.agents[a_idx].fy += (ty - self.agents[a_idx].fy) * lerp;
+            self.agents[a_idx].walk_phase += phase_inc;
+
+            if self.agents[a_idx].walk_phase < 1.0 {
+                continue;
+            }
+            self.agents[a_idx].walk_phase -= 1.0;
+
+            let ax = self.agents[a_idx].target_x;
+            let ay = self.agents[a_idx].target_y;
+            self.agents[a_idx].x = ax;
+            self.agents[a_idx].y = ay;
+            let cur_idx = ay * n + ax;
+
+            if self.agents[a_idx].hesitate_ticks > 0 {
+                self.agents[a_idx].hesitate_ticks -= 1;
+                self.agents[a_idx].state = 2;
+                continue;
+            }
+
+            // Gentle L1 OU somatic drift in real-time
+            if is_focused {
+                let gn = self.l1_rng.gauss() * 0.025;
+                let ag = &mut self.agents[a_idx];
+                ag.gut_tone = (ag.gut_tone * (-ag.dna.lambda_rec * 0.15).exp() + ag.dna.alpha_sens * gn).clamp(-1.0, 1.0);
+            }
+
+            // Pick next adjacent tile using lightweight pymdp gradient
+            let g_scar = self.agents[a_idx].dna.g_scar;
+            let gut_tone = self.agents[a_idx].gut_tone;
+            let niche = self.agents[a_idx].dna.niche;
+            let gamma = (1.85 * (0.42 * gut_tone).exp()).clamp(0.75, 4.2);
+            let mut logits = [-1e9f64; 5];
+            let mut max_logit = -1e9f64;
+
+            for (d, &(dx, dy)) in dirs.iter().enumerate() {
+                let nx_i = ax as isize + dx;
+                let ny_i = ay as isize + dy;
+                if nx_i < 0 || ny_i < 0 || nx_i >= n as isize || ny_i >= n as isize {
+                    continue;
+                }
+                let ni = (ny_i as usize) * n + (nx_i as usize);
+                let alive = self.struct_alive[ni];
+                if self.water[ni] > 0.68 && alive == 0 {
+                    logits[d] = -7.0;
+                    if logits[d] > max_logit { max_logit = logits[d]; }
+                    continue;
+                }
+                let topo = self.struct_topo[ni];
+                let mut val = niche[0] * (self.fertility[ni] as f64) * 1.6
+                    + niche[1] * (self.strata_matter[ni].min(3.0) * 0.9 + (self.shared_scar[ni] as f64) * 1.1)
+                    + niche[2] * (self.trails[ni] as f64) * 1.6
+                    - 1.45 * g_scar * (self.shared_scar[ni] as f64)
+                    + if alive == 2 { 0.65 } else if topo == 1 { 0.55 } else if topo == 2 { 0.45 } else { 0.0 };
+                let mut scent = self.karma_scent[ni] as f64;
+                let mut fear = self.karma_fear[ni] as f64;
+                if is_focused {
+                    scent = (scent + f_scent).clamp(0.0, 1.0);
+                    fear = (fear + f_fear).clamp(0.0, 1.0);
+                }
+                val = gamma * val + 0.85 * (scent - 1.1 * g_scar.max(0.1) * fear);
+                logits[d] = val;
+                if val > max_logit { max_logit = val; }
+            }
+
+            let mut sum_exp = 0.0;
+            for d in 0..5 {
+                if logits[d] < -1e8 {
+                    logits[d] = 0.0;
+                } else {
+                    logits[d] = (logits[d] - max_logit).max(-20.0).exp();
+                    sum_exp += logits[d];
+                }
+            }
+            let mut r_pick = self.agent_rng.next_f64() * sum_exp;
+            let mut chosen = 0usize;
+            for d in 0..5 {
+                r_pick -= logits[d];
+                if r_pick <= 0.0 {
+                    chosen = d;
+                    break;
+                }
+            }
+            let nx = (ax as isize + dirs[chosen].0) as usize;
+            let ny = (ay as isize + dirs[chosen].1) as usize;
+            let ni = ny * n + nx;
+            self.agents[a_idx].target_x = nx;
+            self.agents[a_idx].target_y = ny;
+            self.agents[a_idx].state = if in_cat { 3 } else { 0 };
+            if nx != ax || ny != ay {
+                self.trails[ni] = (self.trails[ni] + 0.008).min(1.0);
+            }
+
+            if is_focused {
+                let alive_n = self.struct_alive[ni];
+                let topo_n = self.struct_topo[ni];
+                if alive_n == 2 { self.focus_recent_events |= 1 << 1; }
+                if topo_n == 1 { self.focus_recent_events |= 1 << 2; }
+                if topo_n == 2 { self.focus_recent_events |= 1 << 3; }
+                if topo_n == 3 { self.focus_recent_events |= 1 << 4; }
+                if self.shared_scar[cur_idx] > 0.42 && g_scar > 0.25 {
+                    self.focus_recent_events |= 1 << 5;
+                }
+            }
+        }
+
+        // 5. Bridge accumulated real-time seconds seamlessly into macro morphogenesis ticks
+        let secs_per_macro_tick = SIM_SECONDS_PER_YEAR / ((self.ticks_per_season * 4) as f64);
+        self.realtime_macro_accum += sim_dt;
+        let mut macro_steps = 0u32;
+        while self.realtime_macro_accum >= secs_per_macro_tick && macro_steps < 4 {
+            self.realtime_macro_accum -= secs_per_macro_tick;
+            self.step_macro_preserve_clock();
+            macro_steps += 1;
+        }
+
+        self.sync_render_buffers();
+    }
+
     pub fn step_n(&mut self, steps: u32) {
         for _ in 0..steps {
             self.step();
@@ -497,7 +867,22 @@ impl StrataWorld {
     }
 
     pub fn step(&mut self) {
+        self.step_macro_preserve_clock();
+        // Sync continuous calendar clock directly to macro tick progression
+        let ticks_per_year = self.ticks_per_season * 4;
+        let frac = ((self.tick % ticks_per_year) as f64) / (ticks_per_year as f64);
+        let total_days = frac * 365.0;
+        self.day_of_year = (total_days.floor() as u32 + 1).clamp(1, 365);
+        self.day_seconds = (total_days.fract() * 86_400.0).clamp(0.0, 86_399.9);
+    }
+
+    fn step_macro_preserve_clock(&mut self) {
         self.tick += 1;
+
+        // Decay UZU personal bias across macro ticks (~1.52 sim-days per tick, tau = 5.75 days)
+        let macro_decay = (-1.52_f32 / 5.75_f32).exp();
+        self.focus_bias_scent *= macro_decay;
+        self.focus_bias_fear *= macro_decay;
 
         if self.pebble_budget < self.pebble_max && self.catastrophe.is_none() {
             self.pebble_recharge_ticks += 1;
@@ -559,15 +944,27 @@ impl StrataWorld {
         let zeit = self.srp.axes;
         let cat_info = self.catastrophe.as_ref().map(|c| (c.cx as f64, c.cy as f64, c.radius));
         let in_cat = cat_info.is_some();
+        let years_per_tick = 1.0_f32 / ((self.ticks_per_season * 4) as f32);
+        let focused_id = self.focused_agent_id;
+        let f_scent = self.focus_bias_scent as f64;
+        let f_fear = self.focus_bias_fear as f64;
 
         for a_idx in 0..self.agents.len() {
-            let (ax, ay, cur_idx);
+            let (ax, ay, cur_idx, is_focused);
             {
                 let ag = &mut self.agents[a_idx];
                 ag.age = ag.age.saturating_add(1);
+                ag.age_years += years_per_tick;
                 ax = ag.x;
                 ay = ag.y;
                 cur_idx = ay * n + ax;
+                is_focused = focused_id != 0 && ag.id == focused_id;
+            }
+
+            if is_focused && in_cat && self.focus_counted_catastrophe_id != self.collapse_count {
+                self.agents[a_idx].collapses_survived = self.agents[a_idx].collapses_survived.saturating_add(1);
+                self.focus_counted_catastrophe_id = self.collapse_count;
+                self.focus_recent_events |= 1 << 6; // fled_collapse
             }
 
             let local_crowd = self.occ_scratch[cur_idx].saturating_sub(2) as f64;
@@ -598,6 +995,9 @@ impl StrataWorld {
                 let ag = &mut self.agents[a_idx];
                 ag.hesitate_ticks = 3;
                 ag.state = 2;
+                if is_focused {
+                    self.focus_recent_events |= 1 << 5; // hesitated_scar
+                }
                 continue;
             }
 
@@ -664,7 +1064,13 @@ impl StrataWorld {
                     - ((self.elevation[ni] as f64) - cur_elev).abs();
 
                 let fear_couple = g_scar.max(0.1);
-                let ln_e = 0.95 * ((self.karma_scent[ni] as f64) - 1.15 * fear_couple * (self.karma_fear[ni] as f64));
+                let mut k_scent = self.karma_scent[ni] as f64;
+                let mut k_fear = self.karma_fear[ni] as f64;
+                if is_focused {
+                    k_scent = (k_scent + f_scent).clamp(0.0, 1.0);
+                    k_fear = (k_fear + f_fear).clamp(0.0, 1.0);
+                }
+                let ln_e = 0.95 * (k_scent - 1.15 * fear_couple * k_fear);
 
                 let mut v_pull = 0.0;
                 for v in &self.vortices {
@@ -729,6 +1135,8 @@ impl StrataWorld {
                 let ag = &mut self.agents[a_idx];
                 ag.x = nx;
                 ag.y = ny;
+                ag.target_x = nx;
+                ag.target_y = ny;
                 ag.fx += (nx as f32 - ag.fx) * 0.35;
                 ag.fy += (ny as f32 - ag.fy) * 0.35;
             }
@@ -741,6 +1149,12 @@ impl StrataWorld {
             // Smooth continuous simplex ecological metabolism (zero hardcoded species classes!)
             let alive = self.struct_alive[new_idx];
             let topo_here = self.struct_topo[new_idx];
+            if is_focused {
+                if alive == 2 { self.focus_recent_events |= 1 << 1; }
+                if topo_here == 1 { self.focus_recent_events |= 1 << 2; }
+                if topo_here == 2 { self.focus_recent_events |= 1 << 3; }
+                if topo_here == 3 { self.focus_recent_events |= 1 << 4; }
+            }
             let cleanliness = (1.0 - (self.shared_scar[new_idx] as f64) * 1.30).max(0.08);
             let fert = self.fertility[new_idx] as f64;
             let st_fert = if alive != 0 {
@@ -813,6 +1227,10 @@ impl StrataWorld {
                     let ag = &mut self.agents[a_idx];
                     ag.energy -= 0.14;
                     ag.state = 1;
+                    ag.structures_built = ag.structures_built.saturating_add(1);
+                    if is_focused {
+                        self.focus_recent_events |= 1 << 0; // built_structure
+                    }
                     self.season_build_count = self.season_build_count.saturating_add(1);
                 }
             }
@@ -1241,6 +1659,8 @@ impl StrataWorld {
                 self.karma_fear[i] *= 0.55;
                 self.karma_scent[i] *= 0.50;
             }
+            self.focus_bias_scent *= 0.50;
+            self.focus_bias_fear *= 0.50;
             self.l1_tension = (self.l1_tension * 0.45).max(0.20);
             self.l1_miasma = (self.l1_miasma * 0.50).max(0.06);
             self.catastrophe = None;
@@ -1293,14 +1713,28 @@ impl StrataWorld {
         self.srp.record_event(ep, q & 15, false);
         self.srp.evaluate(ep);
 
-        // Generational Evolution (strict population cap max_pop)
+        // Generational Evolution (strict population cap max_pop, human-scale ~60-78yr lifespan)
+        let focused_id = self.focused_agent_id;
+        let in_cat = self.catastrophe.is_some();
+        let mut fallen_focus: Option<(u32, usize, usize, f32, u32, u8)> = None;
+
         self.agents.sort_by(|a, b| b.energy.total_cmp(&a.energy));
         let mut survivors = Vec::with_capacity(self.max_pop);
         let total_before = self.agents.len();
         for (i, ag) in self.agents.drain(..).enumerate() {
-            let old_pen = if ag.age > 720 { ((ag.age - 720) as f64) * 0.0008 } else { 0.0 };
+            let old_pen = if ag.age_years > 56.0 {
+                ((ag.age_years - 56.0) as f64) * 0.016
+            } else {
+                0.0
+            };
             let rem = total_before - i - 1;
-            if (ag.energy <= 0.10 || self.evo_rng.next_f64() < old_pen) && (survivors.len() + rem >= self.min_pop) {
+            let die_starve = ag.energy <= 0.10;
+            let die_age = self.evo_rng.next_f64() < old_pen;
+            if (die_starve || die_age) && (survivors.len() + rem >= self.min_pop) {
+                if focused_id != 0 && ag.id == focused_id {
+                    let cause = if in_cat { 3 } else if die_starve { 2 } else { 1 };
+                    fallen_focus = Some((ag.id, ag.x, ag.y, ag.age_years, ag.structures_built, cause));
+                }
                 continue;
             }
             survivors.push(ag);
@@ -1308,11 +1742,22 @@ impl StrataWorld {
 
         let mut slots = self.max_pop.saturating_sub(survivors.len());
         let mut babies = Vec::with_capacity(slots);
+        let focus_has_child = focused_id != 0
+            && survivors.iter().any(|c| c.parent_id == focused_id);
+
         for ag in &mut survivors {
             if slots == 0 {
                 break;
             }
-            if ag.energy > 0.90 && self.evo_rng.next_f64() < 0.46 {
+            let focused_elder_heir = focused_id != 0
+                && ag.id == focused_id
+                && !focus_has_child
+                && ag.age_years > 38.0
+                && ag.energy > 0.55;
+            let can_reproduce = (ag.energy > 0.90 && self.evo_rng.next_f64() < 0.46)
+                || (focused_elder_heir && self.evo_rng.next_f64() < 0.35);
+
+            if can_reproduce {
                 ag.energy *= 0.56;
                 let parent_dna = ag.dna.clone();
                 let child_dna = self.create_genome(Some(&parent_dna));
@@ -1321,14 +1766,23 @@ impl StrataWorld {
                 self.next_agent_id += 1;
                 babies.push(Agent {
                     id,
+                    parent_id: ag.id,
+                    lineage_id: ag.lineage_id,
+                    birth_year: self.year,
                     x: ag.x,
                     y: ag.y,
+                    target_x: ag.x,
+                    target_y: ag.y,
                     fx: ag.x as f32,
                     fy: ag.y as f32,
+                    walk_phase: 0.0,
                     dna: child_dna,
                     gut_tone: gut,
                     energy: 0.58,
                     age: 0,
+                    age_years: 0.0,
+                    structures_built: 0,
+                    collapses_survived: 0,
                     state: 0,
                     hesitate_ticks: 0,
                 });
@@ -1338,11 +1792,12 @@ impl StrataWorld {
         survivors.extend(babies);
 
         while survivors.len() < self.min_pop {
-            let parent_opt = if !survivors.is_empty() {
+            let (parent_opt, p_id, l_id) = if !survivors.is_empty() {
                 let pick = self.evo_rng.range_usize(0, survivors.len());
-                Some(survivors[pick].dna.clone())
+                let p = &survivors[pick];
+                (Some(p.dna.clone()), p.id, p.lineage_id)
             } else {
-                None
+                (None, 0, self.next_agent_id)
             };
             let dna = self.create_genome(parent_opt.as_ref());
             let rx = self.evo_rng.range_usize(2, self.n - 2);
@@ -1351,19 +1806,78 @@ impl StrataWorld {
             self.next_agent_id += 1;
             survivors.push(Agent {
                 id,
+                parent_id: p_id,
+                lineage_id: l_id,
+                birth_year: self.year,
                 x: rx,
                 y: ry,
+                target_x: rx,
+                target_y: ry,
                 fx: rx as f32,
                 fy: ry as f32,
+                walk_phase: 0.0,
                 dna,
                 gut_tone: 0.0,
                 energy: 0.62,
                 age: 0,
+                age_years: 16.0,
+                structures_built: 0,
+                collapses_survived: 0,
                 state: 0,
                 hesitate_ticks: 0,
             });
         }
         self.agents = survivors;
+
+        // Direct Lineage Inheritance when focused citizen reaches end of life
+        if let Some((old_id, ox, oy, old_age, old_builds, cause)) = fallen_focus {
+            self.focus_last_ancestor_cause = cause;
+            self.focus_last_ancestor_age = old_age;
+            self.focus_last_ancestor_builds = old_builds;
+            self.focus_last_ancestor_death_year = self.year;
+
+            // Priority 1: Direct child (parent_id == old_id)
+            // Priority 2: Living member of same lineage_id
+            // Priority 3: Nearest young neighbor around ancestor's stonework
+            let heir_idx = self
+                .agents
+                .iter()
+                .enumerate()
+                .filter(|(_, a)| a.parent_id == old_id)
+                .max_by(|(_, a), (_, b)| a.energy.total_cmp(&b.energy))
+                .map(|(idx, _)| idx)
+                .or_else(|| {
+                    let lid = self.focused_lineage_id;
+                    self.agents
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, a)| a.lineage_id == lid)
+                        .min_by_key(|(_, a)| a.x.abs_diff(ox) + a.y.abs_diff(oy))
+                        .map(|(idx, _)| idx)
+                })
+                .or_else(|| {
+                    self.agents
+                        .iter()
+                        .enumerate()
+                        .min_by_key(|(_, a)| {
+                            (a.x.abs_diff(ox) + a.y.abs_diff(oy)) * 2 + (a.age_years as usize)
+                        })
+                        .map(|(idx, _)| idx)
+                });
+
+            if let Some(hi) = heir_idx {
+                self.agents[hi].lineage_id = self.focused_lineage_id;
+                self.focused_agent_id = self.agents[hi].id;
+                self.focus_generation_hops = self.focus_generation_hops.saturating_add(1);
+                // Ancestor's rumors survive faintly (25% inherited folk memory)
+                self.focus_bias_scent *= 0.25;
+                self.focus_bias_fear *= 0.25;
+                self.focus_vortex_ttl = 0.0;
+                self.focus_recent_events |= 1 << 9; // inherited_lineage
+            } else {
+                self.focus_clear();
+            }
+        }
 
         self.matter_error = (self.compute_total_matter() - self.initial_total_matter).abs();
         if self.season == 1 {
@@ -1562,13 +2076,19 @@ impl StrataWorld {
         let mut mid_c = 0u32;
         let mut neg_c = 0u32;
 
+        let focused_id = self.focused_agent_id;
         for (idx, ag) in self.agents.iter().enumerate() {
             let a_off = idx * AGENT_STRIDE;
             if a_off + AGENT_STRIDE <= self.agent_packed.len() {
                 self.agent_packed[a_off] = ag.fx;
                 self.agent_packed[a_off + 1] = ag.fy;
                 self.agent_packed[a_off + 2] = ag.dna.g_scar as f32;
-                self.agent_packed[a_off + 3] = ag.state as f32;
+                let st_encoded = if focused_id != 0 && ag.id == focused_id {
+                    (ag.state as f32) + 10.0
+                } else {
+                    ag.state as f32
+                };
+                self.agent_packed[a_off + 3] = st_encoded;
             }
             let g = ag.dna.g_scar;
             g_sum += g;
@@ -1621,5 +2141,127 @@ impl StrataWorld {
             megastructure_count as f64,
             ((courtyard_count + corridor_count + megastructure_count) as f64) / (struct_count.max(1) as f64),
         ];
+
+        self.sync_focus_packed();
+    }
+
+    /// Scans the focused resident's 5x5 physical surroundings & packs UZU micro-state for zero-jargon L3 chat.
+    pub fn sync_focus_packed(&mut self) {
+        self.focus_packed.fill(0.0);
+        self.focus_packed[45] = self.day_of_year as f64;
+        self.focus_packed[46] = self.day_seconds;
+        if self.focused_agent_id == 0 {
+            return;
+        }
+        let ag = match self.agents.iter().find(|a| a.id == self.focused_agent_id) {
+            Some(a) => a,
+            None => return,
+        };
+        let n = self.n;
+        let ci = ag.y * n + ag.x;
+        let elev = self.elevation[ci] as f64;
+        let water = self.water[ci] as f64;
+        let strata = self.strata_matter[ci];
+        let strata_lift = if water <= 0.68 { (strata * 0.55).min(1.8) } else { 0.0 };
+        let world_y = elev * 5.2 + strata_lift + if self.struct_alive[ci] == 2 { 0.9 } else { 0.35 };
+
+        let mut near_water = 0u32;
+        let mut near_bridge = 0u32;
+        let mut near_courtyard = 0u32;
+        let mut near_corridor = 0u32;
+        let mut near_mega = 0u32;
+        let mut near_struct = 0u32;
+        let mut near_people = 0u32;
+
+        let r: isize = 2;
+        for dy in -r..=r {
+            for dx in -r..=r {
+                let nx = ag.x as isize + dx;
+                let ny = ag.y as isize + dy;
+                if nx < 0 || ny < 0 || nx >= n as isize || ny >= n as isize {
+                    continue;
+                }
+                let ni = (ny as usize) * n + (nx as usize);
+                if self.water[ni] > 0.68 { near_water += 1; }
+                let al = self.struct_alive[ni];
+                let tp = self.struct_topo[ni];
+                if al != 0 {
+                    near_struct += 1;
+                    if al == 2 { near_bridge += 1; }
+                    if tp == 2 { near_corridor += 1; }
+                    if tp == 3 { near_mega += 1; }
+                } else if tp == 1 {
+                    near_courtyard += 1;
+                }
+            }
+        }
+        for other in &self.agents {
+            if other.id != ag.id && other.x.abs_diff(ag.x) <= 3 && other.y.abs_diff(ag.y) <= 3 {
+                near_people += 1;
+            }
+        }
+
+        let here_topo = if self.struct_alive[ci] == 2 {
+            4.0 // bridge
+        } else if self.struct_topo[ci] == 3 {
+            3.0 // megastructure
+        } else if self.struct_topo[ci] == 2 {
+            2.0 // express corridor
+        } else if self.struct_topo[ci] == 1 {
+            1.0 // enclosed courtyard
+        } else if self.struct_alive[ci] == 1 {
+            5.0 // regular building
+        } else {
+            0.0 // open lane / terrain
+        };
+
+        self.focus_packed[0] = 1.0;
+        self.focus_packed[1] = ag.id as f64;
+        self.focus_packed[2] = ag.lineage_id as f64;
+        self.focus_packed[3] = ag.dna.gen as f64;
+        self.focus_packed[4] = self.focus_generation_hops as f64;
+        self.focus_packed[5] = ag.fx as f64;
+        self.focus_packed[6] = ag.fy as f64;
+        self.focus_packed[7] = world_y;
+        self.focus_packed[8] = ag.age_years as f64;
+        self.focus_packed[9] = ag.energy;
+        self.focus_packed[10] = ag.gut_tone;
+        self.focus_packed[11] = ag.state as f64;
+        self.focus_packed[12] = ag.dna.g_scar;
+        self.focus_packed[13] = ag.dna.crowd_pref;
+        self.focus_packed[14] = ag.dna.alpha_sens;
+        self.focus_packed[15] = ag.dna.rho_stick;
+        self.focus_packed[16] = ag.dna.niche[0];
+        self.focus_packed[17] = ag.dna.niche[1];
+        self.focus_packed[18] = ag.dna.niche[2];
+        self.focus_packed[19] = ag.dna.arch[0];
+        self.focus_packed[20] = ag.dna.arch[1];
+        self.focus_packed[21] = ag.dna.arch[2];
+        self.focus_packed[22] = ag.dna.arch[3];
+        self.focus_packed[23] = ag.dna.arch[4];
+        self.focus_packed[24] = ag.dna.arch[5];
+        self.focus_packed[25] = ag.structures_built as f64;
+        self.focus_packed[26] = ag.collapses_survived as f64;
+        self.focus_packed[27] = self.focus_vortex_ttl as f64;
+        self.focus_packed[28] = self.focus_bias_scent as f64;
+        self.focus_packed[29] = self.focus_bias_fear as f64;
+        self.focus_packed[30] = near_water as f64;
+        self.focus_packed[31] = near_bridge as f64;
+        self.focus_packed[32] = near_courtyard as f64;
+        self.focus_packed[33] = near_corridor as f64;
+        self.focus_packed[34] = near_mega as f64;
+        self.focus_packed[35] = near_struct as f64;
+        self.focus_packed[36] = near_people as f64;
+        self.focus_packed[37] = self.shared_scar[ci] as f64;
+        self.focus_packed[38] = strata;
+        self.focus_packed[39] = self.trails[ci] as f64;
+        self.focus_packed[40] = here_topo;
+        self.focus_packed[41] = self.focus_last_ancestor_cause as f64;
+        self.focus_packed[42] = self.focus_last_ancestor_age as f64;
+        self.focus_packed[43] = self.focus_last_ancestor_builds as f64;
+        self.focus_packed[44] = self.focus_last_ancestor_death_year as f64;
+        self.focus_packed[45] = self.day_of_year as f64;
+        self.focus_packed[46] = self.day_seconds;
+        self.focus_packed[47] = self.focus_recent_events as f64;
     }
 }

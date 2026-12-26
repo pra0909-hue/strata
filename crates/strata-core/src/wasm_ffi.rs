@@ -1,7 +1,7 @@
 //! Zero-copy C-ABI / WebAssembly FFI boundary.
 //! Identical FFI contract works for Browser WASM, Node.js WASM, Unity (C# P/Invoke), and Unreal (C++).
 
-use crate::world::{StrataWorld, AGENT_STRIDE, STRUCT_STRIDE, TELEMETRY_LEN, TILE_STRIDE};
+use crate::world::{StrataWorld, AGENT_STRIDE, FOCUS_LEN, STRUCT_STRIDE, TELEMETRY_LEN, TILE_STRIDE};
 
 #[no_mangle]
 pub extern "C" fn world_create(seed: u32, grid_size: u32) -> *mut StrataWorld {
@@ -20,6 +20,13 @@ pub unsafe extern "C" fn world_destroy(ptr: *mut StrataWorld) {
 pub unsafe extern "C" fn world_step_n(ptr: *mut StrataWorld, steps: u32) {
     if let Some(w) = ptr.as_mut() {
         w.step_n(steps);
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_step_realtime(ptr: *mut StrataWorld, dt_sim_sec: f64, dt_real_sec: f64) {
+    if let Some(w) = ptr.as_mut() {
+        w.step_realtime(dt_sim_sec, dt_real_sec);
     }
 }
 
@@ -103,5 +110,67 @@ pub unsafe extern "C" fn world_inspect_tile(ptr: *mut StrataWorld, gx: u32, gy: 
         w.inspect_packed.as_ptr()
     } else {
         core::ptr::null()
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_focus_nearest(ptr: *mut StrataWorld, gx: f32, gy: f32) -> u32 {
+    if let Some(w) = ptr.as_mut() {
+        let id = w.focus_nearest(gx, gy);
+        w.sync_render_buffers();
+        id
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_focus_pick_interesting(ptr: *mut StrataWorld) -> u32 {
+    if let Some(w) = ptr.as_mut() {
+        let id = w.focus_pick_interesting();
+        w.sync_render_buffers();
+        id
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_focus_clear(ptr: *mut StrataWorld) {
+    if let Some(w) = ptr.as_mut() {
+        w.focus_clear();
+        w.sync_render_buffers();
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_focus_ptr(ptr: *const StrataWorld) -> *const f64 {
+    ptr.as_ref().map(|w| w.focus_packed.as_ptr()).unwrap_or(core::ptr::null())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_focus_len() -> u32 {
+    FOCUS_LEN as u32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_focus_receive_voice(
+    ptr: *mut StrataWorld,
+    valence: f32,
+    arousal: f32,
+    scent_delta: f32,
+    fear_delta: f32,
+) -> u32 {
+    if let Some(w) = ptr.as_mut() {
+        w.focus_receive_voice(valence, arousal, scent_delta, fear_delta)
+    } else {
+        1
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_focus_clear_events(ptr: *mut StrataWorld) {
+    if let Some(w) = ptr.as_mut() {
+        w.focus_clear_recent_events();
     }
 }
