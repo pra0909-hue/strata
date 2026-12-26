@@ -4,16 +4,16 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <link rel="icon" href="data:," />
-<title>STRATA v0.3 — 128×128 Rust/WASM + WebGL2 空間トポロジー創発都市</title>
+<title>STRATA v0.3 — 128×128 Rust/WASM 空間トポロジー創発都市（Product Presentation）</title>
 <style>
   :root {
-    --bg: #0b0e13;
-    --panel: rgba(15, 19, 25, 0.90);
-    --border: rgba(255, 255, 255, 0.09);
-    --text: #e7ebf0;
-    --muted: #8a95a6;
+    --bg: #080b10;
+    --panel: rgba(13, 17, 23, 0.88);
+    --border: rgba(255, 255, 255, 0.10);
+    --text: #e8ecf2;
+    --muted: #8c97a8;
     --accent: #7cc4b5;
-    --violet: #b392ff;
+    --violet: #b798ff;
     --gold: #f0c26e;
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -32,8 +32,8 @@
 
   .glass {
     background: var(--panel); border: 1px solid var(--border);
-    backdrop-filter: blur(12px); border-radius: 10px;
-    box-shadow: 0 8px 28px rgba(0,0,0,0.45); pointer-events: auto;
+    backdrop-filter: blur(14px); border-radius: 10px;
+    box-shadow: 0 10px 32px rgba(0,0,0,0.48); pointer-events: auto;
   }
   .topbar {
     position: fixed; top: 12px; left: 12px; right: 12px;
@@ -44,7 +44,7 @@
   .brand-title { font-size: 13px; font-weight: 700; letter-spacing: 0.14em; display: flex; align-items: center; gap: 8px; }
   .wasm-tag {
     font-size: 9.5px; font-family: ui-monospace, monospace; letter-spacing: 0.05em;
-    color: #8ce6ce; background: rgba(124,196,181,0.14);
+    color: #90ebd2; background: rgba(124,196,181,0.14);
     border: 1px solid rgba(124,196,181,0.35); padding: 1px 6px; border-radius: 5px;
   }
   .brand-meta { font-size: 11px; color: var(--muted); display: flex; gap: 9px; align-items: center; margin-top: 3px; flex-wrap: wrap; }
@@ -55,12 +55,13 @@
   }
   .controls { padding: 6px 8px; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
   button {
-    background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.09);
+    background: rgba(255,255,255,0.045); border: 1px solid rgba(255,255,255,0.09);
     color: var(--text); font-size: 11px; font-weight: 500; padding: 5px 9px;
     border-radius: 6px; cursor: pointer; transition: 0.15s;
   }
-  button:hover:not(:disabled) { background: rgba(255,255,255,0.11); border-color: rgba(255,255,255,0.22); }
+  button:hover:not(:disabled) { background: rgba(255,255,255,0.12); border-color: rgba(255,255,255,0.24); }
   button.active { background: rgba(124,196,181,0.22); border-color: rgba(124,196,181,0.58); color: #e2fcf6; }
+  button.audio-on { background: rgba(240,194,110,0.20); border-color: rgba(240,194,110,0.55); color: #ffebc2; }
   button.jump-btn { background: rgba(179,146,255,0.16); border-color: rgba(179,146,255,0.40); color: #ece5ff; }
   button.jump-btn:hover:not(:disabled) { background: rgba(179,146,255,0.28); }
   button:disabled { opacity: 0.34; cursor: not-allowed; }
@@ -77,12 +78,14 @@
   .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff7b6b; animation: pulse 1.1s infinite ease-in-out; }
   @keyframes pulse { 0%,100% { opacity: 0.35; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.25); } }
 
-  .bottom-dock { position: fixed; bottom: 12px; left: 12px; display: flex; flex-direction: column; gap: 7px; z-index: 20; pointer-events: none; }
+  .bottom-dock { position: fixed; bottom: 12px; left: 12px; display: flex; flex-direction: column; gap: 7px; z-index: 20; pointer-events: none; max-width: calc(100vw - 360px); }
   .dock-row { padding: 6px 10px; display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
   .dock-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.08em; margin-right: 4px; }
   .pebble-budget { font-family: ui-monospace, monospace; font-size: 11px; color: #c7d2e0; margin-left: 5px; padding: 2px 7px; border-radius: 5px; background: rgba(255,255,255,0.05); }
   .lock-tag { font-size: 10px; color: #ff9c94; font-weight: 600; display: none; margin-left: 4px; }
   .lock-tag.visible { display: inline; }
+  .slice-wrap { display: inline-flex; align-items: center; gap: 6px; margin-left: 4px; font-size: 10px; color: #c8d2e0; }
+  input[type="range"] { width: 84px; accent-color: var(--accent); cursor: pointer; }
 
   #drawerToggle { position: fixed; bottom: 12px; right: 12px; z-index: 22; padding: 7px 12px; font-size: 11px; }
   #drawer {
@@ -114,7 +117,7 @@
   .hint { font-size: 10px; color: var(--muted); line-height: 1.42; }
   #tileInspector { background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.08); border-radius: 7px; padding: 7px 9px; }
   #bootOverlay {
-    position: fixed; inset: 0; background: #0b0e13; z-index: 50;
+    position: fixed; inset: 0; background: #080b10; z-index: 50;
     display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
     font-size: 13px; color: #cfd8e3;
   }
@@ -146,6 +149,8 @@
   </div>
 
   <div class="glass controls">
+    <button id="btnAudio" title="都市の生態・川底・SRP気候からリアルタイム合成する環境音">🔇 環境音</button>
+    <div class="sep"></div>
     <button id="btnPause">一時停止</button>
     <button class="speed-btn active" data-speed="1">1×</button>
     <button class="speed-btn" data-speed="4">4×</button>
@@ -163,22 +168,34 @@
 
 <div class="bottom-dock">
   <div class="glass dock-row">
-    <span class="dock-label">観測レンズ</span>
+    <span class="dock-label">レンズ</span>
     <button class="lens-btn active" data-lens="0">ジオラマ</button>
     <button class="lens-btn" data-lens="1">トポロジー創発</button>
-    <button class="lens-btn" data-lens="2">川底（獣道/警戒痕）</button>
-    <button class="lens-btn" data-lens="3">L3 記憶バイアス</button>
+    <button class="lens-btn" data-lens="2">川底場</button>
+    <button class="lens-btn" data-lens="3">L3記憶</button>
     <button class="lens-btn" data-lens="4">埋没地層</button>
+    <div class="sep"></div>
+    <span class="dock-label">光環境</span>
+    <button class="light-btn active" data-light="0">昼夜循環</button>
+    <button class="light-btn" data-light="1">黄金夕景</button>
+    <button class="light-btn" data-light="2">白昼</button>
+    <button class="light-btn" data-light="3">月夜</button>
   </div>
 
   <div class="glass dock-row">
     <span class="dock-label">最小介入</span>
-    <button class="tool-btn active" data-tool="0">観測のみ</button>
-    <button class="tool-btn" data-tool="1">小石（27秒渦）</button>
+    <button class="tool-btn active" data-tool="0">観測</button>
+    <button class="tool-btn" data-tool="1">小石(27s渦)</button>
     <button class="tool-btn" data-tool="2">微湧水</button>
     <button class="tool-btn" data-tool="3">微風</button>
     <span class="pebble-budget" id="budgetLabel">余力 3/3</span>
     <span class="lock-tag" id="lockTag">🔒 致命事象中・介入遮断</span>
+    <div class="sep"></div>
+    <label class="slice-wrap" title="都市を物理的に切断して埋没地層・地下水脈・基礎断面を観測">
+      <span>地層断面</span>
+      <input id="sliceSlider" type="range" min="36" max="128" value="128" />
+      <span id="sliceVal" style="font-family:monospace;width:24px;">128</span>
+    </label>
   </div>
 </div>
 
@@ -186,7 +203,7 @@
 
 <aside id="drawer" class="glass">
   <div class="drawer-head">
-    <span>STRATA v0.3 · ZERO-COPY WASM</span>
+    <span>STRATA v0.3 · PRODUCT RENDER</span>
     <span id="seedTag" style="font-family:monospace; color:var(--muted);">SEED 4201</span>
   </div>
   <div class="drawer-body">
@@ -246,12 +263,12 @@
     <div>
       <div class="sec-title"><span>選択区画の断面（128×128 直接参照）</span></div>
       <div id="tileInspector" class="hint">
-        ドラッグで移動、ホイールで拡大縮小。区画クリックで地層・物質量・6次元建築ゲノムを観測できます。
+        ドラッグ移動・ホイール拡大。右下の「地層断面」スライダーで都市を切断し、埋没遺構と地下水脈の断面を直接観測できます。
       </div>
     </div>
 
     <div class="hint" id="guardStats">
-      Markspace Guard: NORMAL · 遮断介入: 0
+      Markspace Guard: NORMAL · 遮断介入: 0 · WebGL2 Soft Shadow + Cutaway Strata
     </div>
   </div>
 </aside>
@@ -274,13 +291,158 @@ async function loadStrataWasm() {
   return instance.exports;
 }
 
+/* ============================================================================
+ * PART A: PROCEDURAL ECOLOGICAL SOUNDSCAPE (Pure Web Audio API, Zero Files)
+ * Synthesizes wind/river bed, SRP-modulated Lydian harmonic drone,
+ * pebble water-stone chime, and subterranean Sovereign Collapse rumble.
+ * ============================================================================ */
+
+class StrataSoundscape {
+  constructor() {
+    this.ctx = null;
+    this.enabled = false;
+    this.master = null;
+    this.windFilter = null;
+    this.windGain = null;
+    this.droneOscs = [];
+    this.droneGain = null;
+    this.rumbleGain = null;
+    this.rumbleFilter = null;
+  }
+
+  toggle() {
+    if (!this.ctx) this._init();
+    this.enabled = !this.enabled;
+    const now = this.ctx.currentTime;
+    if (this.enabled && this.ctx.state === 'suspended') this.ctx.resume();
+    this.master.gain.setTargetAtTime(this.enabled ? 0.32 : 0.0, now, 0.25);
+    return this.enabled;
+  }
+
+  _init() {
+    const AudioCtx = window.AudioContext || window.webkitAudioContext;
+    this.ctx = new AudioCtx();
+    this.master = this.ctx.createGain();
+    this.master.gain.value = 0.0;
+    this.master.connect(this.ctx.destination);
+
+    // 1. Pink-ish noise buffer (river water + high-altitude basin wind)
+    const sr = this.ctx.sampleRate;
+    const buf = this.ctx.createBuffer(1, sr * 3, sr);
+    const data = buf.getChannelData(0);
+    let b0 = 0, b1 = 0, b2 = 0;
+    for (let i = 0; i < data.length; i++) {
+      const w = Math.random() * 2 - 1;
+      b0 = 0.997 * b0 + w * 0.029;
+      b1 = 0.985 * b1 + w * 0.032;
+      b2 = 0.950 * b2 + w * 0.048;
+      data[i] = (b0 + b1 + b2 + w * 0.018) * 0.5;
+    }
+
+    const noiseSrc = this.ctx.createBufferSource();
+    noiseSrc.buffer = buf;
+    noiseSrc.loop = true;
+    this.windFilter = this.ctx.createBiquadFilter();
+    this.windFilter.type = 'bandpass';
+    this.windFilter.frequency.value = 380;
+    this.windFilter.Q.value = 1.6;
+    this.windGain = this.ctx.createGain();
+    this.windGain.gain.value = 0.24;
+    noiseSrc.connect(this.windFilter);
+    this.windFilter.connect(this.windGain);
+    this.windGain.connect(this.master);
+    noiseSrc.start();
+
+    // 2. Subterranean catastrophe rumble (silent unless Sovereign Collapse active)
+    const rumbleSrc = this.ctx.createBufferSource();
+    rumbleSrc.buffer = buf;
+    rumbleSrc.loop = true;
+    this.rumbleFilter = this.ctx.createBiquadFilter();
+    this.rumbleFilter.type = 'lowpass';
+    this.rumbleFilter.frequency.value = 95;
+    this.rumbleGain = this.ctx.createGain();
+    this.rumbleGain.gain.value = 0.0;
+    rumbleSrc.connect(this.rumbleFilter);
+    this.rumbleFilter.connect(this.rumbleGain);
+    this.rumbleGain.connect(this.master);
+    rumbleSrc.start();
+
+    // 3. Serene Lydian glass-drone modulated by SRP axes & Megastructures
+    const baseFreqs = [110.0, 164.81, 220.0, 311.13]; // A2, E3, A3, D#4 (contemplative Lydian)
+    this.droneGain = this.ctx.createGain();
+    this.droneGain.gain.value = 0.09;
+    const droneLP = this.ctx.createBiquadFilter();
+    droneLP.type = 'lowpass';
+    droneLP.frequency.value = 620;
+    this.droneGain.connect(droneLP);
+    droneLP.connect(this.master);
+
+    for (let i = 0; i < baseFreqs.length; i++) {
+      const osc = this.ctx.createOscillator();
+      osc.type = i === 0 ? 'sine' : 'triangle';
+      osc.frequency.value = baseFreqs[i];
+      const g = this.ctx.createGain();
+      g.gain.value = i === 0 ? 0.45 : (0.18 / i);
+      osc.connect(g);
+      g.connect(this.droneGain);
+      osc.start();
+      this.droneOscs.push({ osc, base: baseFreqs[i], g });
+    }
+  }
+
+  update(telemetry, srpAxes, zoom) {
+    if (!this.enabled || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const inCat = telemetry[16] > 0.5;
+    const megas = Math.min(1, (telemetry[26] || 0) / 350);
+    const courtyards = Math.min(1, (telemetry[24] || 0) / 1400);
+
+    // Zooming in warms/brightens river & courtyard breeze; zooming out deepens altitude wind
+    const targetFreq = 240 + zoom * 240 + courtyards * 160 + (srpAxes[1] || 0) * 80;
+    this.windFilter.frequency.setTargetAtTime(Math.max(120, Math.min(1400, targetFreq)), now, 0.35);
+    this.windGain.gain.setTargetAtTime(inCat ? 0.38 : (0.18 + Math.min(0.18, zoom * 0.07)), now, 0.3);
+
+    // Subtle pitch/harmonic breathing from SRP v6.0 fixed-point zeitgeist
+    const detune = (srpAxes[3] || 0) * 14.0;
+    for (let i = 0; i < this.droneOscs.length; i++) {
+      const d = this.droneOscs[i];
+      d.osc.detune.setTargetAtTime(detune * (i + 1) * 0.4, now, 0.6);
+      if (i === 3) d.g.gain.setTargetAtTime(0.03 + megas * 0.14, now, 0.6);
+    }
+    this.droneGain.gain.setTargetAtTime(0.07 + megas * 0.07, now, 0.5);
+    this.rumbleGain.gain.setTargetAtTime(inCat ? 0.55 : 0.0, now, 0.25);
+  }
+
+  playPebbleChime(toolId) {
+    if (!this.enabled || !this.ctx) return;
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const g = this.ctx.createGain();
+    osc.type = 'sine';
+    const freqs = [0, 523.25, 392.0, 659.25];
+    osc.frequency.setValueAtTime(freqs[toolId] || 440, now);
+    osc.frequency.exponentialRampToValueAtTime((freqs[toolId] || 440) * 0.88, now + 0.45);
+    g.gain.setValueAtTime(0.16, now);
+    g.gain.exponentialRampToValueAtTime(0.0005, now + 0.55);
+    osc.connect(g); g.connect(this.master);
+    osc.start(now); osc.stop(now + 0.6);
+  }
+}
+
+/* ============================================================================
+ * PART B: WEBGL2 PRODUCT-GRADE SHADERS
+ *  - Draw Call 1: 16,384 Terrain + Museum Geological Cutaway Strata Skirt
+ *  - Draw Call 2: Instanced Soft Projected Ground Shadows (along live Sun Dir!)
+ *  - Draw Call 3: 16,384 Morphogenetic 3D Structures (AO, Facade Ribbing,
+ *                 Twilight Windows, Towering Megastructures, River Bridges)
+ *  - Draw Call 4: 2,048 Autonomous Citizens
+ * ============================================================================ */
+
 function compileShader(gl, type, src) {
   const sh = gl.createShader(type);
   gl.shaderSource(sh, src);
   gl.compileShader(sh);
-  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-    throw new Error(gl.getShaderInfoLog(sh) || 'Shader compile failed');
-  }
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(sh) || 'Shader compile error');
   return sh;
 }
 function linkProgram(gl, vsSrc, fsSrc) {
@@ -288,9 +450,7 @@ function linkProgram(gl, vsSrc, fsSrc) {
   gl.attachShader(p, compileShader(gl, gl.VERTEX_SHADER, vsSrc));
   gl.attachShader(p, compileShader(gl, gl.FRAGMENT_SHADER, fsSrc));
   gl.linkProgram(p);
-  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
-    throw new Error(gl.getProgramInfoLog(p) || 'Program link failed');
-  }
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p) || 'Link error');
   return p;
 }
 
@@ -305,20 +465,40 @@ function createPrismGeometry() {
   ]);
 }
 
+function createDiamondGeometry() {
+  return new Float32Array([
+     0, -1,  1, 0,  0, 1,
+     0, -1,  0, 1, -1, 0,
+  ]);
+}
+
 const TERRAIN_VS = `#version 300 es
 precision highp float;
-layout(location = 0) in vec4 aMesh;
+layout(location = 0) in vec4 aMesh;    // dx, dy, isTop, faceId
 layout(location = 1) in vec4 aTileA;   // elev, water, fert, trail
 layout(location = 2) in vec4 aTileB;   // scar, strata, kScent, kFear
-layout(location = 3) in vec4 aStructC; // gScar, bonds, bondMask, topoCode (-1 = Courtyard)
+layout(location = 3) in vec4 aStructC; // gScar, bonds, bondMask, topoCode
 
 uniform float uN;
+uniform float uSliceMax;
 uniform vec2 uViewport;
 uniform vec2 uCam;
 uniform float uZoom;
 uniform int uLens;
+uniform float uTime;
+uniform vec3 uSunColor;
+uniform vec3 uFogColor;
+uniform float uNightMix;
 
 out vec3 vColor;
+out float vFace;
+out float vVertFrac;
+out float vIsCutaway;
+out float vStrata;
+out float vWater;
+out float vElev;
+out float vFog;
+out vec2 vGridPos;
 
 vec3 hsl2rgb(float h, float s, float l) {
   vec3 rgb = clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
@@ -330,6 +510,12 @@ void main() {
   float gx = mod(id, uN);
   float gy = floor(id / uN);
 
+  // Interactive Geological Cutaway Slicer!
+  if (gx >= uSliceMax || gy >= uSliceMax) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+
   float elev = aTileA.x;
   float water = aTileA.y;
   float fert = aTileA.z;
@@ -340,29 +526,31 @@ void main() {
   float kFear = aTileB.w;
   bool isCourtyard = aStructC.w < -0.5;
 
+  bool isCutEdge = (gx >= uSliceMax - 1.0) || (gy >= uSliceMax - 1.0);
+
   float hw = 8.0 * uZoom;
   float hh = 4.0 * uZoom;
   float cx = gx - uN * 0.5;
   float cy = gy - uN * 0.5;
 
   float sx = uViewport.x * 0.5 + uCam.x + (cx - cy) * hw;
-  float sy = uViewport.y * 0.50 + uCam.y + (cx + cy) * hh - elev * 22.0 * uZoom;
+  float sy = uViewport.y * 0.50 + uCam.y + (cx + cy) * hh - elev * 24.0 * uZoom;
 
-  float strataLift = (water <= 0.68) ? min(7.0, strata * 2.2) * uZoom : 0.0;
-  float depth = (5.0 + elev * 10.0) * uZoom;
+  float strataLift = (water <= 0.68) ? min(7.5, strata * 2.4) * uZoom : 0.0;
+  // Deep diorama cutaway skirt along exposed edges so subterranean strata are dramatically visible!
+  float skirtDepth = isCutEdge ? (28.0 + elev * 24.0) * uZoom : (6.0 + elev * 10.0) * uZoom;
 
   float vx = sx + aMesh.x * hw;
-  float vy = sy + aMesh.y * hh + (aMesh.z > 0.5 ? -strataLift : depth);
+  float vy = sy + aMesh.y * hh + (aMesh.z > 0.5 ? -strataLift : skirtDepth);
 
-  float depthOrder = 1.0 - ((gx + gy) / (uN * 2.0) * 0.90 + 0.05);
+  float depthOrder = 1.0 - ((gx + gy) / (uN * 2.0) * 0.88 + 0.06);
   vec2 ndc = vec2((vx / uViewport.x) * 2.0 - 1.0, 1.0 - (vy / uViewport.y) * 2.0);
   gl_Position = vec4(ndc, depthOrder, 1.0);
 
   vec3 topCol;
   if (uLens == 1) {
-    // v0.3 Topology lens: emerald courtyards, warm stone avenues, dark neutral terrain
-    if (water > 0.68) topCol = vec3(0.07, 0.16, 0.25);
-    else if (isCourtyard) topCol = vec3(0.24, 0.85, 0.62);
+    if (water > 0.68) topCol = vec3(0.06, 0.16, 0.25);
+    else if (isCourtyard) topCol = vec3(0.24, 0.88, 0.64);
     else if (trail > 0.52) topCol = vec3(0.32, 0.30, 0.26);
     else topCol = vec3(0.11, 0.14, 0.18);
   } else if (uLens == 2) {
@@ -378,23 +566,152 @@ void main() {
     topCol = water > 0.68 ? vec3(0.07, 0.14, 0.22) : vec3(0.10 + s * 0.76, 0.12 + s * 0.52, 0.16 + s * 0.80);
   } else {
     if (water > 0.68) {
-      topCol = hsl2rgb(203.0 / 360.0, 0.44, 0.22 + (1.0 - water) * 0.14);
+      float shimmer = 0.03 * sin(uTime * 1.8 + gx * 0.45 + gy * 0.35);
+      topCol = hsl2rgb(204.0 / 360.0, 0.46, 0.21 + (1.0 - water) * 0.14 + shimmer);
     } else if (isCourtyard) {
-      // Enclosed courtyard oasis glow in diorama view!
-      topCol = vec3(0.25, 0.62, 0.46);
+      topCol = vec3(0.25, 0.64, 0.48);
     } else {
-      float h = (112.0 - scar * 88.0 - trail * 56.0) / 360.0;
-      float sat = max(0.08, 0.28 * fert * (1.0 - scar * 0.7) - trail * 0.10);
-      float lum = clamp(0.19 + fert * 0.12 + trail * 0.20 - scar * 0.09, 0.11, 0.52);
+      float h = (114.0 - scar * 88.0 - trail * 56.0) / 360.0;
+      float sat = max(0.08, 0.29 * fert * (1.0 - scar * 0.7) - trail * 0.10);
+      float lum = clamp(0.19 + fert * 0.13 + trail * 0.20 - scar * 0.09, 0.11, 0.52);
       topCol = hsl2rgb(fract(h + 1.0), sat, lum);
       if (strata > 0.20) topCol = mix(topCol, vec3(0.28, 0.24, 0.34), clamp(strata * 0.28, 0.0, 0.55));
     }
+    // Apply circadian sun tint
+    topCol *= mix(uSunColor, vec3(0.55, 0.64, 0.82), uNightMix * 0.65);
   }
 
-  if (aMesh.w < 0.5) vColor = topCol;
-  else if (aMesh.w < 1.5) vColor = topCol * 0.45 + (strata > 0.25 ? vec3(0.07, 0.05, 0.10) : vec3(0.0));
-  else vColor = topCol * 0.65 + (strata > 0.25 ? vec3(0.09, 0.07, 0.12) : vec3(0.0));
+  // Aerial perspective: back edges gently fade into atmospheric horizon mist
+  float distBack = clamp(1.0 - (gx + gy) / (uN * 2.0), 0.0, 1.0);
+  vFog = pow(distBack, 1.8) * 0.42;
+
+  vColor = topCol;
+  vFace = aMesh.w;
+  vVertFrac = aMesh.z; // 1.0 at surface, 0.0 at deep bedrock bottom
+  vIsCutaway = isCutEdge ? 1.0 : 0.0;
+  vStrata = strata;
+  vWater = water;
+  vElev = elev;
+  vGridPos = vec2(gx, gy);
 }
+`;
+
+const TERRAIN_FS = `#version 300 es
+precision highp float;
+in vec3 vColor;
+in float vFace;
+in float vVertFrac;
+in float vIsCutaway;
+in float vStrata;
+in float vWater;
+in float vElev;
+in float vFog;
+in vec2 vGridPos;
+
+uniform vec3 uFogColor;
+out vec4 outColor;
+
+void main() {
+  vec3 col = vColor;
+  if (vFace > 0.5) {
+    if (vIsCutaway > 0.5) {
+      // Museum-grade Geological Cutaway Cross-Section!
+      float depth = 1.0 - vVertFrac; // 0 = top crust, 1 = deep bedrock
+      float wave = 0.04 * sin(vGridPos.x * 0.32 + vGridPos.y * 0.28 + depth * 12.0);
+      float d = clamp(depth + wave, 0.0, 1.0);
+
+      vec3 crust = col * 0.72;
+      vec3 ruinBand = vec3(0.46, 0.36, 0.58);     // Fossilized civilization ash/stone strata
+      vec3 sediment = vec3(0.24, 0.21, 0.19);     // Sedimentary mineral bands
+      vec3 clayBand = vec3(0.32, 0.24, 0.20);     // Ochre earth layer
+      vec3 bedrock  = vec3(0.10, 0.11, 0.15);     // Deep volcanic bedrock
+
+      float ruinThickness = clamp(vStrata * 0.24, 0.0, 0.34);
+      if (d < 0.08) {
+        col = crust;
+      } else if (d < 0.08 + ruinThickness) {
+        float rib = 0.85 + 0.15 * sin(d * 85.0);
+        col = ruinBand * rib;
+      } else if (d < 0.52) {
+        float band = 0.5 + 0.5 * sin(d * 38.0);
+        col = mix(sediment, clayBand, band * 0.65);
+      } else {
+        col = mix(sediment * 0.7, bedrock, smoothstep(0.52, 0.92, d));
+      }
+
+      // Luminous groundwater aquifer vein directly underneath river channels!
+      if (vWater > 0.65 && d > 0.14 && d < 0.38) {
+        float vein = 1.0 - abs(d - 0.26) / 0.12;
+        col = mix(col, vec3(0.22, 0.62, 0.82), clamp(vein * 0.75, 0.0, 0.75));
+      }
+      // Side directional light
+      col *= (vFace < 1.5 ? 0.78 : 1.0);
+    } else {
+      col *= (vFace < 1.5 ? 0.45 : 0.65);
+    }
+  }
+  col = mix(col, uFogColor, vFog);
+  outColor = vec4(col, 1.0);
+}
+`;
+
+const SHADOW_VS = `#version 300 es
+precision highp float;
+layout(location = 0) in vec2 aQuad;
+layout(location = 1) in vec4 aTileA;   // elev, water, fert, trail
+layout(location = 2) in vec4 aTileB;   // scar, strata, ...
+layout(location = 3) in vec4 aStructA; // mass, v, p, m
+layout(location = 4) in vec4 aStructC; // gScar, bonds, bondMask, topoCode
+
+uniform float uN;
+uniform float uSliceMax;
+uniform vec2 uViewport;
+uniform vec2 uCam;
+uniform float uZoom;
+uniform vec2 uSunShift;
+
+void main() {
+  float mass = aStructA.x;
+  float id = float(gl_InstanceID);
+  float gx = mod(id, uN);
+  float gy = floor(id / uN);
+  if (mass <= 0.001 || gx >= uSliceMax || gy >= uSliceMax) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+
+  float elev = aTileA.x;
+  float water = aTileA.y;
+  float strata = aTileB.y;
+  float v = aStructA.y;
+  float bonds = aStructC.y;
+  float topoCode = aStructC.w;
+  bool isBridge = topoCode > 0.5 && topoCode < 1.5;
+  bool isMega = topoCode > 2.5;
+
+  float hw = 8.0 * uZoom;
+  float hh = 4.0 * uZoom;
+  float cx = gx - uN * 0.5;
+  float cy = gy - uN * 0.5;
+  float sx = uViewport.x * 0.5 + uCam.x + (cx - cy) * hw;
+  float strataLift = (water <= 0.68) ? min(7.5, strata * 2.4) * uZoom : 0.0;
+  float sy = uViewport.y * 0.50 + uCam.y + (cx + cy) * hh - elev * 24.0 * uZoom - strataLift;
+
+  float hFactor = isBridge ? 0.25 : ((0.4 + pow(v, 1.2) * (isMega ? 2.4 : 1.15)) * (1.0 + min(0.4, bonds * 0.1)));
+  vec2 offset = uSunShift * hFactor * 10.0 * uZoom;
+  vec2 pos = vec2(sx, sy) + offset + vec2(aQuad.x * hw * 0.85, aQuad.y * hh * 0.85);
+
+  float depthOrder = 1.0 - ((gx + gy) / (uN * 2.0) * 0.88 + 0.06) - 0.00015;
+  vec2 ndc = vec2((pos.x / uViewport.x) * 2.0 - 1.0, 1.0 - (pos.y / uViewport.y) * 2.0);
+  gl_Position = vec4(ndc, depthOrder, 1.0);
+}
+`;
+
+const SHADOW_FS = `#version 300 es
+precision highp float;
+uniform float uShadowAlpha;
+out vec4 outColor;
+void main() { outColor = vec4(0.03, 0.05, 0.09, uShadowAlpha); }
 `;
 
 const STRUCT_VS = `#version 300 es
@@ -404,16 +721,25 @@ layout(location = 1) in vec4 aTileA;    // elev, water, fert, trail
 layout(location = 2) in vec4 aTileB;    // scar, strata, kScent, kFear
 layout(location = 3) in vec4 aStructA;  // mass, v, p, m
 layout(location = 4) in vec4 aStructB;  // r, c, b, energy
-layout(location = 5) in vec4 aStructC;  // gScar, bonds, bondMask, topoCode (0=norm, 1=bridge, 2=corridor, 3=megastructure)
+layout(location = 5) in vec4 aStructC;  // gScar, bonds, bondMask, topoCode
 
 uniform float uN;
+uniform float uSliceMax;
 uniform vec2 uViewport;
 uniform vec2 uCam;
 uniform float uZoom;
 uniform int uLens;
 uniform float uTime;
+uniform vec3 uSunColor;
+uniform float uNightMix;
 
 out vec3 vColor;
+out float vFace;
+out float vVertFrac;
+out float vFog;
+out float vLumType; // 0=none, 1=warm windows/kiln, 2=violet resonance spire, 3=megastructure crown
+out float vHeightPx;
+out float vSeed;
 
 vec3 hsl2rgb(float h, float s, float l) {
   vec3 rgb = clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
@@ -422,15 +748,14 @@ vec3 hsl2rgb(float h, float s, float l) {
 
 void main() {
   float mass = aStructA.x;
-  if (mass <= 0.001) {
-    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
-    vColor = vec3(0.0);
-    return;
-  }
-
   float id = float(gl_InstanceID);
   float gx = mod(id, uN);
   float gy = floor(id / uN);
+
+  if (mass <= 0.001 || gx >= uSliceMax || gy >= uSliceMax) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
 
   float elev = aTileA.x;
   float water = aTileA.y;
@@ -454,52 +779,112 @@ void main() {
   float cx = gx - uN * 0.5;
   float cy = gy - uN * 0.5;
   float sx = uViewport.x * 0.5 + uCam.x + (cx - cy) * hw;
-  float strataLift = (water <= 0.68) ? min(7.0, strata * 2.2) * uZoom : 0.0;
-  float sy = uViewport.y * 0.50 + uCam.y + (cx + cy) * hh - elev * 22.0 * uZoom - strataLift;
+  float strataLift = (water <= 0.68) ? min(7.5, strata * 2.4) * uZoom : 0.0;
+  float sy = uViewport.y * 0.50 + uCam.y + (cx + cy) * hh - elev * 24.0 * uZoom - strataLift;
 
   float scaleW = isBridge ? 0.90 : (isMega ? 0.86 : (isCorridor ? 0.74 : (0.48 + (1.0 - v * 0.28) * 0.34 + c * 0.12)));
-  float taper = (aMesh.z > 0.5 && !isBridge) ? (isMega ? 0.42 : (r > 0.56 ? 0.55 : (v > 0.62 ? 0.74 : 1.0))) : 1.0;
+  float taper = (aMesh.z > 0.5 && !isBridge) ? (isMega ? 0.40 : (r > 0.56 ? 0.54 : (v > 0.62 ? 0.74 : 1.0))) : 1.0;
 
   float supportBoost = 1.0 + min(0.45, bonds * 0.14);
   float massScale = min(1.5, 0.45 + mass * 0.9);
-  float megaBoost = isMega ? 2.15 : (isCorridor ? 0.72 : 1.0);
+  float megaBoost = isMega ? 2.25 : (isCorridor ? 0.72 : 1.0);
   float heightPx = (isBridge ? 3.5 : (4.2 + pow(v, 1.3) * 24.0 * supportBoost * megaBoost) * massScale) * uZoom;
   float baseLift = isBridge ? 2.8 * uZoom : 0.0;
 
   float vx = sx + aMesh.x * hw * scaleW * taper;
   float vy = sy + aMesh.y * hh * scaleW * taper - baseLift - (aMesh.z > 0.5 ? heightPx : 0.0);
 
-  float depthOrder = 1.0 - ((gx + gy) / (uN * 2.0) * 0.90 + 0.05) - 0.0004;
+  float depthOrder = 1.0 - ((gx + gy) / (uN * 2.0) * 0.88 + 0.06) - 0.00045;
   vec2 ndc = vec2((vx / uViewport.x) * 2.0 - 1.0, 1.0 - (vy / uViewport.y) * 2.0);
   gl_Position = vec4(ndc, depthOrder, 1.0);
 
   vec3 topCol;
+  float lumType = 0.0;
   if (uLens == 1) {
-    if (isMega) topCol = vec3(0.80, 0.64, 1.0);        // Towering Megastructure Spire
-    else if (isBridge) topCol = vec3(0.42, 0.95, 0.92); // River Bridge
-    else if (isCorridor) topCol = vec3(0.95, 0.78, 0.42); // Express Corridor Spine
+    if (isMega) { topCol = vec3(0.82, 0.66, 1.0); lumType = 3.0; }
+    else if (isBridge) topCol = vec3(0.42, 0.95, 0.92);
+    else if (isCorridor) topCol = vec3(0.95, 0.78, 0.42);
     else topCol = vec3(0.32, 0.40, 0.48);
   } else if (isBridge) {
-    topCol = vec3(0.66, 0.80, 0.84);
+    topCol = vec3(0.68, 0.80, 0.84) * mix(uSunColor, vec3(0.62, 0.72, 0.88), uNightMix * 0.55);
   } else if (isMega) {
-    float pulse = 0.5 + 0.5 * sin(uTime * 2.2 + id * 0.3);
-    topCol = mix(vec3(0.76, 0.68, 0.92), vec3(0.98, 0.82, 0.56), 0.35 * pulse);
+    float pulse = 0.5 + 0.5 * sin(uTime * 2.0 + id * 0.3);
+    topCol = mix(vec3(0.76, 0.68, 0.90), vec3(0.96, 0.82, 0.58), 0.35 * pulse);
+    topCol *= mix(uSunColor, vec3(0.68, 0.72, 0.92), uNightMix * 0.55);
+    lumType = 3.0;
   } else if (isCorridor) {
-    topCol = vec3(0.84, 0.74, 0.52);
+    topCol = vec3(0.84, 0.74, 0.54) * mix(uSunColor, vec3(0.60, 0.68, 0.84), uNightMix * 0.55);
+    lumType = 1.0;
   } else {
     float hue = (34.0 + c * 135.0 + r * 195.0 - m * 28.0) / 360.0;
     if (gScar < -0.10) hue = (266.0 + r * 24.0) / 360.0;
     float sat = clamp(0.18 + r * 0.36 + m * 0.28, 0.12, 0.78);
     float lum = clamp(0.46 + p * 0.18 - b * 0.08, 0.26, 0.70);
     topCol = hsl2rgb(fract(hue + 2.0), sat, lum);
-    if (m > 0.60 && aMesh.w < 0.5) {
-      topCol = mix(topCol, vec3(1.0, 0.68, 0.36), 0.28);
-    }
+    topCol *= mix(uSunColor, vec3(0.54, 0.64, 0.84), uNightMix * 0.65);
+    if (r > 0.56) lumType = 2.0;
+    else if (m > 0.56 || v > 0.52) lumType = 1.0;
   }
 
-  if (aMesh.w < 0.5) vColor = topCol;
-  else if (aMesh.w < 1.5) vColor = topCol * 0.56;
-  else vColor = topCol * 0.76;
+  float distBack = clamp(1.0 - (gx + gy) / (uN * 2.0), 0.0, 1.0);
+  vFog = pow(distBack, 1.8) * 0.42;
+  vColor = topCol;
+  vFace = aMesh.w;
+  vVertFrac = aMesh.z;
+  vLumType = lumType;
+  vHeightPx = heightPx;
+  vSeed = fract(sin(id * 12.9898) * 43758.5453);
+}
+`;
+
+const STRUCT_FS = `#version 300 es
+precision highp float;
+in vec3 vColor;
+in float vFace;
+in float vVertFrac;
+in float vFog;
+in float vLumType;
+in float vHeightPx;
+in float vSeed;
+
+uniform vec3 uFogColor;
+uniform float uNightMix;
+uniform float uTime;
+
+out vec4 outColor;
+
+void main() {
+  vec3 col = vColor;
+  if (vFace < 0.5) {
+    // Sunlit roof with subtle top beacon for Megastructures
+    if (vLumType > 2.5) {
+      float beacon = 0.5 + 0.5 * sin(uTime * 2.6 + vSeed * 6.28);
+      col += vec3(0.24, 0.18, 0.34) * (0.4 + 0.6 * uNightMix) * beacon;
+    }
+  } else {
+    // Architectural directional shading + grounded contact Ambient Occlusion
+    float faceShade = (vFace < 1.5) ? 0.54 : 0.78;
+    float contactAO = mix(0.62, 1.04, pow(vVertFrac, 0.7));
+    col *= faceShade * contactAO;
+
+    // Procedural architectural floor ribbing & luminous twilight slit windows!
+    if (vHeightPx > 8.0) {
+      float floors = floor(vVertFrac * clamp(vHeightPx * 0.24, 2.0, 12.0));
+      float band = fract(vVertFrac * clamp(vHeightPx * 0.24, 2.0, 12.0));
+      float rib = (band < 0.22) ? 0.88 : 1.0;
+      col *= rib;
+
+      // Illuminated slit windows awaken softly at dusk/night or inside resonance towers
+      if (vLumType > 0.5 && band > 0.38 && band < 0.68 && vVertFrac > 0.15 && vVertFrac < 0.90) {
+        float winLit = step(0.45, fract(vSeed * 19.7 + floors * 0.37));
+        float glowStrength = (0.16 + 0.78 * uNightMix) * winLit;
+        vec3 glowCol = (vLumType > 1.5) ? vec3(0.76, 0.62, 1.0) : vec3(1.0, 0.78, 0.44);
+        col = mix(col, glowCol, clamp(glowStrength, 0.0, 0.85));
+      }
+    }
+  }
+  col = mix(col, uFogColor, vFog);
+  outColor = vec4(col, 1.0);
 }
 `;
 
@@ -508,6 +893,7 @@ precision highp float;
 layout(location = 0) in vec4 aAgent;
 
 uniform float uN;
+uniform float uSliceMax;
 uniform vec2 uViewport;
 uniform vec2 uCam;
 uniform float uZoom;
@@ -516,6 +902,11 @@ out vec3 vColor;
 
 void main() {
   float gx = aAgent.x, gy = aAgent.y, gScar = aAgent.z, st = aAgent.w;
+  if (gx >= uSliceMax || gy >= uSliceMax) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    gl_PointSize = 0.0;
+    return;
+  }
   float hw = 8.0 * uZoom, hh = 4.0 * uZoom;
   float cx = gx - uN * 0.5, cy = gy - uN * 0.5;
   float sx = uViewport.x * 0.5 + uCam.x + (cx - cy) * hw;
@@ -523,17 +914,10 @@ void main() {
   vec2 ndc = vec2((sx / uViewport.x) * 2.0 - 1.0, 1.0 - (sy / uViewport.y) * 2.0);
   gl_Position = vec4(ndc, 0.02, 1.0);
   gl_PointSize = max(2.2, (st > 0.5 && st < 1.5 ? 4.0 : 2.8) * uZoom);
-  if (gScar > 0.30) vColor = vec3(0.48, 0.86, 0.72);
-  else if (gScar < -0.10) vColor = vec3(0.78, 0.62, 1.0);
-  else vColor = vec3(0.76, 0.82, 0.88);
+  if (gScar > 0.30) vColor = vec3(0.48, 0.88, 0.74);
+  else if (gScar < -0.10) vColor = vec3(0.80, 0.64, 1.0);
+  else vColor = vec3(0.78, 0.84, 0.90);
 }
-`;
-
-const SOLID_FS = `#version 300 es
-precision highp float;
-in vec3 vColor;
-out vec4 outColor;
-void main() { outColor = vec4(vColor, 1.0); }
 `;
 
 const POINT_FS = `#version 300 es
@@ -550,13 +934,13 @@ void main() {
 async function boot() {
   const bootStatus = document.getElementById('bootStatus');
   const wasm = await loadStrataWasm();
+  const sound = new StrataSoundscape();
 
   const GRID_N = 128;
   const CELLS = GRID_N * GRID_N;
   let currentSeed = 4201;
   let worldPtr = wasm.world_create(currentSeed, GRID_N);
 
-  // Non-blocking chunked warm-up (4 years = 960 ticks) so browser UI never freezes!
   async function runChunkedTicks(totalTicks, label) {
     const chunk = 48;
     let done = 0;
@@ -574,37 +958,57 @@ async function boot() {
   const hudCanvas = document.getElementById('hudCanvas');
   const hudCtx = hudCanvas.getContext('2d');
 
-  // Attempt WebGL2 with automatic graceful 2D Canvas fallback (zero black screens!)
   let gl = null, use2DFallback = false;
-  let progTerrain, progStruct, progAgent, vaoTerrain, vaoStruct, vaoAgent;
+  let progTerrain, progShadow, progStruct, progAgent;
+  let vaoTerrain, vaoShadow, vaoStruct, vaoAgent;
   let tileBuf, structBuf, agentBuf;
-  let uT, uS, uA;
+  let uT, uSh, uS, uA;
 
   try {
     gl = glCanvas.getContext('webgl2', { antialias: false, alpha: false, powerPreference: 'high-performance' });
     if (!gl) throw new Error('No WebGL2');
-    progTerrain = linkProgram(gl, TERRAIN_VS, SOLID_FS);
-    progStruct = linkProgram(gl, STRUCT_VS, SOLID_FS);
-    progAgent = linkProgram(gl, AGENT_VS, POINT_FS);
 
-    // Cache uniform locations ONCE (zero per-frame GL overhead!)
+    progTerrain = linkProgram(gl, TERRAIN_VS, TERRAIN_FS);
+    progShadow  = linkProgram(gl, SHADOW_VS, SHADOW_FS);
+    progStruct  = linkProgram(gl, STRUCT_VS, STRUCT_FS);
+    progAgent   = linkProgram(gl, AGENT_VS, POINT_FS);
+
     uT = {
       uN: gl.getUniformLocation(progTerrain, 'uN'),
+      uSliceMax: gl.getUniformLocation(progTerrain, 'uSliceMax'),
       uViewport: gl.getUniformLocation(progTerrain, 'uViewport'),
       uCam: gl.getUniformLocation(progTerrain, 'uCam'),
       uZoom: gl.getUniformLocation(progTerrain, 'uZoom'),
       uLens: gl.getUniformLocation(progTerrain, 'uLens'),
+      uTime: gl.getUniformLocation(progTerrain, 'uTime'),
+      uSunColor: gl.getUniformLocation(progTerrain, 'uSunColor'),
+      uFogColor: gl.getUniformLocation(progTerrain, 'uFogColor'),
+      uNightMix: gl.getUniformLocation(progTerrain, 'uNightMix'),
+    };
+    uSh = {
+      uN: gl.getUniformLocation(progShadow, 'uN'),
+      uSliceMax: gl.getUniformLocation(progShadow, 'uSliceMax'),
+      uViewport: gl.getUniformLocation(progShadow, 'uViewport'),
+      uCam: gl.getUniformLocation(progShadow, 'uCam'),
+      uZoom: gl.getUniformLocation(progShadow, 'uZoom'),
+      uSunShift: gl.getUniformLocation(progShadow, 'uSunShift'),
+      uShadowAlpha: gl.getUniformLocation(progShadow, 'uShadowAlpha'),
     };
     uS = {
       uN: gl.getUniformLocation(progStruct, 'uN'),
+      uSliceMax: gl.getUniformLocation(progStruct, 'uSliceMax'),
       uViewport: gl.getUniformLocation(progStruct, 'uViewport'),
       uCam: gl.getUniformLocation(progStruct, 'uCam'),
       uZoom: gl.getUniformLocation(progStruct, 'uZoom'),
       uLens: gl.getUniformLocation(progStruct, 'uLens'),
       uTime: gl.getUniformLocation(progStruct, 'uTime'),
+      uSunColor: gl.getUniformLocation(progStruct, 'uSunColor'),
+      uFogColor: gl.getUniformLocation(progStruct, 'uFogColor'),
+      uNightMix: gl.getUniformLocation(progStruct, 'uNightMix'),
     };
     uA = {
       uN: gl.getUniformLocation(progAgent, 'uN'),
+      uSliceMax: gl.getUniformLocation(progAgent, 'uSliceMax'),
       uViewport: gl.getUniformLocation(progAgent, 'uViewport'),
       uCam: gl.getUniformLocation(progAgent, 'uCam'),
       uZoom: gl.getUniformLocation(progAgent, 'uZoom'),
@@ -614,7 +1018,10 @@ async function boot() {
     gl.bindBuffer(gl.ARRAY_BUFFER, prismBuf);
     gl.bufferData(gl.ARRAY_BUFFER, createPrismGeometry(), gl.STATIC_DRAW);
 
-    // Pre-allocate GPU buffers ONCE -> use bufferSubData every frame!
+    const diamondBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, diamondBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, createDiamondGeometry(), gl.STATIC_DRAW);
+
     tileBuf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, tileBuf);
     gl.bufferData(gl.ARRAY_BUFFER, CELLS * 8 * 4, gl.DYNAMIC_DRAW);
@@ -627,6 +1034,7 @@ async function boot() {
     gl.bindBuffer(gl.ARRAY_BUFFER, agentBuf);
     gl.bufferData(gl.ARRAY_BUFFER, 2048 * 4 * 4, gl.DYNAMIC_DRAW);
 
+    // Terrain VAO
     vaoTerrain = gl.createVertexArray();
     gl.bindVertexArray(vaoTerrain);
     gl.bindBuffer(gl.ARRAY_BUFFER, prismBuf);
@@ -637,6 +1045,19 @@ async function boot() {
     gl.bindBuffer(gl.ARRAY_BUFFER, structBuf);
     gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 48, 32); gl.vertexAttribDivisor(3, 1);
 
+    // Shadow VAO
+    vaoShadow = gl.createVertexArray();
+    gl.bindVertexArray(vaoShadow);
+    gl.bindBuffer(gl.ARRAY_BUFFER, diamondBuf);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 8, 0);
+    gl.bindBuffer(gl.ARRAY_BUFFER, tileBuf);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 0); gl.vertexAttribDivisor(1, 1);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16); gl.vertexAttribDivisor(2, 1);
+    gl.bindBuffer(gl.ARRAY_BUFFER, structBuf);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 48, 0); gl.vertexAttribDivisor(3, 1);
+    gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 48, 32); gl.vertexAttribDivisor(4, 1);
+
+    // Structure VAO
     vaoStruct = gl.createVertexArray();
     gl.bindVertexArray(vaoStruct);
     gl.bindBuffer(gl.ARRAY_BUFFER, prismBuf);
@@ -649,6 +1070,7 @@ async function boot() {
     gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 48, 16); gl.vertexAttribDivisor(4, 1);
     gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 48, 32); gl.vertexAttribDivisor(5, 1);
 
+    // Agent VAO
     vaoAgent = gl.createVertexArray();
     gl.bindVertexArray(vaoAgent);
     gl.bindBuffer(gl.ARRAY_BUFFER, agentBuf);
@@ -666,7 +1088,8 @@ async function boot() {
 
   let viewW = window.innerWidth, viewH = window.innerHeight;
   let camX = 0, camY = 10, zoom = 0.74;
-  let lens = 0, activeTool = 0, paused = false, simSpeed = 1, jumping = false;
+  let lens = 0, lightMode = 0, activeTool = 0, paused = false, simSpeed = 1, jumping = false;
+  let sliceMax = GRID_N;
   let selectedTile = null;
 
   function resize() {
@@ -693,7 +1116,7 @@ async function boot() {
     const dy = (sy - (viewH * 0.50 + camY - 10 * zoom)) / hh;
     const gx = Math.floor((dx + dy) * 0.5 + GRID_N * 0.5);
     const gy = Math.floor((dy - dx) * 0.5 + GRID_N * 0.5);
-    if (gx < 0 || gy < 0 || gx >= GRID_N || gy >= GRID_N) return null;
+    if (gx < 0 || gy < 0 || gx >= sliceMax || gy >= sliceMax) return null;
     return { x: gx, y: gy };
   }
 
@@ -712,12 +1135,23 @@ async function boot() {
       const tile = screenToGrid(e.clientX, e.clientY);
       if (tile) {
         selectedTile = tile;
-        if (activeTool > 0) wasm.world_intervene(worldPtr, activeTool, tile.x, tile.y);
+        if (activeTool > 0) {
+          const code = wasm.world_intervene(worldPtr, activeTool, tile.x, tile.y);
+          if (code === 0) sound.playPebbleChime(activeTool);
+        }
         updateInspector();
       }
     }
   });
-  glCanvas.addEventListener('wheel', (e) => { e.preventDefault(); zoom = Math.max(0.32, Math.min(3.4, zoom * (e.deltaY < 0 ? 1.12 : 0.89))); }, { passive: false });
+  glCanvas.addEventListener('wheel', (e) => { e.preventDefault(); zoom = Math.max(0.32, Math.min(3.6, zoom * (e.deltaY < 0 ? 1.12 : 0.89))); }, { passive: false });
+
+  // UI Bindings
+  const btnAudio = document.getElementById('btnAudio');
+  btnAudio.addEventListener('click', () => {
+    const on = sound.toggle();
+    btnAudio.textContent = on ? '🔊 環境音 ON' : '🔇 環境音';
+    btnAudio.classList.toggle('audio-on', on);
+  });
 
   const btnPause = document.getElementById('btnPause');
   btnPause.addEventListener('click', () => { paused = !paused; btnPause.textContent = paused ? '再開' : '一時停止'; btnPause.classList.toggle('active', paused); });
@@ -726,19 +1160,16 @@ async function boot() {
     document.querySelectorAll('.speed-btn').forEach(x => x.classList.remove('active'));
     b.classList.add('active');
   }));
+
   const btnJump10 = document.getElementById('btnJump10');
   btnJump10.addEventListener('click', async () => {
     if (jumping) return;
-    jumping = true;
-    btnJump10.disabled = true;
-    btnJump10.textContent = '進化演算中...';
+    jumping = true; btnJump10.disabled = true; btnJump10.textContent = '進化演算中...';
     await runChunkedTicks(10 * 4 * 60, null);
-    uploadBuffers();
-    updateUI();
-    btnJump10.textContent = '＋10年 自己進化';
-    btnJump10.disabled = false;
-    jumping = false;
+    uploadBuffers(); updateUI();
+    btnJump10.textContent = '＋10年 自己進化'; btnJump10.disabled = false; jumping = false;
   });
+
   document.getElementById('btnReseed').addEventListener('click', async () => {
     if (jumping) return;
     jumping = true;
@@ -748,13 +1179,18 @@ async function boot() {
     await runChunkedTicks(4 * 4 * 60, null);
     selectedTile = null;
     document.getElementById('seedTag').textContent = `SEED ${currentSeed}`;
-    uploadBuffers();
-    updateUI();
+    uploadBuffers(); updateUI();
     jumping = false;
   });
+
   document.querySelectorAll('.lens-btn').forEach(b => b.addEventListener('click', () => {
     lens = Number(b.dataset.lens);
     document.querySelectorAll('.lens-btn').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+  }));
+  document.querySelectorAll('.light-btn').forEach(b => b.addEventListener('click', () => {
+    lightMode = Number(b.dataset.light);
+    document.querySelectorAll('.light-btn').forEach(x => x.classList.remove('active'));
     b.classList.add('active');
   }));
   document.querySelectorAll('.tool-btn').forEach(b => b.addEventListener('click', () => {
@@ -763,6 +1199,12 @@ async function boot() {
     b.classList.add('active');
     glCanvas.classList.toggle('tool-active', activeTool > 0);
   }));
+  const sliceSlider = document.getElementById('sliceSlider');
+  const sliceVal = document.getElementById('sliceVal');
+  sliceSlider.addEventListener('input', () => {
+    sliceMax = Number(sliceSlider.value);
+    sliceVal.textContent = String(sliceMax);
+  });
   const drawer = document.getElementById('drawer'), dToggle = document.getElementById('drawerToggle');
   dToggle.addEventListener('click', () => {
     const c = drawer.classList.toggle('collapsed');
@@ -776,14 +1218,9 @@ async function boot() {
     const structs = new Float32Array(mem, wasm.world_struct_packed_ptr(worldPtr), wasm.world_struct_packed_len(worldPtr));
     const agCount = wasm.world_agent_count(worldPtr);
     const agents = new Float32Array(mem, wasm.world_agent_packed_ptr(worldPtr), agCount * 4);
-
-    // Zero-reallocation GPU upload via bufferSubData!
-    gl.bindBuffer(gl.ARRAY_BUFFER, tileBuf);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, tiles);
-    gl.bindBuffer(gl.ARRAY_BUFFER, structBuf);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, structs);
-    gl.bindBuffer(gl.ARRAY_BUFFER, agentBuf);
-    gl.bufferSubData(gl.ARRAY_BUFFER, 0, agents);
+    gl.bindBuffer(gl.ARRAY_BUFFER, tileBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, tiles);
+    gl.bindBuffer(gl.ARRAY_BUFFER, structBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, structs);
+    gl.bindBuffer(gl.ARRAY_BUFFER, agentBuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, agents);
   }
 
   function render2DFallback() {
@@ -793,11 +1230,10 @@ async function boot() {
     const tiles = new Float32Array(mem, wasm.world_tile_packed_ptr(worldPtr), wasm.world_tile_packed_len(worldPtr));
     const structs = new Float32Array(mem, wasm.world_struct_packed_ptr(worldPtr), wasm.world_struct_packed_len(worldPtr));
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-    ctx.fillStyle = '#0e131a';
-    ctx.fillRect(0, 0, glCanvas.width, glCanvas.height);
+    ctx.fillStyle = '#0c1118'; ctx.fillRect(0, 0, glCanvas.width, glCanvas.height);
     const hw = 8 * zoom, hh = 4 * zoom;
-    for (let y = 0; y < GRID_N; y += 2) {
-      for (let x = 0; x < GRID_N; x += 2) {
+    for (let y = 0; y < sliceMax; y += 2) {
+      for (let x = 0; x < sliceMax; x += 2) {
         const i = y * GRID_N + x;
         const [sx, sy] = gridToScreen(x, y);
         const w = tiles[i * 8 + 1], mass = structs[i * 12], code = structs[i * 12 + 11];
@@ -825,9 +1261,7 @@ async function boot() {
       for (const [k, v, col] of genes) {
         html += `<div class="bar-row"><span class="bar-name">${k}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(v*100)}%;background:${col};"></div></div><span class="bar-num">${v.toFixed(2)}</span></div>`;
       }
-    } else {
-      html += `<div class="hint">構造なし（空き地・街路/中庭）</div>`;
-    }
+    } else html += `<div class="hint">構造なし（空き地・街路/中庭）</div>`;
     box.innerHTML = html;
   }
 
@@ -839,6 +1273,8 @@ async function boot() {
     const mem = wasm.memory.buffer;
     const t = new Float64Array(mem, wasm.world_telemetry_ptr(worldPtr), wasm.world_telemetry_len());
     const srp = new Float32Array(mem, wasm.world_srp_axes_ptr(worldPtr), 6);
+
+    sound.update(t, srp, zoom);
 
     document.getElementById('clockLabel').textContent = `YEAR ${String(Math.floor(t[0])).padStart(3,'0')} · S${Math.floor(t[1])}`;
     document.getElementById('popLabel').textContent = `住民 ${Math.floor(t[2])}`;
@@ -875,8 +1311,38 @@ async function boot() {
       sHtml += `<div class="bar-row"><span class="bar-name">${srpNames[i]}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${srp[i]>=0?'#7cc4b5':'#e09160'};"></div></div><span class="bar-num">${srp[i]>=0?'+':''}${srp[i].toFixed(2)}</span></div>`;
     }
     document.getElementById('srpBars').innerHTML = sHtml;
-    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[22])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[23])} · P40/P42 Atomic`;
+    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[22])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[23])} · Soft Shadow + Cutaway`;
     if (selectedTile) updateInspector();
+  }
+
+  function computeAtmosphere(nowMs, inCat) {
+    let phase;
+    if (lightMode === 1) phase = 0.72;      // Golden hour dusk
+    else if (lightMode === 2) phase = 0.35; // Crisp daylight
+    else if (lightMode === 3) phase = 0.02; // Moonlit twilight
+    else phase = (nowMs * 0.000035 + 0.62) % 1.0; // Gentle circadian cycle starting near golden dusk
+
+    const sunElev = Math.sin(phase * Math.PI * 2); // -1 night .. +1 noon
+    const nightMix = Math.max(0, Math.min(1, 0.5 - sunElev * 0.75));
+    const duskMix = Math.max(0, 1.0 - Math.abs(sunElev) * 2.4);
+
+    let sunCol = [
+      1.0 + duskMix * 0.22 - nightMix * 0.35,
+      0.96 - duskMix * 0.14 - nightMix * 0.25,
+      0.92 - duskMix * 0.34 + nightMix * 0.12
+    ];
+    let fogCol = [
+      0.06 + duskMix * 0.10 - nightMix * 0.02,
+      0.08 + duskMix * 0.04 - nightMix * 0.02,
+      0.12 + nightMix * 0.04
+    ];
+    if (inCat) {
+      sunCol = [1.15, 0.65, 0.55];
+      fogCol = [0.16, 0.06, 0.07];
+    }
+    const sunShift = [Math.cos(phase * Math.PI * 2) * 1.1 + 0.55, 0.45 + 0.35 * (1 - Math.abs(sunElev))];
+    const shadowAlpha = 0.34 * (1.0 - nightMix * 0.55);
+    return { sunCol, fogCol, nightMix, sunShift, shadowAlpha };
   }
 
   uploadBuffers();
@@ -886,7 +1352,6 @@ async function boot() {
   let frames = 0, fpsLast = performance.now(), uiTick = 0, lastSimMs = 0;
 
   function renderFrame(nowMs) {
-    // Adaptive step pacing: never starve rendering on software GPUs
     if (!paused && !jumping && (nowMs - lastSimMs >= 32)) {
       wasm.world_step_n(worldPtr, simSpeed);
       uploadBuffers();
@@ -900,32 +1365,59 @@ async function boot() {
     if (use2DFallback || !gl) {
       render2DFallback();
     } else {
+      const atm = computeAtmosphere(nowMs, inCat);
       const agCount = wasm.world_agent_count(worldPtr);
-      if (inCat) gl.clearColor(0.14, 0.06, 0.07, 1.0);
-      else gl.clearColor(0.055, 0.072, 0.098, 1.0);
+      gl.clearColor(atm.fogCol[0], atm.fogCol[1], atm.fogCol[2], 1.0);
       gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
+      // Pass 1: 16,384 Terrain + Geological Cutaway Skirt
       gl.useProgram(progTerrain);
       gl.uniform1f(uT.uN, GRID_N);
+      gl.uniform1f(uT.uSliceMax, sliceMax);
       gl.uniform2f(uT.uViewport, viewW, viewH);
       gl.uniform2f(uT.uCam, camX, camY);
       gl.uniform1f(uT.uZoom, zoom);
       gl.uniform1i(uT.uLens, lens);
+      gl.uniform1f(uT.uTime, nowMs * 0.001);
+      gl.uniform3fv(uT.uSunColor, atm.sunCol);
+      gl.uniform3fv(uT.uFogColor, atm.fogCol);
+      gl.uniform1f(uT.uNightMix, atm.nightMix);
       gl.bindVertexArray(vaoTerrain);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 18, CELLS);
 
+      // Pass 2: Instanced Soft Projected Ground Shadows
+      gl.depthMask(false);
+      gl.useProgram(progShadow);
+      gl.uniform1f(uSh.uN, GRID_N);
+      gl.uniform1f(uSh.uSliceMax, sliceMax);
+      gl.uniform2f(uSh.uViewport, viewW, viewH);
+      gl.uniform2f(uSh.uCam, camX, camY);
+      gl.uniform1f(uSh.uZoom, zoom);
+      gl.uniform2fv(uSh.uSunShift, atm.sunShift);
+      gl.uniform1f(uSh.uShadowAlpha, atm.shadowAlpha);
+      gl.bindVertexArray(vaoShadow);
+      gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, CELLS);
+      gl.depthMask(true);
+
+      // Pass 3: Morphogenetic 3D Structures (AO + Facade Ribbing + Twilight Windows)
       gl.useProgram(progStruct);
       gl.uniform1f(uS.uN, GRID_N);
+      gl.uniform1f(uS.uSliceMax, sliceMax);
       gl.uniform2f(uS.uViewport, viewW, viewH);
       gl.uniform2f(uS.uCam, camX, camY);
       gl.uniform1f(uS.uZoom, zoom);
       gl.uniform1i(uS.uLens, lens);
       gl.uniform1f(uS.uTime, nowMs * 0.001);
+      gl.uniform3fv(uS.uSunColor, atm.sunCol);
+      gl.uniform3fv(uS.uFogColor, atm.fogCol);
+      gl.uniform1f(uS.uNightMix, atm.nightMix);
       gl.bindVertexArray(vaoStruct);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 18, CELLS);
 
+      // Pass 4: 2,048 Autonomous Citizens
       gl.useProgram(progAgent);
       gl.uniform1f(uA.uN, GRID_N);
+      gl.uniform1f(uA.uSliceMax, sliceMax);
       gl.uniform2f(uA.uViewport, viewW, viewH);
       gl.uniform2f(uA.uCam, camX, camY);
       gl.uniform1f(uA.uZoom, zoom);
@@ -935,7 +1427,7 @@ async function boot() {
     }
 
     hudCtx.clearRect(0, 0, viewW, viewH);
-    if (selectedTile) {
+    if (selectedTile && selectedTile.x < sliceMax && selectedTile.y < sliceMax) {
       const [sx, sy] = gridToScreen(selectedTile.x, selectedTile.y);
       const hw = 8.0 * zoom, hh = 4.0 * zoom;
       hudCtx.strokeStyle = '#7cc4b5'; hudCtx.lineWidth = 2;
@@ -960,7 +1452,7 @@ async function boot() {
       document.getElementById('perfLabel').textContent = `${Math.round((frames * 1000) / (nowMs - fpsLast))} fps`;
       frames = 0; fpsLast = nowMs;
     }
-    if (uiTick % 10 === 0) updateUI();
+    if (uiTick % 12 === 0) updateUI();
     requestAnimationFrame(renderFrame);
   }
   requestAnimationFrame(renderFrame);
