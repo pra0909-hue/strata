@@ -1950,6 +1950,7 @@ void main() {
 /* --- Pass 1: Living Terrain, Flowing Specular River, Cobblestone & Night Hearths --- */
 const TERRAIN_3D_VS = `#version 300 es
 precision highp float;
+precision highp int;
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNorm;
 layout(location = 2) in vec4 aTileA;   // elev, water, fert, trail
@@ -2084,6 +2085,7 @@ void main() {
 
 const TERRAIN_3D_FS = `#version 300 es
 precision highp float;
+precision highp int;
 in vec3 vColor;
 in vec3 vNorm;
 in vec3 vWorldPos;
@@ -2238,6 +2240,7 @@ void main() {
 /* --- Pass 3: Multi-Part Procedural Architecture (Dialect Roofs, Plinths, Bridges, Chimneys) --- */
 const STRUCT_3D_VS = `#version 300 es
 precision highp float;
+precision highp int;
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNorm;
 layout(location = 2) in vec2 aPart;     // x: partId(0..4), y: param
@@ -2461,6 +2464,7 @@ void main() {
 
 const STRUCT_3D_FS = `#version 300 es
 precision highp float;
+precision highp int;
 in vec3 vColor;
 in vec3 vNorm;
 in float vVertFrac;
@@ -2521,6 +2525,7 @@ void main() {
 /* --- Pass 4: 3D Instanced Cloaked Miniature Citizens --- */
 const AGENT_3D_VS = `#version 300 es
 precision highp float;
+precision highp int;
 layout(location = 0) in vec3 aPos;
 layout(location = 1) in vec3 aNorm;
 layout(location = 2) in vec4 aAgentA; // fx, fy, gScar, stRaw
@@ -2580,6 +2585,7 @@ void main() {
 
 const AGENT_3D_FS = `#version 300 es
 precision highp float;
+precision highp int;
 in vec3 vColor;
 in vec3 vNorm;
 in float vGlow;
