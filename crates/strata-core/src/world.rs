@@ -1,0 +1,1511 @@
+//! STRATA v0.2 Headless Pure Rust Core (`StrataWorld`).
+//!
+//! Structure-of-Arrays (SoA) layout designed for 128x128 (16,384 tiles) x 2,048+ autonomous
+//! citizens at 60 FPS with zero per-tick allocations and zero-copy WASM/WebGL2 buffer sharing.
+
+use crate::guard::{InterventionError, RiverbedBoundaryGuard};
+use crate::rng::{ou_step, Mulberry32};
+use crate::srp::{EpochCanonicalDeltaNetSrp, SRP_D};
+
+pub const TILE_STRIDE: usize = 8;
+pub const STRUCT_STRIDE: usize = 12;
+pub const AGENT_STRIDE: usize = 4;
+pub const TELEMETRY_LEN: usize = 24;
+pub const EMBED_DIM: usize = 24;
+
+#[derive(Clone, Debug)]
+pub struct Genome {
+    pub alpha_sens: f64,
+    pub lambda_rec: f64,
+    pub rho_stick: f64,
+    pub g_scar: f64,
+    pub crowd_pref: f64,
+    pub niche: [f64; 3], // Continuous simplex: [wFert, wStrata, wTrail], sum = 1.0
+    pub arch: [f64; 6],  // [v, p, m, r, c, b]
+    pub gen: u32,
+}
+
+#[derive(Clone, Debug)]
+pub struct Agent {
+    pub id: u32,
+    pub x: usize,
+    pub y: usize,
+    pub fx: f32,
+    pub fy: f32,
+    pub dna: Genome,
+    pub gut_tone: f64,
+    pub energy: f64,
+    pub age: u32,
+    pub state: u8, // 0=wander, 1=build, 2=hesitate, 3=flee
+    pub hesitate_ticks: u8,
+}
+
+#[derive(Clone, Debug)]
+pub struct Vortex {
+    pub x: usize,
+    pub y: usize,
+    pub ttl: u16,
+    pub max_ttl: u16,
+    pub strength: f64,
+}
+
+#[derive(Clone, Debug)]
+pub struct Catastrophe {
+    pub kind: u32, // 1=cascade, 2=miasma, 3=fire, 4=subsidence
+    pub cx: usize,
+    pub cy: usize,
+    pub radius: f64,
+    pub ticks_left: u16,
+    pub total_ticks: u16,
+}
+
+pub struct StrataWorld {
+    pub seed: u32,
+    pub n: usize,
+    pub cells: usize,
+    pub max_pop: usize,
+    pub min_pop: usize,
+
+    // Independent deterministic PRNG streams
+    env_rng: Mulberry32,
+    l1_rng: Mulberry32,
+    agent_rng: Mulberry32,
+    evo_rng: Mulberry32,
+
+    pub srp: EpochCanonicalDeltaNetSrp,
+    pub guard: RiverbedBoundaryGuard,
+
+    // Clock
+    pub tick: u64,
+    pub ticks_per_season: u64,
+    pub season: u32,
+    pub year: u32,
+
+    // Terrain + Exact Conserved f64 Matter Reservoir (Flow-Lenia)
+    pub elevation: Vec<f32>,
+    pub water: Vec<f32>,
+    pub fertility: Vec<f32>,
+    pub soil_matter: Vec<f64>,
+    pub strata_matter: Vec<f64>,
+    pub strata_trait_r: Vec<f32>,
+    pub strata_trait_v: Vec<f32>,
+
+    // L2 Stigmergy & L3 Karma
+    pub trails: Vec<f32>,
+    pub shared_scar: Vec<f32>,
+    pub karma_scent: Vec<f32>,
+    pub karma_fear: Vec<f32>,
+
+    // Structure SoA (Biomaker-CA + Flow-Lenia Parameter Embedding)
+    pub struct_alive: Vec<u8>, // 0 = empty, 1 = normal, 2 = bridge
+    pub struct_mass: Vec<f64>,
+    pub struct_energy: Vec<f32>,
+    pub struct_v: Vec<f32>,
+    pub struct_p: Vec<f32>,
+    pub struct_m: Vec<f32>,
+    pub struct_r: Vec<f32>,
+    pub struct_c: Vec<f32>,
+    pub struct_b: Vec<f32>,
+    pub struct_g_scar: Vec<f32>,
+    pub struct_bonds: Vec<u8>,
+    pub struct_bond_mask: Vec<u8>,
+    pub struct_gen: Vec<u32>,
+
+    // Reusable per-tick scratch occupancy (ZERO allocations per step!)
+    occ_scratch: Vec<u16>,
+
+    // Bedrock geological chemistry (drives cross-seed civilizational divergence)
+    planet_mineral_shift: f64,
+    planet_arch_bias: [f64; 6],
+
+    // Exact matter conservation tracking
+    pub initial_total_matter: f64,
+    pub matter_error: f64,
+
+    // Ephemeral 27s vortices & L1 hidden macro waves
+    pub vortices: Vec<Vortex>,
+    pub l1_humidity: f64,
+    pub l1_tension: f64,
+    pub l1_miasma: f64,
+
+    // Sovereign Catastrophe
+    pub catastrophe: Option<Catastrophe>,
+    pub collapse_count: u32,
+    collapse_cooldown: u32,
+
+    // Minimal user pebble budget
+    pub pebble_budget: u32,
+    pub pebble_max: u32,
+    pebble_recharge_ticks: u32,
+
+    // Autonomous citizens
+    pub agents: Vec<Agent>,
+    next_agent_id: u32,
+    season_build_count: u32,
+
+    // Live ASAL Open-Endedness embeddings
+    asal_embeddings: Vec<[f64; EMBED_DIM]>,
+    pub live_oe: f64,
+
+    // Zero-copy GPU-ready packed render buffers (directly mapped into WASM linear memory!)
+    pub tile_packed: Vec<f32>,
+    pub struct_packed: Vec<f32>,
+    pub agent_packed: Vec<f32>,
+    pub telemetry_packed: [f64; TELEMETRY_LEN],
+    pub inspect_packed: [f64; 16],
+}
+
+impl StrataWorld {
+    pub fn new(seed: u32, grid_size: usize) -> Self {
+        let n = grid_size.clamp(16, 256);
+        let cells = n * n;
+        let max_pop = (cells / 8).clamp(72, 2048);
+        let min_pop = (max_pop / 3).clamp(28, 640);
+
+        let mut env_rng = Mulberry32::new(seed ^ 0x1357_9BDF);
+        let l1_rng = Mulberry32::new(seed ^ 0x2468_ACE0);
+        let agent_rng = Mulberry32::new(seed ^ 0x9E37_79B9);
+        let evo_rng = Mulberry32::new(seed ^ 0x7F4A_7C15);
+
+        let planet_mineral_shift = env_rng.range_f64(-0.28, 0.28);
+        let planet_arch_bias = [
+            env_rng.range_f64(-0.22, 0.22),
+            env_rng.range_f64(-0.22, 0.22),
+            env_rng.range_f64(-0.22, 0.22),
+            env_rng.range_f64(-0.22, 0.22),
+            env_rng.range_f64(-0.22, 0.22),
+            env_rng.range_f64(-0.18, 0.18),
+        ];
+
+        let mut w = Self {
+            seed,
+            n,
+            cells,
+            max_pop,
+            min_pop,
+            env_rng,
+            l1_rng,
+            agent_rng,
+            evo_rng,
+            srp: EpochCanonicalDeltaNetSrp::new(),
+            guard: RiverbedBoundaryGuard::new(),
+            tick: 0,
+            ticks_per_season: 60,
+            season: 1,
+            year: 1,
+            elevation: vec![0.0; cells],
+            water: vec![0.0; cells],
+            fertility: vec![0.0; cells],
+            soil_matter: vec![0.0; cells],
+            strata_matter: vec![0.0; cells],
+            strata_trait_r: vec![0.0; cells],
+            strata_trait_v: vec![0.0; cells],
+            trails: vec![0.0; cells],
+            shared_scar: vec![0.0; cells],
+            karma_scent: vec![0.0; cells],
+            karma_fear: vec![0.0; cells],
+            struct_alive: vec![0; cells],
+            struct_mass: vec![0.0; cells],
+            struct_energy: vec![0.0; cells],
+            struct_v: vec![0.0; cells],
+            struct_p: vec![0.0; cells],
+            struct_m: vec![0.0; cells],
+            struct_r: vec![0.0; cells],
+            struct_c: vec![0.0; cells],
+            struct_b: vec![0.0; cells],
+            struct_g_scar: vec![0.0; cells],
+            struct_bonds: vec![0; cells],
+            struct_bond_mask: vec![0; cells],
+            struct_gen: vec![0; cells],
+            occ_scratch: vec![0; cells],
+            planet_mineral_shift,
+            planet_arch_bias,
+            initial_total_matter: 0.0,
+            matter_error: 0.0,
+            vortices: Vec::with_capacity(16),
+            l1_humidity: 0.50,
+            l1_tension: 0.20,
+            l1_miasma: 0.08,
+            catastrophe: None,
+            collapse_count: 0,
+            collapse_cooldown: 480,
+            pebble_budget: 3,
+            pebble_max: 3,
+            pebble_recharge_ticks: 0,
+            agents: Vec::with_capacity(max_pop),
+            next_agent_id: 1,
+            season_build_count: 0,
+            asal_embeddings: Vec::with_capacity(64),
+            live_oe: 0.0,
+            tile_packed: vec![0.0; cells * TILE_STRIDE],
+            struct_packed: vec![0.0; cells * STRUCT_STRIDE],
+            agent_packed: vec![0.0; max_pop * AGENT_STRIDE],
+            telemetry_packed: [0.0; TELEMETRY_LEN],
+            inspect_packed: [0.0; 16],
+        };
+
+        w.generate_basin();
+        w.spawn_initial_population();
+        w.initial_total_matter = w.compute_total_matter();
+        w.update_asal_telemetry();
+        w.sync_render_buffers();
+        w
+    }
+
+    #[inline]
+    pub fn idx(&self, x: usize, y: usize) -> usize {
+        y * self.n + x
+    }
+
+    pub fn compute_total_matter(&self) -> f64 {
+        let mut total = 0.0f64;
+        for i in 0..self.cells {
+            total += self.soil_matter[i] + self.strata_matter[i];
+            if self.struct_alive[i] != 0 {
+                total += self.struct_mass[i];
+            }
+        }
+        total
+    }
+
+    fn generate_basin(&mut self) {
+        let n = self.n;
+        let nf = n as f64;
+        let p1 = self.env_rng.range_f64(0.0, core::f64::consts::TAU);
+        let p2 = self.env_rng.range_f64(0.0, core::f64::consts::TAU);
+        let p3 = self.env_rng.range_f64(0.0, core::f64::consts::TAU);
+        let river_angle = self.env_rng.range_f64(-0.55, 0.55);
+        let river_offset = self.env_rng.range_f64(-0.18, 0.18);
+        let river_bend = self.env_rng.range_f64(0.10, 0.24);
+        let twin_channel = self.env_rng.next_f64() > 0.42;
+
+        let cos_a = river_angle.cos();
+        let sin_a = river_angle.sin();
+        // Scale river channel width cleanly with map size (looks great at 24x24, 64x64, and 128x128)
+        let river_width_sq = 0.0055_f64;
+
+        for y in 0..n {
+            let ny = (y as f64 / (nf - 1.0)) * 2.0 - 1.0;
+            for x in 0..n {
+                let nx = (x as f64 / (nf - 1.0)) * 2.0 - 1.0;
+                let i = y * n + x;
+                let radial = (nx * nx + ny * ny).sqrt();
+
+                let mut h = 0.45
+                    + 0.20 * (nx * 2.6 + p1).sin() * (ny * 2.3 + p2).cos()
+                    + 0.11 * ((nx + ny) * 4.4 + p2).sin()
+                    + 0.06 * ((nx * 7.5 - ny * 6.2) + p3).cos()
+                    + 0.16 * (radial - 0.58).max(0.0);
+
+                // Primary winding river valley in normalized coordinates
+                let r_along = ny * cos_a - nx * sin_a;
+                let r_across = nx * cos_a + ny * sin_a;
+                let dist_r1 = r_across - ((r_along * 3.1 + p1).sin() * river_bend + river_offset);
+                let mut river = (-(dist_r1 * dist_r1) / river_width_sq).exp();
+
+                if twin_channel {
+                    let dist_r2 = r_along - ((r_across * 2.8 + p2).cos() * 0.18 - river_offset * 0.6);
+                    let trib = 0.88 * (-(dist_r2 * dist_r2) / (river_width_sq * 0.85)).exp();
+                    river = river.max(trib);
+                }
+
+                h = (h - river * 0.36).clamp(0.05, 1.0);
+                let water = (river * 1.18 - (h - 0.28) * 0.42).clamp(0.0, 1.0);
+                let fert = (0.36 + water * 0.50 + 0.16 * (nx * 3.1 - p1).cos()
+                    + self.planet_mineral_shift * 0.30)
+                    .clamp(0.18, 1.0);
+
+                self.elevation[i] = h as f32;
+                self.water[i] = water as f32;
+                self.fertility[i] = fert as f32;
+                self.soil_matter[i] = 2.0 + h * 1.4 + self.env_rng.range_f64(0.0, 0.35);
+                self.strata_matter[i] = 0.0;
+            }
+        }
+    }
+
+    fn create_genome(&mut self, parent: Option<&Genome>) -> Genome {
+        if let Some(p) = parent {
+            let leap = if self.evo_rng.next_f64() < 0.11 { 2.5 } else { 1.0 };
+            let mut m = |val: f64, sigma: f64, lo: f64, hi: f64| -> f64 {
+                (val + self.evo_rng.gauss() * sigma * leap).clamp(lo, hi)
+            };
+            let n0 = m(p.niche[0], 0.11, 0.03, 0.96);
+            let n1 = m(p.niche[1], 0.11, 0.03, 0.96);
+            let n2 = m(p.niche[2], 0.11, 0.03, 0.96);
+            let ns = n0 + n1 + n2;
+            Genome {
+                alpha_sens: m(p.alpha_sens, 0.09, 0.35, 1.85),
+                lambda_rec: m(p.lambda_rec, 0.008, 0.01, 0.14),
+                rho_stick: m(p.rho_stick, 0.08, 0.10, 0.98),
+                g_scar: m(p.g_scar, 0.25, -1.45, 1.65),
+                crowd_pref: m(p.crowd_pref, 0.15, -1.0, 1.0),
+                niche: [n0 / ns, n1 / ns, n2 / ns],
+                arch: [
+                    m(p.arch[0], 0.13, 0.04, 0.98),
+                    m(p.arch[1], 0.13, 0.04, 0.98),
+                    m(p.arch[2], 0.13, 0.04, 0.98),
+                    m(p.arch[3], 0.13, 0.04, 0.98),
+                    m(p.arch[4], 0.13, 0.04, 0.98),
+                    m(p.arch[5], 0.13, 0.04, 0.98),
+                ],
+                gen: p.gen + 1,
+            }
+        } else {
+            let fb = self.planet_mineral_shift;
+            let pb = self.planet_arch_bias;
+            let n0 = (0.50 + self.evo_rng.range_f64(-0.22, 0.22)).clamp(0.08, 0.90);
+            let n1 = (0.18 + self.evo_rng.range_f64(-0.12, 0.18)).clamp(0.05, 0.90);
+            let n2 = (0.32 + self.evo_rng.range_f64(-0.18, 0.22)).clamp(0.08, 0.90);
+            let ns = n0 + n1 + n2;
+            Genome {
+                alpha_sens: self.evo_rng.range_f64(0.60, 1.35),
+                lambda_rec: self.evo_rng.range_f64(0.02, 0.06),
+                rho_stick: self.evo_rng.range_f64(0.40, 0.88),
+                g_scar: (self.evo_rng.range_f64(0.10, 1.10) + fb).clamp(-1.4, 1.6),
+                crowd_pref: self.evo_rng.range_f64(-0.45, 0.45),
+                niche: [n0 / ns, n1 / ns, n2 / ns],
+                arch: [
+                    (self.evo_rng.range_f64(0.20, 0.58) + pb[0] * 0.6).clamp(0.06, 0.96),
+                    (self.evo_rng.range_f64(0.28, 0.70) + pb[1] * 0.6).clamp(0.06, 0.96),
+                    (self.evo_rng.range_f64(0.26, 0.68) + pb[2] * 0.6).clamp(0.06, 0.96),
+                    (self.evo_rng.range_f64(0.18, 0.55) + pb[3] * 0.6).clamp(0.06, 0.96),
+                    (self.evo_rng.range_f64(0.32, 0.76) + pb[4] * 0.6).clamp(0.06, 0.96),
+                    (self.evo_rng.range_f64(0.18, 0.54) + pb[5] * 0.6).clamp(0.06, 0.96),
+                ],
+                gen: 1,
+            }
+        }
+    }
+
+    fn spawn_initial_population(&mut self) {
+        let initial_pop = (self.max_pop / 2).max(44);
+        let n = self.n;
+        let margin = (n / 10).max(2);
+        for _ in 0..initial_pop {
+            let mut x = self.agent_rng.range_usize(margin, n - margin);
+            let mut y = self.agent_rng.range_usize(margin, n - margin);
+            for _ in 0..12 {
+                let i = y * n + x;
+                if self.water[i] < 0.68 && self.fertility[i] > 0.36 {
+                    break;
+                }
+                x = self.agent_rng.range_usize(2, n - 2);
+                y = self.agent_rng.range_usize(2, n - 2);
+            }
+            let dna = self.create_genome(None);
+            let gut = self.l1_rng.range_f64(-0.25, 0.25);
+            let energy = self.agent_rng.range_f64(0.62, 0.92);
+            let id = self.next_agent_id;
+            self.next_agent_id += 1;
+            self.agents.push(Agent {
+                id,
+                x,
+                y,
+                fx: x as f32,
+                fy: y as f32,
+                dna,
+                gut_tone: gut,
+                energy,
+                age: 0,
+                state: 0,
+                hesitate_ticks: 0,
+            });
+        }
+    }
+
+    /// Minimal User Intervention via Markspace BoundaryGuard (P40/P42 atomic).
+    /// tool_id: 1 = 27s curiosity vortex, 2 = micro-spring, 3 = surface breeze.
+    pub fn apply_minimal_intervention(&mut self, tool_id: u32, gx: usize, gy: usize) -> InterventionError {
+        let in_bounds = gx < self.n && gy < self.n;
+        let auth = self.guard.authorize_intervention(
+            self.catastrophe.is_some(),
+            self.pebble_budget,
+            in_bounds,
+            tool_id,
+        );
+        if auth != InterventionError::Ok {
+            return auth; // P42 atomic refusal — zero side effects!
+        }
+
+        let rad: isize = if self.n >= 64 { 3 } else { 1 };
+        match tool_id {
+            1 => {
+                self.vortices.push(Vortex {
+                    x: gx,
+                    y: gy,
+                    ttl: 42,
+                    max_ttl: 42,
+                    strength: 0.60,
+                });
+                self.pebble_budget -= 1;
+            }
+            2 => {
+                for dy in -rad..=rad {
+                    for dx in -rad..=rad {
+                        let nx = gx as isize + dx;
+                        let ny = gy as isize + dy;
+                        if nx < 0 || ny < 0 || nx >= self.n as isize || ny >= self.n as isize {
+                            continue;
+                        }
+                        let dist = ((dx * dx + dy * dy) as f32).sqrt();
+                        if dist <= rad as f32 + 0.5 {
+                            let i = (ny as usize) * self.n + (nx as usize);
+                            let boost = 0.28 * (1.0 - dist / (rad as f32 + 1.0));
+                            self.fertility[i] = (self.fertility[i] + boost).min(1.0);
+                        }
+                    }
+                }
+                self.pebble_budget -= 1;
+            }
+            3 => {
+                for dy in -rad..=rad {
+                    for dx in -rad..=rad {
+                        let nx = gx as isize + dx;
+                        let ny = gy as isize + dy;
+                        if nx < 0 || ny < 0 || nx >= self.n as isize || ny >= self.n as isize {
+                            continue;
+                        }
+                        let i = (ny as usize) * self.n + (nx as usize);
+                        // Weather surface traces only — CANNOT erase L3 internal karma!
+                        self.shared_scar[i] *= 0.72;
+                        self.trails[i] *= 0.80;
+                    }
+                }
+                self.pebble_budget -= 1;
+            }
+            _ => return InterventionError::UnknownTool,
+        }
+        InterventionError::Ok
+    }
+
+    pub fn step_n(&mut self, steps: u32) {
+        for _ in 0..steps {
+            self.step();
+        }
+        self.sync_render_buffers();
+    }
+
+    pub fn fast_forward_years(&mut self, years: u32) {
+        let steps = (years as u64) * 4 * self.ticks_per_season;
+        for _ in 0..steps {
+            self.step();
+        }
+        self.sync_render_buffers();
+    }
+
+    pub fn step(&mut self) {
+        self.tick += 1;
+
+        if self.pebble_budget < self.pebble_max && self.catastrophe.is_none() {
+            self.pebble_recharge_ticks += 1;
+            if self.pebble_recharge_ticks >= 80 {
+                self.pebble_budget += 1;
+                self.pebble_recharge_ticks = 0;
+            }
+        }
+
+        // Update ephemeral 27s vortices
+        let mut vi = self.vortices.len();
+        while vi > 0 {
+            vi -= 1;
+            if self.vortices[vi].ttl <= 1 {
+                let v = self.vortices.swap_remove(vi);
+                let ci = v.y * self.n + v.x;
+                self.trails[ci] = (self.trails[ci] + 0.08).min(1.0);
+            } else {
+                self.vortices[vi].ttl -= 1;
+            }
+        }
+
+        // Layer 1 Macro Planetary OU Wave
+        let year_phase = (self.tick as f64 / ((self.ticks_per_season * 4) as f64)) * core::f64::consts::TAU;
+        let era_wave = ((self.year as f64) * 0.075 + self.planet_mineral_shift * 4.0).sin();
+        self.l1_humidity = ou_step(
+            self.l1_humidity,
+            0.50 + 0.16 * year_phase.sin() + 0.12 * era_wave,
+            0.07,
+            0.045,
+            0.25,
+            &mut self.l1_rng,
+        )
+        .clamp(0.06, 0.96);
+
+        if self.catastrophe.is_some() {
+            self.step_catastrophe();
+        } else if self.collapse_cooldown > 0 {
+            self.collapse_cooldown -= 1;
+        }
+
+        // Rebuild occupancy scratch without allocating
+        self.occ_scratch.fill(0);
+        for ag in &self.agents {
+            self.occ_scratch[ag.y * self.n + ag.x] = self.occ_scratch[ag.y * self.n + ag.x].saturating_add(1);
+        }
+
+        self.step_agents();
+        self.step_morphogenetic_cellular_layer();
+
+        if self.tick % self.ticks_per_season == 0 {
+            self.step_seasonal_layer3_and_evolution();
+        }
+    }
+
+    fn step_agents(&mut self) {
+        let n = self.n;
+        let dirs: [(isize, isize); 5] = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)];
+        let zeit = self.srp.axes;
+        let cat_info = self.catastrophe.as_ref().map(|c| (c.cx as f64, c.cy as f64, c.radius));
+        let in_cat = cat_info.is_some();
+
+        for a_idx in 0..self.agents.len() {
+            let (ax, ay, cur_idx);
+            {
+                let ag = &mut self.agents[a_idx];
+                ag.age = ag.age.saturating_add(1);
+                ax = ag.x;
+                ay = ag.y;
+                cur_idx = ay * n + ax;
+            }
+
+            let local_crowd = self.occ_scratch[cur_idx].saturating_sub(2) as f64;
+            let local_scar = self.shared_scar[cur_idx] as f64;
+            let g_scar = self.agents[a_idx].dna.g_scar;
+            let friction = local_crowd * 0.12 + g_scar.max(0.0) * local_scar * 0.14;
+
+            // L1 hidden somatic state
+            let gut_noise = self.l1_rng.gauss() * 0.08;
+            let (gut_tone, rho_stick, crowd_pref, niche) = {
+                let ag = &mut self.agents[a_idx];
+                ag.gut_tone = (ag.gut_tone * (-ag.dna.lambda_rec).exp()
+                    + ag.dna.alpha_sens * gut_noise
+                    - friction * 0.17)
+                    .clamp(-1.0, 1.0);
+                if ag.hesitate_ticks > 0 {
+                    ag.hesitate_ticks -= 1;
+                    ag.state = 2;
+                    continue;
+                }
+                (ag.gut_tone, ag.dna.rho_stick, ag.dna.crowd_pref, ag.dna.niche)
+            };
+
+            if self.karma_fear[cur_idx] > 0.36
+                && g_scar > 0.20
+                && self.agent_rng.next_f64() < 0.028 * rho_stick
+            {
+                let ag = &mut self.agents[a_idx];
+                ag.hesitate_ticks = 3;
+                ag.state = 2;
+                continue;
+            }
+
+            // pymdp Active Inference Policy Precision: P(u) = softmax(gamma(b_gut) * neg_efe + lnE_L3)
+            let gamma = (1.85 * (0.42 * gut_tone).exp()).clamp(0.75, 4.2);
+            let [w_fert, w_strata, w_trail] = niche;
+            let mut logits = [-1e9f64; 5];
+            let mut max_logit = -1e9f64;
+            let cur_elev = self.elevation[cur_idx] as f64;
+
+            for (d, &(dx, dy)) in dirs.iter().enumerate() {
+                let nx_i = ax as isize + dx;
+                let ny_i = ay as isize + dy;
+                if nx_i < 0 || ny_i < 0 || nx_i >= n as isize || ny_i >= n as isize {
+                    continue;
+                }
+                let nx = nx_i as usize;
+                let ny = ny_i as usize;
+                let ni = ny * n + nx;
+                let alive = self.struct_alive[ni];
+
+                if self.water[ni] > 0.68 && alive == 0 {
+                    logits[d] = -7.0;
+                    if logits[d] > max_logit {
+                        max_logit = logits[d];
+                    }
+                    continue;
+                }
+
+                let cap = if alive != 0 {
+                    2.0 + (self.struct_v[ni] * 2.5 + self.struct_p[ni] * 2.5 + (self.struct_bonds[ni] as f32) * 0.6).round() as f64
+                } else {
+                    2.0
+                };
+                let occ_n = self.occ_scratch[ni] as f64;
+                let crowd_pen = (occ_n - cap).max(0.0) * (1.0 - crowd_pref * 0.42);
+                let social_pull = if occ_n > 0.0 {
+                    crowd_pref * occ_n.min(3.0) * 0.18
+                } else {
+                    0.0
+                };
+
+                let st_bonus = if alive != 0 {
+                    (self.struct_p[ni] as f64) * 0.28
+                        + (self.struct_r[ni] as f64) * rho_stick * 0.45
+                        + if alive == 2 { 0.65 } else { 0.0 }
+                } else {
+                    0.0
+                };
+
+                let c_term = if alive != 0 { (self.struct_c[ni] as f64) * 1.1 } else { 0.0 };
+                let neg_efe = w_fert * (self.fertility[ni] as f64) * 2.2
+                    + w_strata * (self.strata_matter[ni].min(3.0) * 1.15 + (self.shared_scar[ni] as f64) * 1.6)
+                    + w_trail * ((self.trails[ni] as f64) * 1.9 + c_term)
+                    + social_pull
+                    - crowd_pen
+                    - 1.70 * g_scar * (self.shared_scar[ni] as f64)
+                    + st_bonus
+                    - ((self.elevation[ni] as f64) - cur_elev).abs();
+
+                let fear_couple = g_scar.max(0.1);
+                let ln_e = 0.95 * ((self.karma_scent[ni] as f64) - 1.15 * fear_couple * (self.karma_fear[ni] as f64));
+
+                let mut v_pull = 0.0;
+                for v in &self.vortices {
+                    let dist = (v.x.abs_diff(nx) + v.y.abs_diff(ny)) as f64;
+                    if dist <= 6.0 {
+                        v_pull += (v.strength / (1.0 + dist)) * (0.65 + 0.35 * gut_tone);
+                    }
+                }
+                let mut cat_pen = 0.0;
+                if let Some((ccx, ccy, crad)) = cat_info {
+                    let cd = ((nx as f64 - ccx).powi(2) + (ny as f64 - ccy).powi(2)).sqrt();
+                    if cd < crad + 3.0 {
+                        cat_pen = 4.2 * (1.0 - cd / (crad + 3.0)).max(0.0);
+                    }
+                }
+
+                let val = gamma * (neg_efe + v_pull - cat_pen) + ln_e;
+                logits[d] = val;
+                if val > max_logit {
+                    max_logit = val;
+                }
+            }
+
+            let mut sum_exp = 0.0;
+            for d in 0..5 {
+                if logits[d] < -1e8 {
+                    logits[d] = 0.0;
+                } else {
+                    logits[d] = (logits[d] - max_logit).max(-20.0).exp();
+                    sum_exp += logits[d];
+                }
+            }
+            let mut r_pick = self.agent_rng.next_f64() * sum_exp;
+            let mut chosen = 0usize;
+            for d in 0..5 {
+                r_pick -= logits[d];
+                if r_pick <= 0.0 {
+                    chosen = d;
+                    break;
+                }
+            }
+
+            let nx = (ax as isize + dirs[chosen].0) as usize;
+            let ny = (ay as isize + dirs[chosen].1) as usize;
+            let moved = nx != ax || ny != ay;
+            let new_idx = ny * n + nx;
+            if moved {
+                self.occ_scratch[cur_idx] = self.occ_scratch[cur_idx].saturating_sub(1);
+                self.occ_scratch[new_idx] = self.occ_scratch[new_idx].saturating_add(1);
+                let ag = &mut self.agents[a_idx];
+                ag.x = nx;
+                ag.y = ny;
+                ag.fx += (nx as f32 - ag.fx) * 0.35;
+                ag.fy += (ny as f32 - ag.fy) * 0.35;
+            }
+
+            self.trails[new_idx] = (self.trails[new_idx] + 0.045).min(1.0);
+            if self.karma_fear[new_idx] > 0.42 && g_scar > 0.25 {
+                self.shared_scar[new_idx] = (self.shared_scar[new_idx] + 0.014).min(1.0);
+            }
+
+            // Smooth continuous simplex ecological metabolism (zero hardcoded species classes!)
+            let alive = self.struct_alive[new_idx];
+            let cleanliness = (1.0 - (self.shared_scar[new_idx] as f64) * 1.30).max(0.08);
+            let fert = self.fertility[new_idx] as f64;
+            let st_fert = if alive != 0 {
+                (self.struct_m[new_idx] as f64) * 0.056 + (self.struct_p[new_idx] as f64) * 0.028
+            } else {
+                0.0
+            };
+            let fert_harvest = w_fert * (fert * 0.118 + st_fert) * cleanliness;
+
+            let strata_avail = (self.strata_matter[new_idx] * 0.90 + (self.shared_scar[new_idx] as f64) * 0.75).min(1.8);
+            let st_r = if alive != 0 { (self.struct_r[new_idx] as f64) * 0.044 } else { 0.0 };
+            let strata_harvest = w_strata * (strata_avail * 0.095 + fert * 0.032 + st_r);
+
+            let st_c = if alive != 0 {
+                (self.struct_c[new_idx] as f64) * 0.055 + if alive == 2 { 0.042 } else { 0.0 }
+            } else {
+                0.0
+            };
+            let trail_harvest = w_trail
+                * (fert * 0.048
+                    + (self.trails[new_idx] as f64) * 0.082
+                    + if moved { 0.034 } else { 0.0 }
+                    + st_c);
+
+            let st_e_draw = if alive != 0 {
+                let avail = self.struct_energy[new_idx] as f64;
+                if avail > 0.08 {
+                    self.struct_energy[new_idx] = (avail - 0.012).max(0.0) as f32;
+                }
+                (avail * 0.045).min(0.028)
+            } else {
+                0.0
+            };
+
+            let crowd_cost = (self.occ_scratch[new_idx].saturating_sub(2) as f64) * 0.012;
+            let cost = 0.031 + friction * 0.014 + crowd_cost + self.l1_miasma * 0.009;
+
+            let new_energy = {
+                let ag = &mut self.agents[a_idx];
+                ag.energy = (ag.energy + fert_harvest + strata_harvest + trail_harvest + st_e_draw - cost).clamp(0.0, 1.45);
+                ag.state = if in_cat { 3 } else { 0 };
+                ag.energy
+            };
+
+            let build_chance = (0.030 + (new_energy - 0.50).max(0.0) * 0.08) * (1.0 + (zeit[0] as f64) * 0.18);
+            if !in_cat
+                && new_energy > 0.50
+                && self.water[new_idx] < 0.68
+                && self.agent_rng.next_f64() < build_chance
+            {
+                let (arch, g_sc, gen_id, gt) = {
+                    let ag = &self.agents[a_idx];
+                    (ag.dna.arch, ag.dna.g_scar, ag.dna.gen, ag.gut_tone)
+                };
+                if self.deposit_conserved_morphogenesis(new_idx, arch, g_sc, gen_id, gt, zeit) {
+                    let ag = &mut self.agents[a_idx];
+                    ag.energy -= 0.13;
+                    ag.state = 1;
+                    self.season_build_count = self.season_build_count.saturating_add(1);
+                }
+            }
+        }
+    }
+
+    /// P42 Atomic Check-Before-Mutate Conserved Matter Deposition (exact f64 conservation).
+    fn deposit_conserved_morphogenesis(
+        &mut self,
+        ci: usize,
+        g: [f64; 6],
+        g_scar: f64,
+        gen_id: u32,
+        gut_tone: f64,
+        zeit: [f32; SRP_D],
+    ) -> bool {
+        let need_mass = 0.24_f64;
+        let from_strata = self.strata_matter[ci].min(need_mass * 0.70);
+        let rem = need_mass - from_strata;
+        let from_soil = (self.soil_matter[ci] - 0.15).max(0.0).min(rem);
+        let drawn = from_strata + from_soil;
+        if drawn < 0.05 {
+            return false; // P42 atomic refusal BEFORE mutating any reservoir!
+        }
+
+        self.strata_matter[ci] -= from_strata;
+        self.soil_matter[ci] -= from_soil;
+
+        let pb = self.planet_arch_bias;
+        let relic = if from_strata > 0.01 { 0.30 } else { 0.0 };
+        let mut v = (g[0] * (1.0 - relic) + (self.strata_trait_v[ci] as f64) * relic + (zeit[0] as f64) * 0.14 + pb[0] * 0.35).clamp(0.04, 0.98);
+        let mut p = (g[1] + (zeit[1] as f64) * 0.14 + gut_tone * 0.10 + pb[1] * 0.35).clamp(0.04, 0.98);
+        let mut m = (g[2] + (zeit[2] as f64) * 0.14 + (self.fertility[ci] as f64) * 0.14 + pb[2] * 0.35).clamp(0.04, 0.98);
+        let mut r = (g[3] * (1.0 - relic) + (self.strata_trait_r[ci] as f64) * relic + (zeit[3] as f64) * 0.14 + (self.karma_fear[ci] as f64) * 0.10 + pb[3] * 0.35).clamp(0.04, 0.98);
+        let mut c = (g[4] + (zeit[4] as f64) * 0.14 + (self.trails[ci] as f64) * 0.22 + pb[4] * 0.35).clamp(0.04, 0.98);
+        let mut b = (g[5] + (zeit[5] as f64) * 0.12 + v * 0.16 - p * 0.12 + pb[5] * 0.30).clamp(0.04, 0.98);
+
+        let sum = v + p + m + r + c + b;
+        if sum > 3.15 {
+            let s = 3.15 / sum;
+            v *= s; p *= s; m *= s; r *= s; c *= s; b *= s;
+        }
+
+        if self.struct_alive[ci] == 0 {
+            self.struct_alive[ci] = 1;
+            self.struct_mass[ci] = drawn;
+            self.struct_energy[ci] = 0.55;
+            self.struct_v[ci] = v as f32;
+            self.struct_p[ci] = p as f32;
+            self.struct_m[ci] = m as f32;
+            self.struct_r[ci] = r as f32;
+            self.struct_c[ci] = c as f32;
+            self.struct_b[ci] = b as f32;
+            self.struct_g_scar[ci] = g_scar as f32;
+            self.struct_bonds[ci] = 0;
+            self.struct_bond_mask[ci] = 0;
+            self.struct_gen[ci] = gen_id;
+        } else {
+            let ex_m = self.struct_mass[ci];
+            let w = (drawn / (ex_m + drawn)) as f32;
+            let iw = 1.0 - w;
+            self.struct_v[ci] = (self.struct_v[ci] * iw + (v as f32) * w).clamp(0.04, 0.98);
+            self.struct_p[ci] = (self.struct_p[ci] * iw + (p as f32) * w).clamp(0.04, 0.98);
+            self.struct_m[ci] = (self.struct_m[ci] * iw + (m as f32) * w).clamp(0.04, 0.98);
+            self.struct_r[ci] = (self.struct_r[ci] * iw + (r as f32) * w).clamp(0.04, 0.98);
+            self.struct_c[ci] = (self.struct_c[ci] * iw + (c as f32) * w).clamp(0.04, 0.98);
+            self.struct_b[ci] = (self.struct_b[ci] * iw + (b as f32) * w).clamp(0.04, 0.98);
+            self.struct_mass[ci] = ex_m + drawn;
+            self.struct_energy[ci] = (self.struct_energy[ci] + 0.32).min(1.6);
+            self.struct_g_scar[ci] = self.struct_g_scar[ci] * iw + (g_scar as f32) * w;
+            self.struct_gen[ci] = self.struct_gen[ci].max(gen_id);
+        }
+        true
+    }
+
+    fn step_morphogenetic_cellular_layer(&mut self) {
+        let n = self.n;
+        let n_dirs: [(isize, isize, u8, u8); 4] = [(1, 0, 1, 2), (-1, 0, 2, 1), (0, 1, 4, 8), (0, -1, 8, 4)];
+        let hum_shift = (self.l1_humidity as f32 - 0.5) * 0.16;
+        let in_cat = self.catastrophe.is_some();
+
+        let mut total_stress = 0.0f64;
+        let mut struct_count = 0usize;
+        let mut hottest_cell = 0usize;
+        let mut hottest_val = 0.0f64;
+
+        for y in 0..n {
+            for x in 0..n {
+                let i = y * n + x;
+                let alive = self.struct_alive[i];
+
+                let trail_pres = if alive != 0 {
+                    0.9962 + self.struct_c[i] * 0.0026 + self.struct_r[i] * 0.0007
+                } else {
+                    0.990
+                };
+                self.trails[i] *= trail_pres;
+
+                let scar_dec = if alive != 0 {
+                    0.9935 + self.struct_r[i] * 0.0028
+                } else {
+                    0.992
+                };
+                self.shared_scar[i] *= scar_dec;
+
+                let base_fert = (0.26 + self.water[i] * 0.60 + hum_shift).min(1.0);
+                self.fertility[i] += (base_fert - self.fertility[i]) * 0.014;
+
+                if alive == 0 {
+                    continue;
+                }
+                struct_count += 1;
+
+                let sv = self.struct_v[i];
+                let sp = self.struct_p[i];
+                let sm = self.struct_m[i];
+                let sr = self.struct_r[i];
+                let sc = self.struct_c[i];
+                let sb = self.struct_b[i];
+
+                let mut bonds = 0u8;
+                let mut mask = 0u8;
+                let mut land_anchor = alive != 2;
+
+                for &(dx, dy, bit, _) in &n_dirs {
+                    let nx_i = x as isize + dx;
+                    let ny_i = y as isize + dy;
+                    if nx_i < 0 || ny_i < 0 || nx_i >= n as isize || ny_i >= n as isize {
+                        continue;
+                    }
+                    let ni = (ny_i as usize) * n + (nx_i as usize);
+                    let nb_alive = self.struct_alive[ni];
+                    if nb_alive != 0 {
+                        let compat = 1.0 - (sv - self.struct_v[ni]).abs() * 0.35 - (sr - self.struct_r[ni]).abs() * 0.35;
+                        if (sc + self.struct_c[ni]) * 0.5 + compat * 0.25 > 0.52 {
+                            bonds += 1;
+                            mask |= bit;
+                            if nb_alive != 2 {
+                                land_anchor = true;
+                            }
+
+                            // Vascular energy piping
+                            let e_diff = (self.struct_energy[i] - self.struct_energy[ni])
+                                * (0.04 + 0.08 * sc.min(self.struct_c[ni]));
+                            if e_diff.abs() > 0.001 {
+                                self.struct_energy[i] -= e_diff;
+                                self.struct_energy[ni] += e_diff;
+                            }
+
+                            // Flow-Lenia gentle parameter diffusion across bonded neighbors
+                            let dw = 0.006 * sc;
+                            self.struct_v[ni] += (sv - self.struct_v[ni]) * dw;
+                            self.struct_p[ni] += (sp - self.struct_p[ni]) * dw;
+                            self.struct_r[ni] += (sr - self.struct_r[ni]) * dw;
+                            self.struct_c[ni] += (sc - self.struct_c[ni]) * dw;
+                        }
+                    }
+                }
+                self.struct_bonds[i] = bonds;
+                self.struct_bond_mask[i] = mask;
+
+                // Structure autonomous metabolism
+                if sm > 0.35 {
+                    let harvest_e = sm * self.fertility[i] * 0.032;
+                    self.struct_energy[i] = (self.struct_energy[i] + harvest_e).min(1.6);
+                    if sm > 0.50 {
+                        let emit = (sm - 0.46) * 0.0085;
+                        self.shared_scar[i] = (self.shared_scar[i] + emit).min(1.0);
+                        self.fertility[i] = (self.fertility[i] - emit * 0.65).max(0.05);
+                    }
+                }
+
+                // Biomaker-CA cellular budding & cantilevered river bridging (100% mass-conserving!)
+                if !in_cat
+                    && self.struct_energy[i] > 0.46
+                    && self.struct_mass[i] > 0.34
+                    && (sc > 0.42 || sv > 0.50)
+                    && self.env_rng.next_f64() < 0.042 * (0.4 + sc as f64)
+                {
+                    let mut dir_idx = self.env_rng.range_usize(0, 4);
+                    if sc > 0.48 && land_anchor {
+                        for (d, &(dx, dy, _, _)) in n_dirs.iter().enumerate() {
+                            let cx = x as isize + dx;
+                            let cy = y as isize + dy;
+                            if cx >= 0 && cy >= 0 && cx < n as isize && cy < n as isize {
+                                let ci = (cy as usize) * n + (cx as usize);
+                                if self.water[ci] > 0.68 && self.struct_alive[ci] == 0 {
+                                    dir_idx = d;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    let (dx, dy, _, opp_bit) = n_dirs[dir_idx];
+                    let tx_i = x as isize + dx;
+                    let ty_i = y as isize + dy;
+                    if tx_i >= 0 && ty_i >= 0 && tx_i < n as isize && ty_i < n as isize {
+                        let ti = (ty_i as usize) * n + (tx_i as usize);
+                        let is_water = self.water[ti] > 0.68;
+                        let can_bridge = is_water && sc > 0.44 && land_anchor;
+                        if self.struct_alive[ti] == 0 && (!is_water || can_bridge) {
+                            let bud_mass = (self.struct_mass[i] * 0.42).min(0.22);
+                            self.struct_mass[i] -= bud_mass;
+                            self.struct_energy[i] *= 0.62;
+                            self.struct_alive[ti] = if can_bridge { 2 } else { 1 };
+                            self.struct_mass[ti] = bud_mass;
+                            self.struct_energy[ti] = 0.42;
+                            let bv = (sv + (self.evo_rng.gauss() * 0.05) as f32 - if can_bridge { 0.25 } else { 0.0 }).clamp(0.04, 0.98);
+                            let bp = (sp + (self.evo_rng.gauss() * 0.05) as f32 + if can_bridge { 0.18 } else { 0.0 }).clamp(0.04, 0.98);
+                            let bm = (sm + (self.evo_rng.gauss() * 0.05) as f32 - if can_bridge { 0.22 } else { 0.0 }).clamp(0.04, 0.98);
+                            let br = (sr + (self.evo_rng.gauss() * 0.05) as f32).clamp(0.04, 0.98);
+                            let bc = (sc + (self.evo_rng.gauss() * 0.05) as f32 + if can_bridge { 0.18 } else { 0.0 }).clamp(0.04, 0.98);
+                            let bb = (sb + (self.evo_rng.gauss() * 0.05) as f32).clamp(0.04, 0.98);
+                            self.struct_v[ti] = bv;
+                            self.struct_p[ti] = bp;
+                            self.struct_m[ti] = bm;
+                            self.struct_r[ti] = br;
+                            self.struct_c[ti] = bc;
+                            self.struct_b[ti] = bb;
+                            self.struct_g_scar[ti] = self.struct_g_scar[i];
+                            self.struct_bonds[ti] = 1;
+                            self.struct_bond_mask[ti] = opp_bit;
+                            self.struct_gen[ti] = self.struct_gen[i];
+                            self.season_build_count = self.season_build_count.saturating_add(1);
+                        }
+                    }
+                }
+
+                // Weathering with strict mass conservation
+                let buttress = 1.0 - ((bonds as f64) * 0.14).min(0.45);
+                let unanchored_pen = if alive == 2 && !land_anchor { 4.5 } else { 1.0 };
+                let occ_factor = if self.occ_scratch[i] > 0 { 0.55 } else { 1.10 };
+                let mass_drain = (0.0011 + (sb as f64) * 0.0010 + (sv as f64) * 0.0008)
+                    * buttress
+                    * (1.0 - (sr as f64) * 0.42)
+                    * unanchored_pen
+                    * occ_factor;
+                let lost = self.struct_mass[i].min(mass_drain);
+                self.struct_mass[i] -= lost;
+                self.strata_matter[i] += lost * 0.65;
+                self.soil_matter[i] += lost * 0.35;
+                self.struct_energy[i] = (self.struct_energy[i] - 0.004).max(0.0);
+
+                let local_stress = (sb as f64) * 0.45
+                    + (sv as f64) * 0.26 * buttress
+                    + (self.shared_scar[i] as f64) * 0.52
+                    + if self.occ_scratch[i] > 3 { 0.26 } else { 0.0 };
+                total_stress += local_stress;
+                if local_stress > hottest_val {
+                    hottest_val = local_stress;
+                    hottest_cell = i;
+                }
+
+                if self.struct_mass[i] <= 0.06 {
+                    self.strata_matter[i] += self.struct_mass[i];
+                    self.struct_mass[i] = 0.0;
+                    self.strata_trait_r[i] = self.strata_trait_r[i] * 0.5 + sr * 0.5;
+                    self.strata_trait_v[i] = self.strata_trait_v[i] * 0.5 + sv * 0.5;
+                    self.shared_scar[i] = (self.shared_scar[i] + 0.10).min(1.0);
+                    self.struct_alive[i] = 0;
+                    self.struct_bonds[i] = 0;
+                    self.struct_bond_mask[i] = 0;
+                }
+            }
+        }
+
+        let min_structs = (self.cells / 24).max(24);
+        let mean_stress = if struct_count > 0 {
+            total_stress / (struct_count.max(min_structs) as f64)
+        } else {
+            0.08
+        };
+        let density_factor = ((struct_count as f64) / ((self.cells as f64) * 0.45)).min(1.0);
+        let target_tension = (0.14 + mean_stress * 0.52 + density_factor * 0.36).min(0.98);
+        self.l1_tension = ou_step(self.l1_tension, target_tension, 0.018, 0.036, 0.18, &mut self.l1_rng).clamp(0.05, 1.0);
+        self.l1_miasma = ou_step(
+            self.l1_miasma,
+            mean_stress * 0.32 + if self.l1_humidity > 0.72 { 0.16 } else { 0.02 },
+            0.035,
+            0.024,
+            0.18,
+            &mut self.l1_rng,
+        )
+        .clamp(0.02, 1.0);
+
+        if self.catastrophe.is_none() && self.collapse_cooldown == 0 && struct_count >= min_structs {
+            if self.l1_tension > 0.80 || (self.l1_miasma > 0.64 && self.l1_rng.next_f64() < 0.02) {
+                self.trigger_sovereign_collapse(hottest_cell % n, hottest_cell / n);
+            }
+        }
+    }
+
+    fn trigger_sovereign_collapse(&mut self, cx: usize, cy: usize) {
+        self.collapse_count = self.collapse_count.saturating_add(1);
+        let roll = self.l1_rng.next_f64();
+        let kind = if self.l1_miasma > 0.50 || roll < 0.33 {
+            2 // miasma
+        } else if roll < 0.66 {
+            3 // fire
+        } else if roll < 0.84 {
+            1 // cascade
+        } else {
+            4 // subsidence
+        };
+        let scale_r = (self.n as f64) * 0.14 + self.l1_rng.range_f64(0.02, 0.08) * (self.n as f64);
+        self.catastrophe = Some(Catastrophe {
+            kind,
+            cx,
+            cy,
+            radius: scale_r.max(3.8),
+            ticks_left: 34,
+            total_ticks: 34,
+        });
+        self.collapse_cooldown = (36 * self.ticks_per_season) as u32;
+
+        // SRP v6.0 Strict OOV Isolation: SKIP_STATE = true (0-bit contamination!)
+        let ep = (self.year as u64) * 4 + (self.season as u64);
+        self.srp.record_event(ep, usize::MAX, true);
+    }
+
+    fn step_catastrophe(&mut self) {
+        let (cx, cy, radius, ticks_left, total_ticks) = match self.catastrophe.as_mut() {
+            Some(c) => {
+                c.ticks_left = c.ticks_left.saturating_sub(1);
+                (c.cx, c.cy, c.radius, c.ticks_left, c.total_ticks)
+            }
+            None => return,
+        };
+
+        if ticks_left % 6 == 0 {
+            let n = self.n;
+            let wave_r = radius * (1.0 - (ticks_left as f64) / (total_ticks as f64)) + 1.2;
+            let r_ceil = wave_r.ceil() as isize;
+            let y0 = (cy as isize - r_ceil).max(0) as usize;
+            let y1 = (cy as isize + r_ceil).min(n as isize - 1) as usize;
+            let x0 = (cx as isize - r_ceil).max(0) as usize;
+            let x1 = (cx as isize + r_ceil).min(n as isize - 1) as usize;
+
+            for y in y0..=y1 {
+                for x in x0..=x1 {
+                    let d = (((x as f64 - cx as f64).powi(2)) + ((y as f64 - cy as f64).powi(2))).sqrt();
+                    if d > wave_r {
+                        continue;
+                    }
+                    let i = y * n + x;
+                    let intensity = (1.0 - d / (radius + 1.2)).max(0.0);
+                    self.shared_scar[i] = (self.shared_scar[i] + (intensity as f32) * 0.28).min(1.0);
+                    if self.struct_alive[i] != 0 {
+                        let shatter = intensity * (0.20 + (self.struct_b[i] as f64) * 0.42 - (self.struct_r[i] as f64) * 0.16);
+                        let drop_m = self.struct_mass[i].min(shatter.max(0.04));
+                        self.struct_mass[i] -= drop_m;
+                        self.strata_matter[i] += drop_m;
+                        self.strata_trait_r[i] = self.strata_trait_r[i] * 0.5 + self.struct_r[i] * 0.5;
+                        self.strata_trait_v[i] = self.strata_trait_v[i] * 0.5 + self.struct_v[i] * 0.5;
+                        if self.struct_mass[i] <= 0.08 {
+                            self.strata_matter[i] += self.struct_mass[i];
+                            self.struct_mass[i] = 0.0;
+                            self.struct_alive[i] = 0;
+                            self.struct_bonds[i] = 0;
+                            self.struct_bond_mask[i] = 0;
+                        }
+                    }
+                }
+            }
+        }
+
+        if ticks_left == 0 {
+            // Structural Relief (Riverbed Theory): halve rigid L3 karma & macro tension!
+            for i in 0..self.cells {
+                self.karma_fear[i] *= 0.55;
+                self.karma_scent[i] *= 0.50;
+            }
+            self.l1_tension = (self.l1_tension * 0.45).max(0.20);
+            self.l1_miasma = (self.l1_miasma * 0.50).max(0.06);
+            self.catastrophe = None;
+        }
+    }
+
+    fn step_seasonal_layer3_and_evolution(&mut self) {
+        self.season += 1;
+        if self.season > 4 {
+            self.season = 1;
+            self.year += 1;
+        }
+
+        // Layer 3 Low-Frequency Karma Update (3-layer safety brakes)
+        let decay_k = 0.5_f32.powf(1.0 / 8.0);
+        let l1_mod = (1.0 - 0.35 * (self.l1_tension - 0.5)) as f32;
+        let miasma_mod = (1.0 + 0.30 * self.l1_miasma) as f32;
+
+        let mut scar_sum = 0.0f64;
+        let mut trail_sum = 0.0f64;
+
+        for i in 0..self.cells {
+            scar_sum += self.shared_scar[i] as f64;
+            trail_sum += self.trails[i] as f64;
+            let st_scent = if self.struct_alive[i] != 0 {
+                self.struct_p[i] * 0.08 + self.struct_r[i] * 0.10 + (self.struct_bonds[i] as f32) * 0.025
+            } else {
+                0.0
+            };
+            let mut d_scent = (self.trails[i] * 0.16 + st_scent - self.shared_scar[i] * 0.12) * l1_mod;
+            let mut d_fear = (self.shared_scar[i] * 0.24
+                + if self.occ_scratch[i] > 3 { 0.09 } else { 0.0 }
+                - self.fertility[i] * 0.04)
+                * miasma_mod;
+            d_scent = d_scent.clamp(-0.18, 0.18);
+            d_fear = d_fear.clamp(-0.18, 0.18);
+            self.karma_scent[i] = (self.karma_scent[i] * decay_k + d_scent).clamp(0.0, 1.0);
+            self.karma_fear[i] = (self.karma_fear[i] * decay_k + d_fear).clamp(0.0, 1.0);
+        }
+
+        self.guard.record_seasonal_activity(self.season_build_count, self.catastrophe.is_some());
+        self.season_build_count = 0;
+
+        // SRP v6.0 Epoch-Canonical Fixed-Point DeltaNet Evaluation
+        let ep = (self.year as u64) * 4 + (self.season as u64);
+        let q = (if self.l1_humidity > 0.60 { 1 } else { 0 })
+            + (if scar_sum / (self.cells as f64) > 0.10 { 2 } else { 0 })
+            + (if trail_sum / (self.cells as f64) > 0.11 { 4 } else { 0 })
+            + (if self.l1_tension > 0.52 { 8 } else { 0 });
+        self.srp.record_event(ep, q & 15, false);
+        self.srp.evaluate(ep);
+
+        // Generational Evolution (strict population cap max_pop)
+        self.agents.sort_by(|a, b| b.energy.total_cmp(&a.energy));
+        let mut survivors = Vec::with_capacity(self.max_pop);
+        let total_before = self.agents.len();
+        for (i, ag) in self.agents.drain(..).enumerate() {
+            let old_pen = if ag.age > 720 { ((ag.age - 720) as f64) * 0.0008 } else { 0.0 };
+            let rem = total_before - i - 1;
+            if (ag.energy <= 0.10 || self.evo_rng.next_f64() < old_pen) && (survivors.len() + rem >= self.min_pop) {
+                continue;
+            }
+            survivors.push(ag);
+        }
+
+        let mut slots = self.max_pop.saturating_sub(survivors.len());
+        let mut babies = Vec::with_capacity(slots);
+        for ag in &mut survivors {
+            if slots == 0 {
+                break;
+            }
+            if ag.energy > 0.90 && self.evo_rng.next_f64() < 0.46 {
+                ag.energy *= 0.56;
+                let parent_dna = ag.dna.clone();
+                let child_dna = self.create_genome(Some(&parent_dna));
+                let gut = self.l1_rng.range_f64(-0.2, 0.2);
+                let id = self.next_agent_id;
+                self.next_agent_id += 1;
+                babies.push(Agent {
+                    id,
+                    x: ag.x,
+                    y: ag.y,
+                    fx: ag.x as f32,
+                    fy: ag.y as f32,
+                    dna: child_dna,
+                    gut_tone: gut,
+                    energy: 0.58,
+                    age: 0,
+                    state: 0,
+                    hesitate_ticks: 0,
+                });
+                slots -= 1;
+            }
+        }
+        survivors.extend(babies);
+
+        while survivors.len() < self.min_pop {
+            let parent_opt = if !survivors.is_empty() {
+                let pick = self.evo_rng.range_usize(0, survivors.len());
+                Some(survivors[pick].dna.clone())
+            } else {
+                None
+            };
+            let dna = self.create_genome(parent_opt.as_ref());
+            let rx = self.evo_rng.range_usize(2, self.n - 2);
+            let ry = self.evo_rng.range_usize(2, self.n - 2);
+            let id = self.next_agent_id;
+            self.next_agent_id += 1;
+            survivors.push(Agent {
+                id,
+                x: rx,
+                y: ry,
+                fx: rx as f32,
+                fy: ry as f32,
+                dna,
+                gut_tone: 0.0,
+                energy: 0.62,
+                age: 0,
+                state: 0,
+                hesitate_ticks: 0,
+            });
+        }
+        self.agents = survivors;
+
+        self.matter_error = (self.compute_total_matter() - self.initial_total_matter).abs();
+        if self.season == 1 {
+            self.update_asal_telemetry();
+        }
+    }
+
+    pub fn compute_embedding(&self) -> [f64; EMBED_DIM] {
+        let mut v = [0.0f64; EMBED_DIM];
+        let mut sc = 0usize;
+        let mut bonds = 0usize;
+        let mut bridges = 0usize;
+        let (mut vs, mut ps, mut ms, mut rs, mut cs, mut bs) = (0.0, 0.0, 0.0, 0.0, 0.0, 0.0);
+        let (mut vsq, mut rsq, mut csq) = (0.0, 0.0, 0.0);
+        let (mut scar_s, mut strata_s, mut kf_s, mut ks_s) = (0.0, 0.0, 0.0, 0.0);
+        let mut q = [0.0f64; 4];
+
+        for y in 0..self.n {
+            for x in 0..self.n {
+                let i = y * self.n + x;
+                scar_s += self.shared_scar[i] as f64;
+                strata_s += self.strata_matter[i];
+                kf_s += self.karma_fear[i] as f64;
+                ks_s += self.karma_scent[i] as f64;
+                let a = self.struct_alive[i];
+                if a != 0 {
+                    sc += 1;
+                    bonds += self.struct_bonds[i] as usize;
+                    if a == 2 { bridges += 1; }
+                    let sv = self.struct_v[i] as f64;
+                    let sr = self.struct_r[i] as f64;
+                    let scv = self.struct_c[i] as f64;
+                    vs += sv; ps += self.struct_p[i] as f64; ms += self.struct_m[i] as f64;
+                    rs += sr; cs += scv; bs += self.struct_b[i] as f64;
+                    vsq += sv * sv; rsq += sr * sr; csq += scv * scv;
+                    let qi = (if y < self.n / 2 { 0 } else { 2 }) + (if x < self.n / 2 { 0 } else { 1 });
+                    q[qi] += 1.0;
+                }
+            }
+        }
+        let d = (sc.max(1)) as f64;
+        let (mut gs, mut gsq, mut n0, mut n1, mut n2) = (0.0, 0.0, 0.0, 0.0, 0.0);
+        for ag in &self.agents {
+            gs += ag.dna.g_scar;
+            gsq += ag.dna.g_scar * ag.dna.g_scar;
+            n0 += ag.dna.niche[0];
+            n1 += ag.dna.niche[1];
+            n2 += ag.dna.niche[2];
+        }
+        let na = (self.agents.len().max(1)) as f64;
+        let gm = gs / na;
+        let cf = self.cells as f64;
+
+        v[0] = vs / d; v[1] = ps / d; v[2] = ms / d; v[3] = rs / d; v[4] = cs / d; v[5] = bs / d;
+        v[6] = (vsq / d - v[0] * v[0]).max(0.0).sqrt() * 2.0;
+        v[7] = (rsq / d - v[3] * v[3]).max(0.0).sqrt() * 2.0;
+        v[8] = (csq / d - v[4] * v[4]).max(0.0).sqrt() * 2.0;
+        v[9] = (sc as f64) / cf;
+        v[10] = ((bonds as f64) * 0.5) / (d * 2.0);
+        v[11] = ((bridges as f64) / ((self.n as f64) * 0.5)).min(1.0);
+        v[12] = (scar_s / cf) * 3.0;
+        v[13] = (strata_s / (cf * 1.2)).min(1.0);
+        v[14] = (kf_s / cf) * 2.0;
+        v[15] = (ks_s / cf) * 2.0;
+        v[16] = n0 / na; v[17] = n1 / na; v[18] = n2 / na;
+        v[19] = (gsq / na - gm * gm).max(0.0).sqrt();
+        v[20] = q[0] / d; v[21] = q[1] / d; v[22] = q[2] / d; v[23] = q[3] / d;
+
+        let mut norm = 0.0;
+        for x in &v { norm += x * x; }
+        let norm = norm.sqrt().max(1e-12);
+        for x in &mut v { *x /= norm; }
+        v
+    }
+
+    fn update_asal_telemetry(&mut self) {
+        if self.year % 4 == 0 || self.asal_embeddings.is_empty() {
+            let emb = self.compute_embedding();
+            if !self.asal_embeddings.is_empty() {
+                let mut max_sim = -1.0f64;
+                for prev in &self.asal_embeddings {
+                    let mut s = 0.0;
+                    for i in 0..EMBED_DIM { s += emb[i] * prev[i]; }
+                    if s > max_sim { max_sim = s; }
+                }
+                let nov = (1.0 - max_sim).max(0.0);
+                self.live_oe = if self.asal_embeddings.len() == 1 {
+                    nov
+                } else {
+                    self.live_oe * 0.82 + nov * 0.18
+                };
+            }
+            if self.asal_embeddings.len() >= 60 {
+                self.asal_embeddings.remove(0);
+            }
+            self.asal_embeddings.push(emb);
+        }
+    }
+
+    pub fn inspect_tile(&mut self, x: usize, y: usize) {
+        if x >= self.n || y >= self.n {
+            self.inspect_packed.fill(0.0);
+            return;
+        }
+        let i = y * self.n + x;
+        self.inspect_packed = [
+            x as f64,
+            y as f64,
+            self.soil_matter[i],
+            self.strata_matter[i],
+            self.trails[i] as f64,
+            self.shared_scar[i] as f64,
+            self.karma_scent[i] as f64,
+            self.karma_fear[i] as f64,
+            self.struct_alive[i] as f64,
+            self.struct_mass[i],
+            self.struct_v[i] as f64,
+            self.struct_p[i] as f64,
+            self.struct_m[i] as f64,
+            self.struct_r[i] as f64,
+            self.struct_c[i] as f64,
+            self.struct_b[i] as f64,
+        ];
+    }
+
+    /// Packs SoA state into zero-copy GPU-ready linear buffers for WebGL2 / Unity / Unreal.
+    pub fn sync_render_buffers(&mut self) {
+        let mut struct_count = 0usize;
+        let mut bond_sum = 0usize;
+        let mut bridge_count = 0usize;
+        let mut max_strata = 0.0f64;
+
+        for i in 0..self.cells {
+            let t_off = i * TILE_STRIDE;
+            self.tile_packed[t_off] = self.elevation[i];
+            self.tile_packed[t_off + 1] = self.water[i];
+            self.tile_packed[t_off + 2] = self.fertility[i];
+            self.tile_packed[t_off + 3] = self.trails[i];
+            self.tile_packed[t_off + 4] = self.shared_scar[i];
+            self.tile_packed[t_off + 5] = self.strata_matter[i] as f32;
+            self.tile_packed[t_off + 6] = self.karma_scent[i];
+            self.tile_packed[t_off + 7] = self.karma_fear[i];
+
+            if self.strata_matter[i] > max_strata {
+                max_strata = self.strata_matter[i];
+            }
+
+            let s_off = i * STRUCT_STRIDE;
+            let alive = self.struct_alive[i];
+            if alive != 0 {
+                struct_count += 1;
+                bond_sum += self.struct_bonds[i] as usize;
+                if alive == 2 {
+                    bridge_count += 1;
+                }
+                self.struct_packed[s_off] = self.struct_mass[i] as f32;
+                self.struct_packed[s_off + 1] = self.struct_v[i];
+                self.struct_packed[s_off + 2] = self.struct_p[i];
+                self.struct_packed[s_off + 3] = self.struct_m[i];
+                self.struct_packed[s_off + 4] = self.struct_r[i];
+                self.struct_packed[s_off + 5] = self.struct_c[i];
+                self.struct_packed[s_off + 6] = self.struct_b[i];
+                self.struct_packed[s_off + 7] = self.struct_energy[i];
+                self.struct_packed[s_off + 8] = self.struct_g_scar[i];
+                self.struct_packed[s_off + 9] = self.struct_bonds[i] as f32;
+                self.struct_packed[s_off + 10] = self.struct_bond_mask[i] as f32;
+                self.struct_packed[s_off + 11] = if alive == 2 { 1.0 } else { 0.0 };
+            } else {
+                self.struct_packed[s_off] = 0.0;
+            }
+        }
+
+        let mut g_sum = 0.0f64;
+        let mut g_sq = 0.0f64;
+        let mut pos_c = 0u32;
+        let mut mid_c = 0u32;
+        let mut neg_c = 0u32;
+
+        for (idx, ag) in self.agents.iter().enumerate() {
+            let a_off = idx * AGENT_STRIDE;
+            if a_off + AGENT_STRIDE <= self.agent_packed.len() {
+                self.agent_packed[a_off] = ag.fx;
+                self.agent_packed[a_off + 1] = ag.fy;
+                self.agent_packed[a_off + 2] = ag.dna.g_scar as f32;
+                self.agent_packed[a_off + 3] = ag.state as f32;
+            }
+            let g = ag.dna.g_scar;
+            g_sum += g;
+            g_sq += g * g;
+            if g > 0.30 { pos_c += 1; } else if g < -0.10 { neg_c += 1; } else { mid_c += 1; }
+        }
+        let na = (self.agents.len().max(1)) as f64;
+        let g_mean = g_sum / na;
+        let g_std = (g_sq / na - g_mean * g_mean).max(0.0).sqrt();
+
+        let (cat_active, cat_kind, cat_cx, cat_cy, cat_rad, cat_prog) = match &self.catastrophe {
+            Some(c) => (
+                1.0,
+                c.kind as f64,
+                c.cx as f64,
+                c.cy as f64,
+                c.radius,
+                1.0 - (c.ticks_left as f64) / (c.total_ticks as f64),
+            ),
+            None => (0.0, 0.0, 0.0, 0.0, 0.0, 0.0),
+        };
+
+        self.telemetry_packed = [
+            self.year as f64,
+            self.season as f64,
+            self.agents.len() as f64,
+            struct_count as f64,
+            (bond_sum / 2) as f64,
+            bridge_count as f64,
+            self.collapse_count as f64,
+            self.srp.oov_count as f64,
+            self.matter_error,
+            self.live_oe,
+            g_mean,
+            g_std,
+            pos_c as f64,
+            mid_c as f64,
+            neg_c as f64,
+            self.pebble_budget as f64,
+            cat_active,
+            cat_kind,
+            cat_cx,
+            cat_cy,
+            cat_rad,
+            cat_prog,
+            self.guard.verdict as u32 as f64,
+            self.guard.blocked_interventions as f64,
+        ];
+    }
+}

@@ -1,0 +1,12 @@
+[package]
+name = "strata-core"
+version = "0.2.0"
+edition = "2021"
+description = "Zero-dependency deterministic Rust/WASM headless core for STRATA (Riverbed Theory v2 + SRP v6.0 + Flow-Lenia + Biomaker CA)"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "strata-bench"
+path = "src/bin/bench.rs"

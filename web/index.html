@@ -1,0 +1,917 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>STRATA — 128×128 Rust/WASM + WebGL2 無意識川底都市</title>
+<style>
+  :root {
+    --bg: #0b0e13;
+    --panel: rgba(15, 19, 25, 0.88);
+    --border: rgba(255, 255, 255, 0.09);
+    --text: #e7ebf0;
+    --muted: #8a95a6;
+    --accent: #7cc4b5;
+    --violet: #b392ff;
+    --warn: #e09160;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Hiragino Sans", "Yu Gothic UI", "Segoe UI", sans-serif;
+    user-select: none;
+  }
+  #glCanvas, #hudCanvas {
+    position: fixed; inset: 0; width: 100%; height: 100%;
+  }
+  #hudCanvas { pointer-events: none; z-index: 5; }
+  #glCanvas { cursor: grab; z-index: 1; }
+  #glCanvas.dragging { cursor: grabbing; }
+  #glCanvas.tool-active { cursor: crosshair; }
+  #glCanvas.locked { cursor: not-allowed; }
+
+  .glass {
+    background: var(--panel); border: 1px solid var(--border);
+    backdrop-filter: blur(12px); border-radius: 10px;
+    box-shadow: 0 8px 28px rgba(0,0,0,0.45); pointer-events: auto;
+  }
+  .topbar {
+    position: fixed; top: 14px; left: 14px; right: 14px;
+    display: flex; align-items: center; justify-content: space-between;
+    pointer-events: none; z-index: 20; gap: 10px;
+  }
+  .brand { padding: 8px 14px; }
+  .brand-title { font-size: 13px; font-weight: 700; letter-spacing: 0.14em; display: flex; align-items: center; gap: 8px; }
+  .wasm-tag {
+    font-size: 9.5px; font-family: ui-monospace, monospace; letter-spacing: 0.05em;
+    color: #8ce6ce; background: rgba(124,196,181,0.14);
+    border: 1px solid rgba(124,196,181,0.35); padding: 1px 6px; border-radius: 5px;
+  }
+  .brand-meta { font-size: 11px; color: var(--muted); display: flex; gap: 10px; align-items: center; margin-top: 3px; flex-wrap: wrap; }
+  .era-pill {
+    font-family: ui-monospace, monospace; font-size: 11px; color: var(--accent);
+    background: rgba(124,196,181,0.12); border: 1px solid rgba(124,196,181,0.25);
+    padding: 1px 7px; border-radius: 999px;
+  }
+  .controls { padding: 6px 8px; display: flex; align-items: center; gap: 4px; flex-wrap: wrap; }
+  button {
+    background: rgba(255,255,255,0.04); border: 1px solid rgba(255,255,255,0.09);
+    color: var(--text); font-size: 11px; font-weight: 500; padding: 5px 9px;
+    border-radius: 6px; cursor: pointer; transition: 0.15s;
+  }
+  button:hover:not(:disabled) { background: rgba(255,255,255,0.11); border-color: rgba(255,255,255,0.22); }
+  button.active { background: rgba(124,196,181,0.22); border-color: rgba(124,196,181,0.58); color: #e2fcf6; }
+  button.jump-btn { background: rgba(179,146,255,0.16); border-color: rgba(179,146,255,0.40); color: #ece5ff; }
+  button.jump-btn:hover:not(:disabled) { background: rgba(179,146,255,0.28); }
+  button:disabled { opacity: 0.34; cursor: not-allowed; }
+  .sep { width: 1px; height: 18px; background: rgba(255,255,255,0.10); margin: 0 3px; }
+
+  #sovereignBanner {
+    position: fixed; top: 68px; left: 50%; transform: translateX(-50%);
+    background: rgba(105, 22, 22, 0.92); border: 1px solid rgba(242, 112, 96, 0.72);
+    color: #ffe0dc; padding: 7px 16px; border-radius: 999px; font-size: 12px; font-weight: 600;
+    display: none; align-items: center; gap: 9px; z-index: 25; pointer-events: none;
+    box-shadow: 0 6px 24px rgba(180, 30, 30, 0.45);
+  }
+  #sovereignBanner.visible { display: flex; }
+  .pulse-dot { width: 8px; height: 8px; border-radius: 50%; background: #ff7b6b; animation: pulse 1.1s infinite ease-in-out; }
+  @keyframes pulse { 0%,100% { opacity: 0.35; transform: scale(0.85); } 50% { opacity: 1; transform: scale(1.25); } }
+
+  .bottom-dock { position: fixed; bottom: 14px; left: 14px; display: flex; flex-direction: column; gap: 8px; z-index: 20; pointer-events: none; }
+  .dock-row { padding: 7px 10px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
+  .dock-label { font-size: 10px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.09em; margin-right: 4px; }
+  .pebble-budget {
+    font-family: ui-monospace, monospace; font-size: 11px; color: #c7d2e0;
+    margin-left: 6px; padding: 2px 7px; border-radius: 5px; background: rgba(255,255,255,0.05);
+  }
+  .lock-tag { font-size: 10px; color: #ff9c94; font-weight: 600; display: none; margin-left: 4px; }
+  .lock-tag.visible { display: inline; }
+
+  #drawerToggle { position: fixed; bottom: 14px; right: 14px; z-index: 22; padding: 8px 12px; font-size: 11px; }
+  #drawer {
+    position: fixed; top: 68px; right: 14px; bottom: 56px; width: 326px; z-index: 21;
+    display: flex; flex-direction: column; overflow: hidden;
+    transition: transform 0.22s ease, opacity 0.22s ease;
+  }
+  #drawer.collapsed { transform: translateX(350px); opacity: 0; pointer-events: none; }
+  .drawer-head {
+    padding: 10px 13px; border-bottom: 1px solid var(--border);
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 11px; font-weight: 600; letter-spacing: 0.08em; color: #d5dbe5;
+  }
+  .drawer-body { padding: 11px 13px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 11px; font-size: 11px; }
+  .sec-title {
+    font-size: 10px; color: var(--muted); letter-spacing: 0.09em; text-transform: uppercase;
+    margin-bottom: 5px; display: flex; justify-content: space-between; align-items: center;
+  }
+  .stat-grid { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; }
+  .stat-card { background: rgba(255,255,255,0.03); border: 1px solid rgba(255,255,255,0.06); border-radius: 7px; padding: 7px 9px; }
+  .stat-k { font-size: 10px; color: var(--muted); }
+  .stat-v { font-family: ui-monospace, monospace; font-size: 13px; font-weight: 600; color: #eef2f7; margin-top: 2px; }
+  .bar-row { display: flex; align-items: center; gap: 7px; margin-bottom: 4px; }
+  .bar-name { width: 84px; color: #b7c0ce; font-size: 10px; white-space: nowrap; }
+  .bar-track { flex: 1; height: 6px; background: rgba(255,255,255,0.07); border-radius: 3px; overflow: hidden; }
+  .bar-fill { height: 100%; border-radius: 3px; }
+  .bar-num { width: 38px; text-align: right; font-size: 10px; color: var(--muted); font-family: ui-monospace, monospace; }
+  .hint { font-size: 10px; color: var(--muted); line-height: 1.45; }
+  #tileInspector { background: rgba(255,255,255,0.035); border: 1px solid rgba(255,255,255,0.08); border-radius: 7px; padding: 8px 9px; }
+  #bootOverlay {
+    position: fixed; inset: 0; background: #0b0e13; z-index: 50;
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 10px;
+    font-size: 13px; color: #cfd8e3;
+  }
+</style>
+</head>
+<body>
+
+<div id="bootOverlay">
+  <div style="letter-spacing:0.16em;font-weight:700;font-size:15px;">STRATA · RUST / WASM ENGINE</div>
+  <div id="bootStatus" style="color:#8a95a6;font-size:11px;">Loading 128×128 (16,384 tiles) × 2,048 citizens WASM core...</div>
+</div>
+
+<canvas id="glCanvas"></canvas>
+<canvas id="hudCanvas"></canvas>
+
+<div class="topbar">
+  <div class="glass brand">
+    <div class="brand-title">
+      STRATA
+      <span class="wasm-tag">RUST/WASM · 128×128 · WEBGL2</span>
+    </div>
+    <div class="brand-meta">
+      <span class="era-pill" id="clockLabel">YEAR 001 · S1</span>
+      <span id="popLabel">住民 0</span>
+      <span id="structLabel">連結構造 0</span>
+      <span id="bridgeLabel">架橋 0</span>
+      <span id="perfLabel" style="font-family:monospace;color:#7cc4b5;">-- fps</span>
+    </div>
+  </div>
+
+  <div class="glass controls">
+    <button id="btnPause">一時停止</button>
+    <button class="speed-btn active" data-speed="1">1×</button>
+    <button class="speed-btn" data-speed="4">4×</button>
+    <button class="speed-btn" data-speed="16">16×</button>
+    <div class="sep"></div>
+    <button id="btnJump10" class="jump-btn">＋10年 自己進化</button>
+    <button id="btnReseed">別世界シード</button>
+  </div>
+</div>
+
+<div id="sovereignBanner">
+  <span class="pulse-dot"></span>
+  <span id="sovereignText">臨界決壊進行中 — 介入不可</span>
+</div>
+
+<div class="bottom-dock">
+  <div class="glass dock-row">
+    <span class="dock-label">観測レンズ</span>
+    <button class="lens-btn active" data-lens="0">ジオラマ</button>
+    <button class="lens-btn" data-lens="1">連結・物質流</button>
+    <button class="lens-btn" data-lens="2">川底（獣道/警戒痕）</button>
+    <button class="lens-btn" data-lens="3">L3 記憶バイアス</button>
+    <button class="lens-btn" data-lens="4">埋没地層</button>
+  </div>
+
+  <div class="glass dock-row">
+    <span class="dock-label">最小介入</span>
+    <button class="tool-btn active" data-tool="0">観測のみ</button>
+    <button class="tool-btn" data-tool="1">小石（27秒渦）</button>
+    <button class="tool-btn" data-tool="2">微湧水</button>
+    <button class="tool-btn" data-tool="3">微風</button>
+    <span class="pebble-budget" id="budgetLabel">余力 3/3</span>
+    <span class="lock-tag" id="lockTag">🔒 致命事象中・介入遮断</span>
+  </div>
+</div>
+
+<button id="drawerToggle" class="glass">WASM テレメトリ ▾</button>
+
+<aside id="drawer" class="glass">
+  <div class="drawer-head">
+    <span>STRATA-CORE · ZERO-COPY WASM</span>
+    <span id="seedTag" style="font-family:monospace; color:var(--muted);">SEED 4201</span>
+  </div>
+  <div class="drawer-body">
+    <div class="stat-grid">
+      <div class="stat-card">
+        <div class="stat-k">連結ボンド / 河川架橋</div>
+        <div class="stat-v" id="statBonds">0 / 0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-k">総物質保存誤差 (f64)</div>
+        <div class="stat-v" id="statMassErr">0.0e+0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-k">臨界決壊 / OOV隔離</div>
+        <div class="stat-v" id="statCollapses">0 / 0</div>
+      </div>
+      <div class="stat-card">
+        <div class="stat-k">ASAL 時間新規性 OE</div>
+        <div class="stat-v" id="statOE">0.0000</div>
+      </div>
+    </div>
+
+    <div>
+      <div class="sec-title">
+        <span>連続生態分化（2,048体 g_scar）</span>
+        <span id="lineageSpread" style="font-family:monospace;">μ +0.00 / σ 0.00</span>
+      </div>
+      <div id="lineageBars"></div>
+    </div>
+
+    <div>
+      <div class="sec-title">
+        <span>SRP v6.0 固定小数点 DeltaNet (S_W)</span>
+        <span style="font-family:monospace;color:var(--muted);">i64 · H=64</span>
+      </div>
+      <div id="srpBars"></div>
+    </div>
+
+    <div>
+      <div class="sec-title"><span>選択区画の断面（128×128 直接参照）</span></div>
+      <div id="tileInspector" class="hint">
+        ドラッグで移動、ホイールで拡大縮小。区画をクリックすると Rust 線形メモリ上の地層・物質量・6次元建築ゲノムを直接観測できます。
+      </div>
+    </div>
+
+    <div class="hint" id="guardStats">
+      Markspace Guard: NORMAL · 遮断介入: 0 · 描画: WebGL2 3 Draw Calls (16,384 tiles instanced)
+    </div>
+  </div>
+</aside>
+
+<script>
+// Optional inline base64 WASM payload (populated automatically for standalone artifact preview!)
+const INLINE_WASM_BASE64 = "__STRATA_WASM_BASE64__";
+
+async function loadStrataWasm() {
+  let bytes;
+  if (INLINE_WASM_BASE64 && !INLINE_WASM_BASE64.startsWith("__STRATA")) {
+    const bin = atob(INLINE_WASM_BASE64);
+    bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+  } else {
+    const resp = await fetch("./strata_core.wasm");
+    bytes = new Uint8Array(await resp.arrayBuffer());
+  }
+  const { instance } = await WebAssembly.instantiate(bytes, {});
+  return instance.exports;
+}
+
+/* ============================================================================
+ * WebGL2 Hardware-Instanced Isometric Quarter-View Engine
+ * Draws 16,384 terrain tiles + up to 16,384 morphogenetic 3D structures
+ * + 2,048 citizens in 3 GPU draw calls directly from WASM Linear Memory!
+ * ============================================================================ */
+
+function compileShader(gl, type, src) {
+  const sh = gl.createShader(type);
+  gl.shaderSource(sh, src);
+  gl.compileShader(sh);
+  if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+    throw new Error(gl.getShaderInfoLog(sh));
+  }
+  return sh;
+}
+function linkProgram(gl, vsSrc, fsSrc) {
+  const p = gl.createProgram();
+  gl.attachShader(p, compileShader(gl, gl.VERTEX_SHADER, vsSrc));
+  gl.attachShader(p, compileShader(gl, gl.FRAGMENT_SHADER, fsSrc));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) {
+    throw new Error(gl.getProgramInfoLog(p));
+  }
+  return p;
+}
+
+// Unit isometric prism geometry: 18 vertices = Top diamond (6) + Left face (6) + Right face (6)
+// Each vertex: (dx, dy, isTop, faceId) where dx,dy in {-1,0,1} diamond coordinates
+function createPrismGeometry() {
+  // Face 0 = top (z=1), Face 1 = left (x-side), Face 2 = right (y-side)
+  return new Float32Array([
+    // Top diamond (z = 1)
+     0, -1, 1, 0,   1,  0, 1, 0,   0,  1, 1, 0,
+     0, -1, 1, 0,   0,  1, 1, 0,  -1,  0, 1, 0,
+    // Left wall (from (-1,0) to (0,1))
+    -1,  0, 1, 1,   0,  1, 1, 1,   0,  1, 0, 1,
+    -1,  0, 1, 1,   0,  1, 0, 1,  -1,  0, 0, 1,
+    // Right wall (from (0,1) to (1,0))
+     0,  1, 1, 2,   1,  0, 1, 2,   1,  0, 0, 2,
+     0,  1, 1, 2,   1,  0, 0, 2,   0,  1, 0, 2,
+  ]);
+}
+
+const TERRAIN_VS = `#version 300 es
+precision highp float;
+layout(location = 0) in vec4 aMesh;   // (dx, dy, isTop, faceId)
+layout(location = 1) in vec4 aTileA;  // (elev, water, fert, trail)
+layout(location = 2) in vec4 aTileB;  // (scar, strata, kScent, kFear)
+
+uniform float uN;
+uniform vec2 uViewport;
+uniform vec2 uCam;
+uniform float uZoom;
+uniform int uLens;
+
+out vec3 vColor;
+
+vec3 hsl2rgb(float h, float s, float l) {
+  vec3 rgb = clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+  return l + s * (rgb - 0.5) * (1.0 - abs(2.0 * l - 1.0));
+}
+
+void main() {
+  float id = float(gl_InstanceID);
+  float gx = mod(id, uN);
+  float gy = floor(id / uN);
+
+  float elev = aTileA.x;
+  float water = aTileA.y;
+  float fert = aTileA.z;
+  float trail = aTileA.w;
+  float scar = aTileB.x;
+  float strata = aTileB.y;
+  float kScent = aTileB.z;
+  float kFear = aTileB.w;
+
+  float hw = 8.0 * uZoom;
+  float hh = 4.0 * uZoom;
+  float cx = gx - uN * 0.5;
+  float cy = gy - uN * 0.5;
+
+  float sx = uViewport.x * 0.5 + uCam.x + (cx - cy) * hw;
+  float sy = uViewport.y * 0.50 + uCam.y + (cx + cy) * hh - elev * 22.0 * uZoom;
+
+  float strataLift = (water <= 0.68) ? min(7.0, strata * 2.2) * uZoom : 0.0;
+  float depth = (5.0 + elev * 10.0) * uZoom;
+
+  float vx = sx + aMesh.x * hw;
+  float vy = sy + aMesh.y * hh + (aMesh.z > 0.5 ? -strataLift : depth);
+
+  // Back-to-front depth in clip space (painter order)
+  float depthOrder = 1.0 - ((gx + gy) / (uN * 2.0) * 0.90 + 0.05);
+  // Slight z bias so top faces win
+  vec2 ndc = vec2((vx / uViewport.x) * 2.0 - 1.0, 1.0 - (vy / uViewport.y) * 2.0);
+  gl_Position = vec4(ndc, depthOrder, 1.0);
+
+  vec3 topCol;
+  if (uLens == 1) {
+    float s = clamp(strata / 1.8, 0.0, 1.0);
+    topCol = water > 0.68 ? vec3(0.08, 0.18, 0.27) : mix(vec3(0.12, 0.16, 0.21), vec3(0.32, 0.28, 0.42), s);
+  } else if (uLens == 2) {
+    topCol = vec3(clamp(0.12 + scar * 0.86 + trail * 0.25, 0.0, 1.0),
+                  clamp(0.15 + trail * 0.72 - scar * 0.10, 0.0, 1.0),
+                  clamp(0.19 + water * 0.55 + trail * 0.20, 0.0, 1.0));
+  } else if (uLens == 3) {
+    topCol = vec3(clamp(0.11 + kFear * 0.88, 0.0, 1.0),
+                  clamp(0.13 + kScent * 0.78, 0.0, 1.0),
+                  clamp(0.19 + kScent * 0.42 + kFear * 0.28, 0.0, 1.0));
+  } else if (uLens == 4) {
+    float s = clamp(strata / 2.2, 0.0, 1.0);
+    topCol = water > 0.68 ? vec3(0.07, 0.14, 0.22) : vec3(0.10 + s * 0.76, 0.12 + s * 0.52, 0.16 + s * 0.80);
+  } else {
+    if (water > 0.68) {
+      topCol = hsl2rgb(203.0 / 360.0, 0.44, 0.22 + (1.0 - water) * 0.14);
+    } else {
+      float h = (112.0 - scar * 88.0 - trail * 56.0) / 360.0;
+      float sat = max(0.08, 0.28 * fert * (1.0 - scar * 0.7) - trail * 0.10);
+      float lum = clamp(0.19 + fert * 0.12 + trail * 0.16 - scar * 0.09, 0.11, 0.48);
+      topCol = hsl2rgb(fract(h + 1.0), sat, lum);
+      if (strata > 0.20) {
+        topCol = mix(topCol, vec3(0.28, 0.24, 0.34), clamp(strata * 0.28, 0.0, 0.55));
+      }
+    }
+  }
+
+  if (aMesh.w < 0.5) vColor = topCol;
+  else if (aMesh.w < 1.5) vColor = topCol * 0.45 + (strata > 0.25 ? vec3(0.07, 0.05, 0.10) : vec3(0.0));
+  else vColor = topCol * 0.65 + (strata > 0.25 ? vec3(0.09, 0.07, 0.12) : vec3(0.0));
+}
+`;
+
+const STRUCT_VS = `#version 300 es
+precision highp float;
+layout(location = 0) in vec4 aMesh;     // (dx, dy, isTop, faceId)
+layout(location = 1) in vec4 aTileA;    // (elev, water, fert, trail)
+layout(location = 2) in vec4 aTileB;    // (scar, strata, kScent, kFear)
+layout(location = 3) in vec4 aStructA;  // (mass, v, p, m)
+layout(location = 4) in vec4 aStructB;  // (r, c, b, energy)
+layout(location = 5) in vec4 aStructC;  // (gScar, bonds, bondMask, isBridge)
+
+uniform float uN;
+uniform vec2 uViewport;
+uniform vec2 uCam;
+uniform float uZoom;
+uniform int uLens;
+uniform float uTime;
+
+out vec3 vColor;
+
+vec3 hsl2rgb(float h, float s, float l) {
+  vec3 rgb = clamp(abs(mod(h * 6.0 + vec3(0.0, 4.0, 2.0), 6.0) - 3.0) - 1.0, 0.0, 1.0);
+  return l + s * (rgb - 0.5) * (1.0 - abs(2.0 * l - 1.0));
+}
+
+void main() {
+  float mass = aStructA.x;
+  if (mass <= 0.001) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    vColor = vec3(0.0);
+    return;
+  }
+
+  float id = float(gl_InstanceID);
+  float gx = mod(id, uN);
+  float gy = floor(id / uN);
+
+  float elev = aTileA.x;
+  float water = aTileA.y;
+  float strata = aTileB.y;
+  float v = aStructA.y;
+  float p = aStructA.z;
+  float m = aStructA.w;
+  float r = aStructB.x;
+  float c = aStructB.y;
+  float b = aStructB.z;
+  float energy = aStructB.w;
+  float gScar = aStructC.x;
+  float bonds = aStructC.y;
+  float isBridge = aStructC.w;
+
+  float hw = 8.0 * uZoom;
+  float hh = 4.0 * uZoom;
+  float cx = gx - uN * 0.5;
+  float cy = gy - uN * 0.5;
+  float sx = uViewport.x * 0.5 + uCam.x + (cx - cy) * hw;
+  float strataLift = (water <= 0.68) ? min(7.0, strata * 2.2) * uZoom : 0.0;
+  float sy = uViewport.y * 0.50 + uCam.y + (cx + cy) * hh - elev * 22.0 * uZoom - strataLift;
+
+  float scaleW = isBridge > 0.5 ? 0.90 : (0.50 + (1.0 - v * 0.28) * 0.34 + c * 0.14);
+  float taper = (aMesh.z > 0.5 && isBridge < 0.5) ? (r > 0.56 ? 0.52 : (v > 0.62 ? 0.72 : 1.0)) : 1.0;
+
+  float supportBoost = 1.0 + min(0.45, bonds * 0.14);
+  float massScale = min(1.5, 0.45 + mass * 0.9);
+  float heightPx = (isBridge > 0.5 ? 3.5 : (4.5 + pow(v, 1.3) * 26.0 * supportBoost) * massScale) * uZoom;
+  float baseLift = isBridge > 0.5 ? 2.8 * uZoom : 0.0;
+
+  float vx = sx + aMesh.x * hw * scaleW * taper;
+  float vy = sy + aMesh.y * hh * scaleW * taper - baseLift - (aMesh.z > 0.5 ? heightPx : 0.0);
+
+  // Sit cleanly in front of own terrain tile while preserving painter order
+  float depthOrder = 1.0 - ((gx + gy) / (uN * 2.0) * 0.90 + 0.05) - 0.0004;
+  vec2 ndc = vec2((vx / uViewport.x) * 2.0 - 1.0, 1.0 - (vy / uViewport.y) * 2.0);
+  gl_Position = vec4(ndc, depthOrder, 1.0);
+
+  vec3 topCol;
+  if (uLens == 1) {
+    // Vascular energy & multi-tile bonding lens
+    float e = clamp(energy, 0.0, 1.2) / 1.2;
+    topCol = isBridge > 0.5
+      ? vec3(0.45, 0.95, 0.92)
+      : mix(vec3(0.24, 0.32, 0.44), vec3(0.42, 0.92, 0.78), clamp(bonds * 0.22 + e * 0.35, 0.0, 1.0));
+  } else if (isBridge > 0.5) {
+    topCol = vec3(0.64, 0.76, 0.80);
+  } else {
+    float hue = (34.0 + c * 135.0 + r * 195.0 - m * 28.0) / 360.0;
+    if (gScar < -0.10) hue = (266.0 + r * 24.0) / 360.0;
+    float sat = clamp(0.18 + r * 0.36 + m * 0.28, 0.12, 0.78);
+    float lum = clamp(0.48 + p * 0.18 - b * 0.08, 0.28, 0.72);
+    topCol = hsl2rgb(fract(hue + 2.0), sat, lum);
+    // Warm industrial glow for high metabolism, pale violet shimmer for high resonance
+    if (m > 0.60 && aMesh.w < 0.5) {
+      float pulse = 0.5 + 0.5 * sin(uTime * 3.0 + id);
+      topCol = mix(topCol, vec3(1.0, 0.68, 0.36), 0.35 * pulse);
+    }
+    if (r > 0.58 && aMesh.w < 0.5) {
+      float glow = 0.5 + 0.5 * sin(uTime * 2.0 + id * 0.7);
+      topCol = mix(topCol, vec3(0.80, 0.72, 1.0), 0.35 * glow);
+    }
+  }
+
+  if (aMesh.w < 0.5) vColor = topCol;
+  else if (aMesh.w < 1.5) vColor = topCol * 0.58;
+  else vColor = topCol * 0.78;
+}
+`;
+
+const AGENT_VS = `#version 300 es
+precision highp float;
+layout(location = 0) in vec4 aAgent; // (fx, fy, gScar, state)
+
+uniform float uN;
+uniform vec2 uViewport;
+uniform vec2 uCam;
+uniform float uZoom;
+
+out vec3 vColor;
+
+void main() {
+  float gx = aAgent.x;
+  float gy = aAgent.y;
+  float gScar = aAgent.z;
+  float st = aAgent.w;
+
+  float hw = 8.0 * uZoom;
+  float hh = 4.0 * uZoom;
+  float cx = gx - uN * 0.5;
+  float cy = gy - uN * 0.5;
+
+  float sx = uViewport.x * 0.5 + uCam.x + (cx - cy) * hw;
+  float sy = uViewport.y * 0.50 + uCam.y + (cx + cy) * hh - 10.0 * uZoom;
+
+  vec2 ndc = vec2((sx / uViewport.x) * 2.0 - 1.0, 1.0 - (sy / uViewport.y) * 2.0);
+  gl_Position = vec4(ndc, 0.02, 1.0);
+  gl_PointSize = max(2.2, (st > 0.5 && st < 1.5 ? 4.2 : 3.0) * uZoom);
+
+  if (gScar > 0.30) vColor = vec3(0.48, 0.85, 0.72);
+  else if (gScar < -0.10) vColor = vec3(0.78, 0.62, 1.0);
+  else vColor = vec3(0.76, 0.82, 0.88);
+}
+`;
+
+const SOLID_FS = `#version 300 es
+precision highp float;
+in vec3 vColor;
+out vec4 outColor;
+void main() { outColor = vec4(vColor, 1.0); }
+`;
+
+const POINT_FS = `#version 300 es
+precision highp float;
+in vec3 vColor;
+out vec4 outColor;
+void main() {
+  vec2 c = gl_PointCoord - vec2(0.5);
+  if (dot(c, c) > 0.25) discard;
+  outColor = vec4(vColor, 0.92);
+}
+`;
+
+async function boot() {
+  const bootStatus = document.getElementById('bootStatus');
+  const wasm = await loadStrataWasm();
+  bootStatus.textContent = 'Initializing 128×128 (16,384 tiles) × 2,048 citizens + WebGL2...';
+
+  const GRID_N = 128;
+  let currentSeed = 4201;
+  let worldPtr = wasm.world_create(currentSeed, GRID_N);
+  // Pre-warm 6 years natively in WASM (~3 seconds -> launches onto a living metropolis!)
+  wasm.world_fast_forward_years(worldPtr, 6);
+
+  const glCanvas = document.getElementById('glCanvas');
+  const hudCanvas = document.getElementById('hudCanvas');
+  const hudCtx = hudCanvas.getContext('2d');
+  const gl = glCanvas.getContext('webgl2', { antialias: true, alpha: false });
+  if (!gl) {
+    bootStatus.textContent = 'WebGL2 is not available in this browser.';
+    return;
+  }
+
+  const progTerrain = linkProgram(gl, TERRAIN_VS, SOLID_FS);
+  const progStruct = linkProgram(gl, STRUCT_VS, SOLID_FS);
+  const progAgent = linkProgram(gl, AGENT_VS, POINT_FS);
+
+  const prismBuf = gl.createBuffer();
+  gl.bindBuffer(gl.ARRAY_BUFFER, prismBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, createPrismGeometry(), gl.STATIC_DRAW);
+
+  const tileBuf = gl.createBuffer();
+  const structBuf = gl.createBuffer();
+  const agentBuf = gl.createBuffer();
+
+  // Terrain VAO
+  const vaoTerrain = gl.createVertexArray();
+  gl.bindVertexArray(vaoTerrain);
+  gl.bindBuffer(gl.ARRAY_BUFFER, prismBuf);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, tileBuf);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 0);
+  gl.vertexAttribDivisor(1, 1);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16);
+  gl.vertexAttribDivisor(2, 1);
+
+  // Structure VAO
+  const vaoStruct = gl.createVertexArray();
+  gl.bindVertexArray(vaoStruct);
+  gl.bindBuffer(gl.ARRAY_BUFFER, prismBuf);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0);
+  gl.bindBuffer(gl.ARRAY_BUFFER, tileBuf);
+  gl.enableVertexAttribArray(1);
+  gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 0);
+  gl.vertexAttribDivisor(1, 1);
+  gl.enableVertexAttribArray(2);
+  gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16);
+  gl.vertexAttribDivisor(2, 1);
+  gl.bindBuffer(gl.ARRAY_BUFFER, structBuf);
+  gl.enableVertexAttribArray(3);
+  gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 48, 0);
+  gl.vertexAttribDivisor(3, 1);
+  gl.enableVertexAttribArray(4);
+  gl.vertexAttribPointer(4, 4, gl.FLOAT, false, 48, 16);
+  gl.vertexAttribDivisor(4, 1);
+  gl.enableVertexAttribArray(5);
+  gl.vertexAttribPointer(5, 4, gl.FLOAT, false, 48, 32);
+  gl.vertexAttribDivisor(5, 1);
+
+  // Agent VAO
+  const vaoAgent = gl.createVertexArray();
+  gl.bindVertexArray(vaoAgent);
+  gl.bindBuffer(gl.ARRAY_BUFFER, agentBuf);
+  gl.enableVertexAttribArray(0);
+  gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0);
+  gl.bindVertexArray(null);
+
+  let viewW = window.innerWidth, viewH = window.innerHeight;
+  let camX = 0, camY = 10, zoom = 0.72;
+  let lens = 0, activeTool = 0, paused = false, simSpeed = 1;
+  let selectedTile = null;
+
+  function resize() {
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    viewW = window.innerWidth; viewH = window.innerHeight;
+    glCanvas.width = Math.floor(viewW * dpr);
+    glCanvas.height = Math.floor(viewH * dpr);
+    hudCanvas.width = Math.floor(viewW * dpr);
+    hudCanvas.height = Math.floor(viewH * dpr);
+    hudCtx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    gl.viewport(0, 0, glCanvas.width, glCanvas.height);
+  }
+  resize();
+  window.addEventListener('resize', resize);
+
+  function gridToScreen(gx, gy) {
+    const hw = 8.0 * zoom, hh = 4.0 * zoom;
+    const cx = gx - GRID_N * 0.5, cy = gy - GRID_N * 0.5;
+    return [viewW * 0.5 + camX + (cx - cy) * hw, viewH * 0.50 + camY + (cx + cy) * hh];
+  }
+  function screenToGrid(sx, sy) {
+    const hw = 8.0 * zoom, hh = 4.0 * zoom;
+    const dx = (sx - (viewW * 0.5 + camX)) / hw;
+    const dy = (sy - (viewH * 0.50 + camY - 10 * zoom)) / hh;
+    const gx = Math.floor((dx + dy) * 0.5 + GRID_N * 0.5);
+    const gy = Math.floor((dy - dx) * 0.5 + GRID_N * 0.5);
+    if (gx < 0 || gy < 0 || gx >= GRID_N || gy >= GRID_N) return null;
+    return { x: gx, y: gy };
+  }
+
+  // Camera drag / zoom / tile click
+  let dragging = false, dragMoved = false, lastX = 0, lastY = 0;
+  glCanvas.addEventListener('pointerdown', (e) => {
+    dragging = true; dragMoved = false; lastX = e.clientX; lastY = e.clientY;
+    glCanvas.classList.add('dragging');
+  });
+  window.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    if (Math.hypot(dx, dy) > 3) dragMoved = true;
+    camX += dx; camY += dy; lastX = e.clientX; lastY = e.clientY;
+  });
+  window.addEventListener('pointerup', (e) => {
+    if (!dragging) return;
+    dragging = false; glCanvas.classList.remove('dragging');
+    if (!dragMoved) {
+      const tile = screenToGrid(e.clientX, e.clientY);
+      if (tile) {
+        selectedTile = tile;
+        if (activeTool > 0) wasm.world_intervene(worldPtr, activeTool, tile.x, tile.y);
+        updateInspector();
+      }
+    }
+  });
+  glCanvas.addEventListener('wheel', (e) => {
+    e.preventDefault();
+    zoom = Math.max(0.32, Math.min(3.4, zoom * (e.deltaY < 0 ? 1.12 : 0.89)));
+  }, { passive: false });
+
+  // UI Bindings
+  const btnPause = document.getElementById('btnPause');
+  btnPause.addEventListener('click', () => {
+    paused = !paused; btnPause.textContent = paused ? '再開' : '一時停止';
+    btnPause.classList.toggle('active', paused);
+  });
+  document.querySelectorAll('.speed-btn').forEach(b => b.addEventListener('click', () => {
+    simSpeed = Number(b.dataset.speed);
+    document.querySelectorAll('.speed-btn').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+  }));
+  document.getElementById('btnJump10').addEventListener('click', () => {
+    wasm.world_fast_forward_years(worldPtr, 10);
+    uploadBuffers();
+    updateUI();
+  });
+  document.getElementById('btnReseed').addEventListener('click', () => {
+    wasm.world_destroy(worldPtr);
+    currentSeed = Math.floor(Math.random() * 90000) + 1000;
+    worldPtr = wasm.world_create(currentSeed, GRID_N);
+    wasm.world_fast_forward_years(worldPtr, 6);
+    selectedTile = null;
+    document.getElementById('seedTag').textContent = `SEED ${currentSeed}`;
+    uploadBuffers();
+    updateUI();
+  });
+  document.querySelectorAll('.lens-btn').forEach(b => b.addEventListener('click', () => {
+    lens = Number(b.dataset.lens);
+    document.querySelectorAll('.lens-btn').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+  }));
+  document.querySelectorAll('.tool-btn').forEach(b => b.addEventListener('click', () => {
+    activeTool = Number(b.dataset.tool);
+    document.querySelectorAll('.tool-btn').forEach(x => x.classList.remove('active'));
+    b.classList.add('active');
+    glCanvas.classList.toggle('tool-active', activeTool > 0);
+  }));
+  const drawer = document.getElementById('drawer'), dToggle = document.getElementById('drawerToggle');
+  dToggle.addEventListener('click', () => {
+    const c = drawer.classList.toggle('collapsed');
+    dToggle.textContent = c ? 'WASM テレメトリ ▴' : 'WASM テレメトリ ▾';
+  });
+
+  function uploadBuffers() {
+    // ZERO-COPY typed views directly into Rust/WASM Linear Memory!
+    const mem = wasm.memory.buffer;
+    const tiles = new Float32Array(mem, wasm.world_tile_packed_ptr(worldPtr), wasm.world_tile_packed_len(worldPtr));
+    const structs = new Float32Array(mem, wasm.world_struct_packed_ptr(worldPtr), wasm.world_struct_packed_len(worldPtr));
+    const agCount = wasm.world_agent_count(worldPtr);
+    const agents = new Float32Array(mem, wasm.world_agent_packed_ptr(worldPtr), agCount * 4);
+
+    gl.bindBuffer(gl.ARRAY_BUFFER, tileBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, tiles, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, structBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, structs, gl.DYNAMIC_DRAW);
+    gl.bindBuffer(gl.ARRAY_BUFFER, agentBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, agents, gl.DYNAMIC_DRAW);
+  }
+
+  function updateInspector() {
+    const box = document.getElementById('tileInspector');
+    if (!selectedTile) return;
+    const ptr = wasm.world_inspect_tile(worldPtr, selectedTile.x, selectedTile.y);
+    const d = new Float64Array(wasm.memory.buffer, ptr, 16);
+    let html = `<div style="display:flex;justify-content:space-between;margin-bottom:4px;font-weight:600;color:#e6ebf2;">
+      <span>区画 (${d[0].toFixed(0)}, ${d[1].toFixed(0)})</span>
+      <span style="font-family:monospace;color:#b392ff;">土壌:${d[2].toFixed(2)} / 地層:${d[3].toFixed(2)}</span>
+    </div>`;
+    html += `<div style="font-family:monospace;font-size:10px;color:#9ea8b8;margin-bottom:5px;">
+      獣道:${d[4].toFixed(2)} / 警戒痕:${d[5].toFixed(2)} / L3誘引:${d[6].toFixed(2)} / L3忌避:${d[7].toFixed(2)}
+    </div>`;
+    if (d[8] > 0.5) {
+      html += `<div style="font-size:10px;color:#cbd3df;margin-bottom:4px;">${d[8] > 1.5 ? '【河川架橋】' : '【連結構造】'} 保存質量:${d[9].toFixed(2)}</div>`;
+      const genes = [['垂直性 v',d[10],'#7cc4b5'],['透過性 p',d[11],'#8ab4f8'],['代謝力 m',d[12],'#e09160'],['共鳴性 r',d[13],'#b392ff'],['連結性 c',d[14],'#6dd5ed'],['剛性 b',d[15],'#e0635a']];
+      for (const [k, v, col] of genes) {
+        html += `<div class="bar-row"><span class="bar-name">${k}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(v*100)}%;background:${col};"></div></div><span class="bar-num">${v.toFixed(2)}</span></div>`;
+      }
+    } else {
+      html += `<div class="hint">構造なし（空き地）</div>`;
+    }
+    box.innerHTML = html;
+  }
+
+  const srpNames = ['垂直傾性','透過傾性','代謝傾性','共鳴傾性','連結傾性','剛性傾性'];
+  const catNames = ['', '臨界構造決壊', '瘴気氾濫', '臨界大火', '地盤陥没'];
+  const verdicts = ['NORMAL', 'FLAGGED', 'RESTRICTED'];
+
+  function updateUI() {
+    const mem = wasm.memory.buffer;
+    const t = new Float64Array(mem, wasm.world_telemetry_ptr(worldPtr), wasm.world_telemetry_len());
+    const srp = new Float32Array(mem, wasm.world_srp_axes_ptr(worldPtr), 6);
+
+    document.getElementById('clockLabel').textContent = `YEAR ${String(Math.floor(t[0])).padStart(3,'0')} · S${Math.floor(t[1])}`;
+    document.getElementById('popLabel').textContent = `住民 ${Math.floor(t[2])}`;
+    document.getElementById('structLabel').textContent = `連結構造 ${Math.floor(t[3])}`;
+    document.getElementById('bridgeLabel').textContent = `架橋 ${Math.floor(t[5])}`;
+    document.getElementById('budgetLabel').textContent = `余力 ${Math.floor(t[15])}/3`;
+
+    const locked = t[16] > 0.5;
+    document.getElementById('sovereignBanner').classList.toggle('visible', locked);
+    document.getElementById('lockTag').classList.toggle('visible', locked);
+    glCanvas.classList.toggle('locked', locked && activeTool > 0);
+    if (locked) document.getElementById('sovereignText').textContent = `${catNames[Math.floor(t[17])] || '臨界決壊'} 進行中 — 介入不可`;
+    document.querySelectorAll('.tool-btn').forEach(b => { if (Number(b.dataset.tool) > 0) b.disabled = locked || t[15] < 1; });
+
+    document.getElementById('statBonds').textContent = `${Math.floor(t[4])} / ${Math.floor(t[5])}`;
+    document.getElementById('statMassErr').textContent = t[8].toExponential(1);
+    document.getElementById('statCollapses').textContent = `${Math.floor(t[6])} / ${Math.floor(t[7])}`;
+    document.getElementById('statOE').textContent = t[9].toFixed(4);
+    document.getElementById('lineageSpread').textContent = `μ ${t[10]>=0?'+':''}${t[10].toFixed(2)} / σ ${t[11].toFixed(2)}`;
+
+    const tot = Math.max(1, t[12] + t[13] + t[14]);
+    document.getElementById('lineageBars').innerHTML = [
+      ['警戒系 (g>0.3)', t[12], '#7bd4b5'],
+      ['越境系', t[13], '#aeb8c6'],
+      ['廃墟共生 (g<-0.1)', t[14], '#b392ff']
+    ].map(([k, v, c]) => `<div class="bar-row"><span class="bar-name">${k}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(v/tot*100)}%;background:${c};"></div></div><span class="bar-num">${Math.floor(v)}</span></div>`).join('');
+
+    let sHtml = '';
+    for (let i = 0; i < 6; i++) {
+      const pct = Math.round(((srp[i] + 1) * 0.5) * 100);
+      sHtml += `<div class="bar-row"><span class="bar-name">${srpNames[i]}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${srp[i]>=0?'#7cc4b5':'#e09160'};"></div></div><span class="bar-num">${srp[i]>=0?'+':''}${srp[i].toFixed(2)}</span></div>`;
+    }
+    document.getElementById('srpBars').innerHTML = sHtml;
+    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[22])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[23])} · WebGL2 3 Draw Calls (16,384 instanced)`;
+    if (selectedTile) updateInspector();
+  }
+
+  gl.enable(gl.DEPTH_TEST);
+  gl.depthFunc(gl.LEQUAL);
+  gl.enable(gl.BLEND);
+  gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+
+  uploadBuffers();
+  updateUI();
+  document.getElementById('bootOverlay').style.display = 'none';
+
+  let frames = 0, fpsLast = performance.now(), uiTick = 0;
+
+  function renderFrame(nowMs) {
+    if (!paused) {
+      wasm.world_step_n(worldPtr, simSpeed);
+      uploadBuffers();
+    }
+
+    const mem = wasm.memory.buffer;
+    const t = new Float64Array(mem, wasm.world_telemetry_ptr(worldPtr), wasm.world_telemetry_len());
+    const inCat = t[16] > 0.5;
+    const agCount = wasm.world_agent_count(worldPtr);
+
+    if (inCat) gl.clearColor(0.14, 0.06, 0.07, 1.0);
+    else gl.clearColor(0.055, 0.072, 0.098, 1.0);
+    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
+
+    // Draw Call 1: 16,384 Terrain + Buried Strata Tiles
+    gl.useProgram(progTerrain);
+    gl.uniform1f(gl.getUniformLocation(progTerrain, 'uN'), GRID_N);
+    gl.uniform2f(gl.getUniformLocation(progTerrain, 'uViewport'), viewW, viewH);
+    gl.uniform2f(gl.getUniformLocation(progTerrain, 'uCam'), camX, camY);
+    gl.uniform1f(gl.getUniformLocation(progTerrain, 'uZoom'), zoom);
+    gl.uniform1i(gl.getUniformLocation(progTerrain, 'uLens'), lens);
+    gl.bindVertexArray(vaoTerrain);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 18, GRID_N * GRID_N);
+
+    // Draw Call 2: Up to 16,384 Procedural Morphogenetic Structures & River Bridges
+    gl.useProgram(progStruct);
+    gl.uniform1f(gl.getUniformLocation(progStruct, 'uN'), GRID_N);
+    gl.uniform2f(gl.getUniformLocation(progStruct, 'uViewport'), viewW, viewH);
+    gl.uniform2f(gl.getUniformLocation(progStruct, 'uCam'), camX, camY);
+    gl.uniform1f(gl.getUniformLocation(progStruct, 'uZoom'), zoom);
+    gl.uniform1i(gl.getUniformLocation(progStruct, 'uLens'), lens);
+    gl.uniform1f(gl.getUniformLocation(progStruct, 'uTime'), nowMs * 0.001);
+    gl.bindVertexArray(vaoStruct);
+    gl.drawArraysInstanced(gl.TRIANGLES, 0, 18, GRID_N * GRID_N);
+
+    // Draw Call 3: 2,048 Autonomous Evolving Citizens
+    gl.useProgram(progAgent);
+    gl.uniform1f(gl.getUniformLocation(progAgent, 'uN'), GRID_N);
+    gl.uniform2f(gl.getUniformLocation(progAgent, 'uViewport'), viewW, viewH);
+    gl.uniform2f(gl.getUniformLocation(progAgent, 'uCam'), camX, camY);
+    gl.uniform1f(gl.getUniformLocation(progAgent, 'uZoom'), zoom);
+    gl.bindVertexArray(vaoAgent);
+    gl.drawArrays(gl.POINTS, 0, agCount);
+    gl.bindVertexArray(null);
+
+    // 2D HUD overlay (selection marker + Sovereign Catastrophe shockwave)
+    hudCtx.clearRect(0, 0, viewW, viewH);
+    if (selectedTile) {
+      const [sx, sy] = gridToScreen(selectedTile.x, selectedTile.y);
+      const hw = 8.0 * zoom, hh = 4.0 * zoom;
+      hudCtx.strokeStyle = '#7cc4b5';
+      hudCtx.lineWidth = 2;
+      hudCtx.beginPath();
+      hudCtx.moveTo(sx, sy - hh); hudCtx.lineTo(sx + hw, sy);
+      hudCtx.lineTo(sx, sy + hh); hudCtx.lineTo(sx - hw, sy);
+      hudCtx.closePath(); hudCtx.stroke();
+    }
+    if (inCat) {
+      const [sx, sy] = gridToScreen(t[18], t[19]);
+      const rad = t[20] * (0.35 + 0.85 * t[21]) * 8.0 * zoom;
+      const g = hudCtx.createRadialGradient(sx, sy, 2, sx, sy, rad);
+      g.addColorStop(0, 'rgba(255, 110, 75, 0.42)');
+      g.addColorStop(0.7, 'rgba(220, 50, 50, 0.16)');
+      g.addColorStop(1, 'rgba(220, 50, 50, 0)');
+      hudCtx.fillStyle = g;
+      hudCtx.beginPath(); hudCtx.ellipse(sx, sy, rad, rad * 0.5, 0, 0, Math.PI * 2); hudCtx.fill();
+    }
+
+    frames++; uiTick++;
+    if (nowMs - fpsLast >= 500) {
+      const fps = Math.round((frames * 1000) / (nowMs - fpsLast));
+      document.getElementById('perfLabel').textContent = `${fps} fps`;
+      frames = 0; fpsLast = nowMs;
+    }
+    if (uiTick % 12 === 0) updateUI();
+    requestAnimationFrame(renderFrame);
+  }
+  requestAnimationFrame(renderFrame);
+}
+
+boot().catch(err => {
+  document.getElementById('bootStatus').textContent = 'Boot error: ' + err.message;
+  console.error(err);
+});
+</script>
+</body>
+</html>
