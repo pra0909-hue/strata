@@ -10,13 +10,13 @@ import {
   describeAgeCohort,
   describePlace,
   describeMoodTag
-} from "./describe.js";
-import { StrataVault, base64ToBytes } from "./vault.js";
-import { StrataArchiveTracker } from "./archive.js";
-import { ArchaeologicalChronicleL3 } from "./chronicle.js";
-import { ResidentDialogueUZU } from "./dialogue.js";
-import { StrataSoundscape } from "./audio.js";
-import { StrataRenderer } from "./renderer.js";
+} from "./describe.js?v=210";
+import { StrataVault, base64ToBytes } from "./vault.js?v=210";
+import { StrataArchiveTracker } from "./archive.js?v=210";
+import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=210";
+import { ResidentDialogueUZU } from "./dialogue.js?v=210";
+import { StrataSoundscape } from "./audio.js?v=210";
+import { StrataRenderer } from "./renderer.js?v=210";
 
 async function loadStrataWasm() {
   const inline = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '') : '';

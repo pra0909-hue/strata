@@ -1,4 +1,4 @@
-import { escHtml, describeWeather } from "./describe.js";
+import { escHtml, describeWeather } from "./describe.js?v=210";
 
 function isHostedWorkerEnv() {
   const b64 = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '__STRATA') : '__STRATA';

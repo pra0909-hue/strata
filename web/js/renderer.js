@@ -1,5 +1,5 @@
-import { mat4Perspective, mat4Ortho, mat4LookAt, mat4Mul, mat4Invert, vec4Transform } from "./math.js";
-import { getFocusSex, describeBondKind } from "./describe.js";
+import { mat4Perspective, mat4Ortho, mat4LookAt, mat4Mul, mat4Invert, vec4Transform } from "./math.js?v=210";
+import { getFocusSex, describeBondKind } from "./describe.js?v=210";
 import {
   linkProgram,
   create3DBoxGeometry,
@@ -15,7 +15,7 @@ import {
   TREE_3D_VS, TREE_3D_FS,
   AGENT_3D_VS, AGENT_3D_FS,
   PARTICLE_VS, PARTICLE_FS
-} from "./shaders.js";
+} from "./shaders.js?v=210";
 
 const DRAMA_ICONS = ['', '💬', '⚠', '🔥', '⚒', '☂'];
 const DRAMA_COLORS = ['', 'rgba(183,152,255,0.85)', 'rgba(248,113,113,0.9)', 'rgba(251,146,60,0.88)', 'rgba(124,196,181,0.85)', 'rgba(96,165,250,0.9)'];

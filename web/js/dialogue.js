@@ -13,7 +13,7 @@ import {
   describeSomatic,
   describeTemperament,
   decodeRecentSensations
-} from "./describe.js";
+} from "./describe.js?v=210";
 
 function isHostedWorkerEnv() {
   const b64 = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '__STRATA') : '__STRATA';

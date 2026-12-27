@@ -1,4 +1,4 @@
-import { escHtml, describeDialect, getFocusSex, describeSex, describeRole } from "./describe.js";
+import { escHtml, describeDialect, getFocusSex, describeSex, describeRole } from "./describe.js?v=210";
 
 export class StrataArchiveTracker {
   constructor() {
