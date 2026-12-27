@@ -1,5 +1,6 @@
-import { mat4Perspective, mat4Ortho, mat4LookAt, mat4Mul, mat4Invert, vec4Transform } from "./math.js?v=250";
-import { getFocusSex, describeBondKind } from "./describe.js?v=250";
+import { T, F } from "./protocol.js?v=251";
+import { mat4Perspective, mat4Ortho, mat4LookAt, mat4Mul, mat4Invert, vec4Transform } from "./math.js?v=251";
+import { getFocusSex, describeBondKind } from "./describe.js?v=251";
 import {
   linkProgram,
   create3DBoxGeometry,
@@ -15,7 +16,7 @@ import {
   TREE_3D_VS, TREE_3D_FS,
   AGENT_3D_VS, AGENT_3D_FS,
   PARTICLE_VS, PARTICLE_FS
-} from "./shaders.js?v=250";
+} from "./shaders.js?v=251";
 
 const DRAMA_ICONS = ['', '💬', '⚠', '🔥', '⚒', '☂', '🌾'];
 const DRAMA_COLORS = ['', 'rgba(183,152,255,0.85)', 'rgba(248,113,113,0.9)', 'rgba(251,146,60,0.88)', 'rgba(124,196,181,0.85)', 'rgba(96,165,250,0.9)', 'rgba(251,191,36,0.90)'];
@@ -479,9 +480,9 @@ export class StrataRenderer {
   }
 
   updateParticles(dtSec, cam, t, f, focusActive, nightMix, sliceMax) {
-    const inCat = t[16] > 0.5;
-    const weatherKind = Math.floor(t[34] || 0);
-    const weatherInt = Math.max(0, Math.min(1, t[35] || 0));
+    const inCat = t[T.CAT_ACTIVE] > 0.5;
+    const weatherKind = Math.floor(t[T.WEATHER_KIND] || 0);
+    const weatherInt = Math.max(0, Math.min(1, t[T.WEATHER_INTENSITY] || 0));
 
     // High-hit chimney smoke directly from compact active structure buffer
     if (this.lastStructCompactView && this.structCompactCount > 0) {
@@ -553,8 +554,8 @@ export class StrataRenderer {
     }
 
     if (inCat) {
-      const catKind = Math.floor(t[17] || 0);
-      const cx = t[18] - this.gridN * 0.5, cz = t[19] - this.gridN * 0.5, rad = t[20] || 6;
+      const catKind = Math.floor(t[T.CAT_KIND] || 0);
+      const cx = t[T.CAT_CX] - this.gridN * 0.5, cz = t[T.CAT_CY] - this.gridN * 0.5, rad = t[T.CAT_RAD] || 6;
       if (catKind === 5) {
         for (let i = 0; i < 6; i++) {
           const ang = Math.random() * Math.PI * 2, rr = Math.random() * rad * 0.90;
@@ -579,11 +580,11 @@ export class StrataRenderer {
       }
     }
 
-    const curCollapsed = Math.floor(t[39] || 0);
+    const curCollapsed = Math.floor(t[T.BRIDGES_COLLAPSED] || 0);
     if (curCollapsed > this.lastBridgesCollapsed) {
       this.lastBridgesCollapsed = curCollapsed;
-      const bx = inCat ? t[18] - this.gridN * 0.5 : cam.tx;
-      const bz = inCat ? t[19] - this.gridN * 0.5 : cam.tz;
+      const bx = inCat ? t[T.CAT_CX] - this.gridN * 0.5 : cam.tx;
+      const bz = inCat ? t[T.CAT_CY] - this.gridN * 0.5 : cam.tz;
       for (let i = 0; i < 14; i++) {
         const isStone = (i % 3) === 0;
         this.spawnParticle(
@@ -598,9 +599,9 @@ export class StrataRenderer {
       this.lastBridgesCollapsed = curCollapsed;
     }
 
-    if (focusActive && f[0] > 0.5 && f[27] > 0.5) {
+    if (focusActive && f[F.ACTIVE] > 0.5 && f[F.VORTEX_TTL] > 0.5) {
       this.spawnParticle(
-        f[5] - this.gridN * 0.5 + (Math.random() - 0.5) * 0.8, f[7] + 0.6, f[6] - this.gridN * 0.5 + (Math.random() - 0.5) * 0.8,
+        f[F.FX] - this.gridN * 0.5 + (Math.random() - 0.5) * 0.8, f[F.WORLD_Y] + 0.6, f[F.FY] - this.gridN * 0.5 + (Math.random() - 0.5) * 0.8,
         (Math.random() - 0.5) * 0.4, 0.9 + Math.random() * 0.5, (Math.random() - 0.5) * 0.4,
         1.5, 6.0, 1.0, 0.88, 0.44, 0.85
       );
@@ -700,10 +701,10 @@ export class StrataRenderer {
   render(state, t, f, nowMs, dtSec) {
     const gl = this.gl;
     const { cam, lens, lightMode, sliceMax, focusActive, selectedTile, showDrama } = state;
-    const inCat = t[16] > 0.5;
-    const weatherKind = Math.floor(t[34] || 0);
-    const weatherInt = t[35] || 0;
-    const atm = this.computeAtmosphere(f[46] || 34200, lightMode, inCat, weatherKind, weatherInt);
+    const inCat = t[T.CAT_ACTIVE] > 0.5;
+    const weatherKind = Math.floor(t[T.WEATHER_KIND] || 0);
+    const weatherInt = t[T.WEATHER_INTENSITY] || 0;
+    const atm = this.computeAtmosphere(f[F.DAY_SECONDS] || 34200, lightMode, inCat, weatherKind, weatherInt);
     const tSec = nowMs * 0.001;
 
     this.updateParticles(Math.min(0.08, dtSec || 0.016), cam, t, f, focusActive, atm.nightMix, sliceMax);
@@ -940,11 +941,11 @@ export class StrataRenderer {
       ctx.textBaseline = 'alphabetic';
     }
 
-    if (focusActive && f[0] > 0.5 && f[5] < sliceMax && f[6] < sliceMax) {
-      const fp = this.projectWorldToScreen(cam, f[5] - this.gridN * 0.5, f[7] + 0.8, f[6] - this.gridN * 0.5);
+    if (focusActive && f[F.ACTIVE] > 0.5 && f[F.FX] < sliceMax && f[F.FY] < sliceMax) {
+      const fp = this.projectWorldToScreen(cam, f[F.FX] - this.gridN * 0.5, f[F.WORLD_Y] + 0.8, f[F.FY] - this.gridN * 0.5);
       // Glowing dashed bond arc connecting focused resident & bonded partner
-      if (fp && f.length >= 67 && f[64] >= 0 && f[65] >= 0 && f[64] < sliceMax && f[65] < sliceMax) {
-        const pp = this.projectWorldToScreen(cam, f[64] - this.gridN * 0.5, f[66] + 0.65, f[65] - this.gridN * 0.5);
+      if (fp && f.length > F.PARTNER_WY && f[F.PARTNER_FX] >= 0 && f[F.PARTNER_FY] >= 0 && f[F.PARTNER_FX] < sliceMax && f[F.PARTNER_FY] < sliceMax) {
+        const pp = this.projectWorldToScreen(cam, f[F.PARTNER_FX] - this.gridN * 0.5, f[F.PARTNER_WY] + 0.65, f[F.PARTNER_FY] - this.gridN * 0.5);
         if (pp) {
           const midX = (fp[0] + pp[0]) * 0.5;
           const dist2d = Math.hypot(pp[0] - fp[0], pp[1] - fp[1]);
@@ -974,8 +975,8 @@ export class StrataRenderer {
           ctx.arc(pp[0], pp[1], 7.5, 0, Math.PI * 2);
           ctx.stroke();
 
-          const bKind = describeBondKind(f[58] || 0);
-          const pid = Math.floor(f[57] || 0);
+          const bKind = describeBondKind(f[F.BOND_KIND] || 0);
+          const pid = Math.floor(f[F.BOND_PARTNER_ID] || 0);
           if (bKind && pid > 0) {
             const pTag = `${bKind} #${pid}`;
             ctx.font = '600 9.5px ui-monospace, sans-serif';
@@ -1005,7 +1006,7 @@ export class StrataRenderer {
         ctx.beginPath(); ctx.arc(fp[0], fp[1], 17 * pulse, 0, Math.PI * 2); ctx.stroke();
 
         const fSexMark = getFocusSex(f) === 'male' ? '♂' : '♀';
-        const tag = `#${Math.floor(f[1])} · ${Math.floor(f[8])}歳${fSexMark}`;
+        const tag = `#${Math.floor(f[F.ID])} · ${Math.floor(f[F.AGE_YEARS])}歳${fSexMark}`;
         ctx.font = '600 10.5px ui-monospace, sans-serif';
         const tw = ctx.measureText(tag).width + 12;
         const bx = fp[0] - tw * 0.5, by = fp[1] - 32;
@@ -1027,11 +1028,11 @@ export class StrataRenderer {
       }
     }
     if (inCat) {
-      const p = this.projectWorldToScreen(cam, t[18] - this.gridN * 0.5, 2.5, t[19] - this.gridN * 0.5);
+      const p = this.projectWorldToScreen(cam, t[T.CAT_CX] - this.gridN * 0.5, 2.5, t[T.CAT_CY] - this.gridN * 0.5);
       if (p) {
-        const rad = t[20] * (0.35 + 0.85 * t[21]) * (this.viewH / Math.max(40, cam.dist)) * 1.1;
+        const rad = t[T.CAT_RAD] * (0.35 + 0.85 * t[T.CAT_PROG]) * (this.viewH / Math.max(40, cam.dist)) * 1.1;
         const g = ctx.createRadialGradient(p[0], p[1], 2, p[0], p[1], rad);
-        if (Math.floor(t[17] || 0) === 5) {
+        if (Math.floor(t[T.CAT_KIND] || 0) === 5) {
           g.addColorStop(0, 'rgba(70, 195, 255, 0.42)');
           g.addColorStop(0.7, 'rgba(35, 130, 220, 0.16)');
           g.addColorStop(1, 'rgba(35, 130, 220, 0)');

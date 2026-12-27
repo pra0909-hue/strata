@@ -1326,6 +1326,7 @@ const ASSET_MAP = {
   "/index.html": { file: "index.html", contentType: "text/html; charset=utf-8" },
   "/strata_core.wasm": { file: "strata_core.wasm", contentType: "application/wasm" },
   "/css/strata.css": { file: "css/strata.css", contentType: "text/css; charset=utf-8" },
+  "/js/protocol.js": { file: "js/protocol.js", contentType: "application/javascript; charset=utf-8" },
   "/js/math.js": { file: "js/math.js", contentType: "application/javascript; charset=utf-8" },
   "/js/describe.js": { file: "js/describe.js", contentType: "application/javascript; charset=utf-8" },
   "/js/vault.js": { file: "js/vault.js", contentType: "application/javascript; charset=utf-8" },

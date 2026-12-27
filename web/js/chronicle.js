@@ -1,4 +1,5 @@
-import { escHtml, describeWeather } from "./describe.js?v=250";
+import { T } from "./protocol.js?v=251";
+import { escHtml, describeWeather } from "./describe.js?v=251";
 
 function isHostedWorkerEnv() {
   const b64 = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '__STRATA') : '__STRATA';
@@ -16,41 +17,41 @@ export class ArchaeologicalChronicleL3 {
   buildEraDigest(seed, t, srp, reason, rumorHint = '') {
     return {
       seed,
-      year: Math.floor(t[0]),
-      season: Math.floor(t[1]),
+      year: Math.floor(t[T.YEAR]),
+      season: Math.floor(t[T.SEASON]),
       reason,
-      population: Math.floor(t[2]),
-      structures: Math.floor(t[3]),
-      bonds: Math.floor(t[4]),
-      river_bridges: Math.floor(t[5]),
-      closed_bridges: Math.floor(t[38] || 0),
-      bridges_collapsed_total: Math.floor(t[39] || 0),
-      catastrophe_kind: Math.floor(t[17] || 0),
-      collapses_total: Math.floor(t[6]),
-      courtyards: Math.floor(t[24] || 0),
-      express_corridors: Math.floor(t[25] || 0),
-      megastructures: Math.floor(t[26] || 0),
-      cautious_ratio: Number((t[12] / Math.max(1, t[2])).toFixed(2)),
-      ruin_dweller_ratio: Number((t[14] / Math.max(1, t[2])).toFixed(2)),
+      population: Math.floor(t[T.POP]),
+      structures: Math.floor(t[T.STRUCTS]),
+      bonds: Math.floor(t[T.BONDS]),
+      river_bridges: Math.floor(t[T.BRIDGES]),
+      closed_bridges: Math.floor(t[T.CLOSED_BRIDGES] || 0),
+      bridges_collapsed_total: Math.floor(t[T.BRIDGES_COLLAPSED] || 0),
+      catastrophe_kind: Math.floor(t[T.CAT_KIND] || 0),
+      collapses_total: Math.floor(t[T.COLLAPSES]),
+      courtyards: Math.floor(t[T.COURTYARDS] || 0),
+      express_corridors: Math.floor(t[T.CORRIDORS] || 0),
+      megastructures: Math.floor(t[T.MEGASTRUCTURES] || 0),
+      cautious_ratio: Number((t[T.POS_COUNT] / Math.max(1, t[T.POP])).toFixed(2)),
+      ruin_dweller_ratio: Number((t[T.NEG_COUNT] / Math.max(1, t[T.POP])).toFixed(2)),
       climate_vector: Array.from(srp).map(x => Number(x.toFixed(2))),
-      dialect_divergence: Number((t[32] || 0).toFixed(3)),
-      rumor_carriers: Math.floor(t[28] || 0),
-      rumor_peak_carriers: Math.floor(t[29] || 0),
-      rumor_tone: Number((t[30] || 0).toFixed(2)),
-      rumor_gen_span: Math.floor(t[31] || 0),
+      dialect_divergence: Number((t[T.DIALECT_DIV] || 0).toFixed(3)),
+      rumor_carriers: Math.floor(t[T.RUMOR_CARRIERS] || 0),
+      rumor_peak_carriers: Math.floor(t[T.RUMOR_PEAK] || 0),
+      rumor_tone: Number((t[T.RUMOR_TONE] || 0).toFixed(2)),
+      rumor_gen_span: Math.floor(t[T.RUMOR_GEN_SPAN] || 0),
       rumor_echo_hint: String(rumorHint || '').slice(0, 120),
-      weather_label: describeWeather(Math.floor(t[34] || 0)),
-      forest_tiles: Math.floor(t[36] || 0),
-      food_supply: Number((t[40] || 0).toFixed(1)),
-      granary_count: Math.floor(t[41] || 0),
-      hungry_citizens: Math.floor(t[42] || 0),
-      famine_years_total: Math.floor(t[43] || 0),
-      infected_count: Math.floor(t[44] || 0),
-      epidemic_waves_total: Math.floor(t[45] || 0),
-      plague_deaths_total: Math.floor(t[46] || 0),
-      active_ooparts: Math.floor(t[47] || 0),
-      ooparts_created_total: Math.floor(t[48] || 0),
-      ooparts_lost_total: Math.floor(t[49] || 0)
+      weather_label: describeWeather(Math.floor(t[T.WEATHER_KIND] || 0)),
+      forest_tiles: Math.floor(t[T.FOREST_TILES] || 0),
+      food_supply: Number((t[T.FOOD_SUPPLY] || 0).toFixed(1)),
+      granary_count: Math.floor(t[T.GRANARY_COUNT] || 0),
+      hungry_citizens: Math.floor(t[T.HUNGRY_CITIZENS] || 0),
+      famine_years_total: Math.floor(t[T.FAMINE_YEARS] || 0),
+      infected_count: Math.floor(t[T.INFECTED_COUNT] || 0),
+      epidemic_waves_total: Math.floor(t[T.EPIDEMIC_WAVES] || 0),
+      plague_deaths_total: Math.floor(t[T.PLAGUE_DEATHS] || 0),
+      active_ooparts: Math.floor(t[T.ACTIVE_OOPARTS] || 0),
+      ooparts_created_total: Math.floor(t[T.OOPARTS_CREATED] || 0),
+      ooparts_lost_total: Math.floor(t[T.OOPARTS_LOST] || 0)
     };
   }
 
@@ -164,8 +165,8 @@ export class ArchaeologicalChronicleL3 {
   }
 
   maybeAutoTrigger(seed, t, srp, rumorHint = '') {
-    const year = Math.floor(t[0]);
-    const collapses = Math.floor(t[6]);
+    const year = Math.floor(t[T.YEAR]);
+    const collapses = Math.floor(t[T.COLLAPSES]);
     if (this.entries.length === 0 && year >= 4) {
       return this.excavate(seed, t, srp, 'era', rumorHint);
     } else if (collapses > this.lastCollapseCount) {

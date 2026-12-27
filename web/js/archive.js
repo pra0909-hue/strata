@@ -1,4 +1,5 @@
-import { escHtml, describeDialect, getFocusSex, describeSex, describeRole } from "./describe.js?v=250";
+import { T, F, CAUSE_LABELS } from "./protocol.js?v=251";
+import { escHtml, describeDialect, getFocusSex, describeSex, describeRole } from "./describe.js?v=251";
 
 export class StrataArchiveTracker {
   constructor() {
@@ -36,16 +37,16 @@ export class StrataArchiveTracker {
 
   recordLineageStart(f, t) {
     this.lineageTree = [{
-      citizenId: Math.floor(f[1]),
-      lineageId: Math.floor(f[2]),
-      gen: Math.floor(f[3]),
+      citizenId: Math.floor(f[F.ID]),
+      lineageId: Math.floor(f[F.LINEAGE_ID]),
+      gen: Math.floor(f[F.GEN]),
       sex: getFocusSex(f),
-      role: describeRole(f[63] || 0),
-      yearBorn: Math.max(1, Math.floor(t[0] - f[8])),
-      age: Math.floor(f[8]),
+      role: describeRole(f[F.ROLE_TAG] || 0),
+      yearBorn: Math.max(1, Math.floor(t[T.YEAR] - f[F.AGE_YEARS])),
+      age: Math.floor(f[F.AGE_YEARS]),
       cause: '',
-      builds: Math.floor(f[25]),
-      dialect: describeDialect(f[48] || 0),
+      builds: Math.floor(f[F.BUILDS]),
+      dialect: describeDialect(f[F.DIALECT] || 0),
       delusion: '',
       current: true
     }];
@@ -53,27 +54,27 @@ export class StrataArchiveTracker {
   }
 
   recordLineageHop(f, t, prevDelusion) {
-    const causeWord = ['', '老衰', '飢え', '大崩落', '疫病'][Math.floor(f[41])] || '寿命';
+    const causeWord = CAUSE_LABELS[Math.floor(f[F.ANCESTOR_CAUSE])] || '寿命';
     if (this.lineageTree.length > 0) {
       const prev = this.lineageTree[this.lineageTree.length - 1];
       prev.current = false;
-      prev.age = Math.floor(f[42]);
-      prev.deathYear = Math.floor(f[44] || t[0]);
+      prev.age = Math.floor(f[F.ANCESTOR_AGE]);
+      prev.deathYear = Math.floor(f[F.ANCESTOR_DEATH_YEAR] || t[T.YEAR]);
       prev.cause = causeWord;
-      prev.builds = Math.floor(f[43]);
+      prev.builds = Math.floor(f[F.ANCESTOR_BUILDS]);
       if (prevDelusion && !prev.delusion) prev.delusion = prevDelusion;
     }
     this.lineageTree.push({
-      citizenId: Math.floor(f[1]),
-      lineageId: Math.floor(f[2]),
-      gen: Math.floor(f[3]),
+      citizenId: Math.floor(f[F.ID]),
+      lineageId: Math.floor(f[F.LINEAGE_ID]),
+      gen: Math.floor(f[F.GEN]),
       sex: getFocusSex(f),
-      role: describeRole(f[63] || 0),
-      yearBorn: Math.max(1, Math.floor(t[0] - f[8])),
-      age: Math.floor(f[8]),
+      role: describeRole(f[F.ROLE_TAG] || 0),
+      yearBorn: Math.max(1, Math.floor(t[T.YEAR] - f[F.AGE_YEARS])),
+      age: Math.floor(f[F.AGE_YEARS]),
       cause: '',
-      builds: Math.floor(f[25]),
-      dialect: describeDialect(f[48] || 0),
+      builds: Math.floor(f[F.BUILDS]),
+      dialect: describeDialect(f[F.DIALECT] || 0),
       delusion: prevDelusion ? `先代の噂: ${prevDelusion.slice(0, 32)}` : '',
       current: true
     });
@@ -82,14 +83,14 @@ export class StrataArchiveTracker {
   }
 
   updateCurrentNode(f, delusion) {
-    if (!this.lineageTree.length || f[0] < 0.5) return;
+    if (!this.lineageTree.length || f[F.ACTIVE] < 0.5) return;
     const cur = this.lineageTree[this.lineageTree.length - 1];
-    if (cur && cur.citizenId === Math.floor(f[1])) {
-      cur.age = Math.floor(f[8]);
+    if (cur && cur.citizenId === Math.floor(f[F.ID])) {
+      cur.age = Math.floor(f[F.AGE_YEARS]);
       cur.sex = cur.sex || getFocusSex(f);
-      cur.role = f.length > 63 ? describeRole(f[63] || 0) : (cur.role || '');
-      cur.builds = Math.floor(f[25]);
-      cur.dialect = describeDialect(f[48] || 0);
+      cur.role = f.length > F.ROLE_TAG ? describeRole(f[F.ROLE_TAG] || 0) : (cur.role || '');
+      cur.builds = Math.floor(f[F.BUILDS]);
+      cur.dialect = describeDialect(f[F.DIALECT] || 0);
       if (delusion) cur.delusion = delusion;
     }
   }
@@ -111,10 +112,10 @@ export class StrataArchiveTracker {
   }
 
   syncRumorMetrics(t, f) {
-    const activeId = Math.floor(f[49] || 0);
-    const carriers = Math.floor(t[28] || 0);
-    const peak = Math.floor(t[29] || 0);
-    const genSpan = Math.floor(t[31] || 0);
+    const activeId = Math.floor(f[F.RUMOR_ID] || 0);
+    const carriers = Math.floor(t[T.RUMOR_CARRIERS] || 0);
+    const peak = Math.floor(t[T.RUMOR_PEAK] || 0);
+    const genSpan = Math.floor(t[T.RUMOR_GEN_SPAN] || 0);
     if (this.rumorArchive.length > 0) {
       const latest = this.rumorArchive[0];
       if (!activeId || latest.id === activeId || peak >= latest.peak) {
@@ -123,7 +124,7 @@ export class StrataArchiveTracker {
         latest.genSpan = Math.max(latest.genSpan, genSpan);
       }
     }
-    this.renderRumors(t[32] || 0);
+    this.renderRumors(t[T.DIALECT_DIV] || 0);
   }
 
   latestRumorHint() {
@@ -131,14 +132,14 @@ export class StrataArchiveTracker {
   }
 
   sampleYear(t) {
-    const y = Math.floor(t[0]);
+    const y = Math.floor(t[T.YEAR]);
     if (y <= this.lastSampleYear) return;
     this.lastSampleYear = y;
     this.eraHistory.push({
       y,
-      structs: Math.floor(t[3] || 0),
-      megas: Math.floor(t[26] || 0),
-      sigma: Number((t[32] || 0).toFixed(3))
+      structs: Math.floor(t[T.STRUCTS] || 0),
+      megas: Math.floor(t[T.MEGASTRUCTURES] || 0),
+      sigma: Number((t[T.DIALECT_DIV] || 0).toFixed(3))
     });
     if (this.eraHistory.length > 120) this.eraHistory.shift();
     this.renderChart();

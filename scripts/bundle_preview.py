@@ -15,6 +15,7 @@ OUT = pathlib.Path(
 )
 
 MODULE_ORDER = [
+    "protocol.js",
     "math.js",
     "describe.js",
     "vault.js",

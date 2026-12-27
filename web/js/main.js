@@ -1,3 +1,4 @@
+import { T, F } from "./protocol.js?v=251";
 import {
   escHtml,
   formatDayClock,
@@ -11,13 +12,13 @@ import {
   describePlace,
   describeMoodTag,
   describeMealKind
-} from "./describe.js?v=250";
-import { StrataVault, base64ToBytes } from "./vault.js?v=250";
-import { StrataArchiveTracker } from "./archive.js?v=250";
-import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=250";
-import { ResidentDialogueUZU } from "./dialogue.js?v=250";
-import { StrataSoundscape } from "./audio.js?v=250";
-import { StrataRenderer } from "./renderer.js?v=250";
+} from "./describe.js?v=251";
+import { StrataVault, base64ToBytes } from "./vault.js?v=251";
+import { StrataArchiveTracker } from "./archive.js?v=251";
+import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=251";
+import { ResidentDialogueUZU } from "./dialogue.js?v=251";
+import { StrataSoundscape } from "./audio.js?v=251";
+import { StrataRenderer } from "./renderer.js?v=251";
 
 async function loadStrataWasm() {
   const inline = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '') : '';
@@ -25,7 +26,7 @@ async function loadStrataWasm() {
   if (inline && !inline.startsWith('__STRATA')) {
     bytes = base64ToBytes(inline);
   } else {
-    const resp = await fetch('./strata_core.wasm?v=250');
+    const resp = await fetch('./strata_core.wasm?v=251');
     if (!resp.ok) throw new Error(`strata_core.wasm HTTP ${resp.status}`);
     bytes = new Uint8Array(await resp.arrayBuffer());
   }
@@ -108,12 +109,12 @@ async function boot() {
     const f = getFocus();
     return {
       seed: currentSeed,
-      year: Math.floor(t[0]),
-      pop: Math.floor(t[2]),
-      structs: Math.floor(t[3]),
-      megas: Math.floor(t[26] || 0),
-      weather_label: describeWeather(Math.floor(t[34] || 0)),
-      focusActive: focusActive && f[0] > 0.5,
+      year: Math.floor(t[T.YEAR]),
+      pop: Math.floor(t[T.POP]),
+      structs: Math.floor(t[T.STRUCTS]),
+      megas: Math.floor(t[T.MEGASTRUCTURES] || 0),
+      weather_label: describeWeather(Math.floor(t[T.WEATHER_KIND] || 0)),
+      focusActive: focusActive && f[F.ACTIVE] > 0.5,
       chronicle: chronicle.exportState(),
       archive: archive.exportState(),
       chat: residentChat.exportState()
@@ -255,8 +256,8 @@ async function boot() {
     setTimeGear('rt1x');
     cam.autoOrbit = false;
     document.getElementById('btnAutoOrbit').classList.remove('active');
-    cam.targetTx = f[5] - GRID_N * 0.5;
-    cam.targetTz = f[6] - GRID_N * 0.5;
+    cam.targetTx = f[F.FX] - GRID_N * 0.5;
+    cam.targetTz = f[F.FY] - GRID_N * 0.5;
     cam.targetDist = 26;
     cam.targetPitch = 0.42;
 
@@ -286,15 +287,15 @@ async function boot() {
 
   function restoreFocusChromeIfActive() {
     const f = getFocus();
-    const on = focusActive && f[0] > 0.5;
+    const on = focusActive && f[F.ACTIVE] > 0.5;
     document.getElementById('btnFocusPick').classList.toggle('active', on);
     document.getElementById('btnFocusNext').style.display = on ? 'inline-block' : 'none';
     document.getElementById('btnFocusClear').style.display = on ? 'inline-block' : 'none';
     document.getElementById('focusEmptyBox').style.display = on ? 'none' : 'flex';
     document.getElementById('focusActiveWrap').style.display = on ? 'flex' : 'none';
     if (on) {
-      cam.targetTx = f[5] - GRID_N * 0.5;
-      cam.targetTz = f[6] - GRID_N * 0.5;
+      cam.targetTx = f[F.FX] - GRID_N * 0.5;
+      cam.targetTz = f[F.FY] - GRID_N * 0.5;
     }
   }
 
@@ -782,10 +783,10 @@ async function boot() {
     const t = getTelemetry();
     archive.sampleYear(t);
     archive.syncRumorMetrics(t, f);
-    if (focusActive && f[0] > 0.5) {
+    if (focusActive && f[F.ACTIVE] > 0.5) {
       residentChat.syncWithCore(f, t);
-      if (Math.floor(f[1]) === prevId) {
-        residentChat.pushSystem(`10年が経過しました（YEAR ${String(Math.floor(t[0])).padStart(3,'0')} · 住民 #${prevId} は ${Math.floor(f[8])}歳に成長）`);
+      if (Math.floor(f[F.ID]) === prevId) {
+        residentChat.pushSystem(`10年が経過しました（YEAR ${String(Math.floor(t[T.YEAR])).padStart(3,'0')} · 住民 #${prevId} は ${Math.floor(f[F.AGE_YEARS])}歳に成長）`);
       }
     }
     updateUI();
@@ -872,25 +873,25 @@ async function boot() {
     const f = getFocus();
     const srp = new Float32Array(wasm.memory.buffer, wasm.world_srp_axes_ptr(worldPtr), 6);
 
-    sound.update(t, srp, cam.dist, t[33] || 0);
+    sound.update(t, srp, cam.dist, t[T.NIGHT_FACTOR] || 0);
     archive.sampleYear(t);
     archive.syncRumorMetrics(t, f);
     chronicle.maybeAutoTrigger(currentSeed, t, srp, archive.latestRumorHint());
 
-    const dayNum = String(Math.floor(f[45] || 1)).padStart(3, '0');
-    const clockStr = formatDayClock(f[46] || 0);
-    const wKind = Math.floor(t[34] || 0);
-    document.getElementById('clockLabel').textContent = `YEAR ${String(Math.floor(t[0])).padStart(3,'0')} · D${dayNum} · ${clockStr}`;
+    const dayNum = String(Math.floor(f[F.DAY_OF_YEAR] || 1)).padStart(3, '0');
+    const clockStr = formatDayClock(f[F.DAY_SECONDS] || 0);
+    const wKind = Math.floor(t[T.WEATHER_KIND] || 0);
+    document.getElementById('clockLabel').textContent = `YEAR ${String(Math.floor(t[T.YEAR])).padStart(3,'0')} · D${dayNum} · ${clockStr}`;
     document.getElementById('weatherTopLabel').textContent = `${weatherEmoji(wKind)} ${describeWeather(wKind)}`;
-    document.getElementById('forestTopLabel').textContent = `🌲 ${Math.floor(t[36] || 0)}`;
-    document.getElementById('popLabel').textContent = `住民 ${Math.floor(t[2])}`;
-    document.getElementById('structLabel').textContent = `構造 ${Math.floor(t[3])}`;
-    document.getElementById('bridgeLabel').textContent = `架橋 ${Math.floor(t[38] || 0)}本 (${Math.floor(t[5])}マス)`;
+    document.getElementById('forestTopLabel').textContent = `🌲 ${Math.floor(t[T.FOREST_TILES] || 0)}`;
+    document.getElementById('popLabel').textContent = `住民 ${Math.floor(t[T.POP])}`;
+    document.getElementById('structLabel').textContent = `構造 ${Math.floor(t[T.STRUCTS])}`;
+    document.getElementById('bridgeLabel').textContent = `架橋 ${Math.floor(t[T.CLOSED_BRIDGES] || 0)}本 (${Math.floor(t[T.BRIDGES])}マス)`;
     const foodTopEl = document.getElementById('foodTopLabel');
-    if (foodTopEl) foodTopEl.textContent = `🌾 倉 ${Math.floor(t[41] || 0)}`;
+    if (foodTopEl) foodTopEl.textContent = `🌾 倉 ${Math.floor(t[T.GRANARY_COUNT] || 0)}`;
     const plagueTopEl = document.getElementById('plagueTopLabel');
     if (plagueTopEl) {
-      const inf = Math.floor(t[44] || 0);
+      const inf = Math.floor(t[T.INFECTED_COUNT] || 0);
       if (inf >= 12) {
         plagueTopEl.style.display = 'inline';
         plagueTopEl.textContent = `熱病 ${inf}人`;
@@ -898,56 +899,56 @@ async function boot() {
         plagueTopEl.style.display = 'none';
       }
     }
-    document.getElementById('rumorTopLabel').textContent = `噂 ${Math.floor(t[28] || 0)}`;
-    document.getElementById('budgetLabel').textContent = `余力 ${Math.floor(t[15])}/3`;
+    document.getElementById('rumorTopLabel').textContent = `噂 ${Math.floor(t[T.RUMOR_CARRIERS] || 0)}`;
+    document.getElementById('budgetLabel').textContent = `余力 ${Math.floor(t[T.PEBBLE_BUDGET])}/3`;
 
     const yawDeg = Math.round(((cam.yaw * 180 / Math.PI) % 360 + 360) % 360);
     const pitchDeg = Math.round(cam.pitch * 180 / Math.PI);
     document.getElementById('camLabel').textContent = `YAW ${yawDeg}° · PITCH ${pitchDeg}°`;
 
-    const locked = t[16] > 0.5;
+    const locked = t[T.CAT_ACTIVE] > 0.5;
     document.getElementById('sovereignBanner').classList.toggle('visible', locked);
     document.getElementById('lockTag').classList.toggle('visible', locked);
     glCanvas.classList.toggle('locked', locked && activeTool > 0);
-    if (locked) document.getElementById('sovereignText').textContent = `${catNames[Math.floor(t[17])] || '臨界決壊'} 進行中 — 介入不可`;
-    document.querySelectorAll('.tool-btn').forEach(b => { if (Number(b.dataset.tool) > 0) b.disabled = locked || t[15] < 1; });
+    if (locked) document.getElementById('sovereignText').textContent = `${catNames[Math.floor(t[T.CAT_KIND])] || '臨界決壊'} 進行中 — 介入不可`;
+    document.querySelectorAll('.tool-btn').forEach(b => { if (Number(b.dataset.tool) > 0) b.disabled = locked || t[T.PEBBLE_BUDGET] < 1; });
 
-    if (focusActive && f[0] > 0.5) {
+    if (focusActive && f[F.ACTIVE] > 0.5) {
       residentChat.syncWithCore(f, t);
-      const stIdx = Math.floor(f[11]);
+      const stIdx = Math.floor(f[F.STATE]);
       const fSex = getFocusSex(f);
-      document.getElementById('focusTitle').textContent = `住民 #${Math.floor(f[1])} · ${describeAgeCohort(f[8], fSex)} · ${Math.floor(f[8])}歳 · 第${Math.floor(f[3])}世代`;
+      document.getElementById('focusTitle').textContent = `住民 #${Math.floor(f[F.ID])} · ${describeAgeCohort(f[F.AGE_YEARS], fSex)} · ${Math.floor(f[F.AGE_YEARS])}歳 · 第${Math.floor(f[F.GEN])}世代`;
       const pill = document.getElementById('focusStatePill');
       pill.textContent = focusStateNames[stIdx] || '歩行中';
       pill.classList.toggle('flee', stIdx === 3 || locked);
       const moodEl = document.getElementById('focusMoodMeta');
       if (moodEl) {
-        const mood = describeMoodTag(f[10], f[9], f.length > 71 ? f[71] : 0, f.length > 67 ? f[67] : 0.7);
+        const mood = describeMoodTag(f[F.GUT_TONE], f[F.ENERGY], f.length > F.HEALTH_STATE ? f[F.HEALTH_STATE] : 0, f.length > F.SATIETY ? f[F.SATIETY] : 0.7);
         moodEl.textContent = mood.label;
         moodEl.className = `mood-pill ${mood.cls}`;
       }
       document.getElementById('focusEnvText').textContent =
-        `現在地: ${describePlace(f)}（周囲: 尖塔${Math.floor(f[34])} · 中庭${Math.floor(f[32])} · 橋${Math.floor(f[31])} · 木立${Math.floor(f[62] || 0)} · 近隣${Math.floor(f[36])}人）`;
-      const hopTxt = f[4] > 0.5 ? ` · 継承${Math.floor(f[4])}代` : '';
-      document.getElementById('focusLineageMeta').textContent = `家系 #${Math.floor(f[2])}${hopTxt} · 石積み ${Math.floor(f[25])}回`;
-      const vTtl = f[27];
+        `現在地: ${describePlace(f)}（周囲: 尖塔${Math.floor(f[F.NEAR_MEGA])} · 中庭${Math.floor(f[F.NEAR_COURTYARD])} · 橋${Math.floor(f[F.NEAR_BRIDGE])} · 木立${Math.floor(f[F.NEAR_FOREST] || 0)} · 近隣${Math.floor(f[F.NEAR_PEOPLE])}人）`;
+      const hopTxt = f[F.GEN_HOPS] > 0.5 ? ` · 継承${Math.floor(f[F.GEN_HOPS])}代` : '';
+      document.getElementById('focusLineageMeta').textContent = `家系 #${Math.floor(f[F.LINEAGE_ID])}${hopTxt} · 石積み ${Math.floor(f[F.BUILDS])}回`;
+      const vTtl = f[F.VORTEX_TTL];
       document.getElementById('focusVortexMeta').textContent = vTtl > 0.1 ? `記憶渦 ${Math.ceil(vTtl)}s` : '記憶渦 静穏';
-      document.getElementById('focusDialectMeta').textContent = `様式: ${describeDialect(f[48] || 0)}`;
-      document.getElementById('focusRumorMeta').textContent = (f[50] || 0) > 0.10
-        ? `噂保持: 強${Math.round((f[50]||0)*100)}% (近隣${Math.floor(f[55]||0)}人)`
-        : `噂保持: なし (街内${Math.floor(f[53]||0)}人)`;
+      document.getElementById('focusDialectMeta').textContent = `様式: ${describeDialect(f[F.DIALECT] || 0)}`;
+      document.getElementById('focusRumorMeta').textContent = (f[F.RUMOR_STRENGTH] || 0) > 0.10
+        ? `噂保持: 強${Math.round((f[F.RUMOR_STRENGTH]||0)*100)}% (近隣${Math.floor(f[F.NEAR_RUMOR_CARRIERS]||0)}人)`
+        : `噂保持: なし (街内${Math.floor(f[F.CITY_RUMOR_CARRIERS]||0)}人)`;
       const roleEl = document.getElementById('focusRoleMeta');
       const bondEl = document.getElementById('focusBondMeta');
       if (roleEl) {
-        const mealBit = f.length > 68 && f[68] > 0.5 ? ` · 食事: ${describeMealKind(f[68])}` : '';
-        roleEl.textContent = `役割: ${describeRole(f[63] || 0)}${mealBit}`;
+        const mealBit = f.length > F.LAST_MEAL_KIND && f[F.LAST_MEAL_KIND] > 0.5 ? ` · 食事: ${describeMealKind(f[F.LAST_MEAL_KIND])}` : '';
+        roleEl.textContent = `役割: ${describeRole(f[F.ROLE_TAG] || 0)}${mealBit}`;
       }
       if (bondEl) {
-        const pid = Math.floor(f[57] || 0);
-        const bKind = describeBondKind(f[58] || 0);
+        const pid = Math.floor(f[F.BOND_PARTNER_ID] || 0);
+        const bKind = describeBondKind(f[F.BOND_KIND] || 0);
         if (pid > 0 && bKind) {
-          const pAge = Math.floor(f[60] ?? -1);
-          const pSex = f[61] === 1 ? '♂' : f[61] === 0 ? '♀' : '';
+          const pAge = Math.floor(f[F.PARTNER_AGE] ?? -1);
+          const pSex = f[F.PARTNER_SEX] === 1 ? '♂' : f[F.PARTNER_SEX] === 0 ? '♀' : '';
           bondEl.textContent = pAge >= 0 ? `縁: ${bKind} #${pid} (${pAge}歳${pSex})` : `縁: 旧${bKind} #${pid}`;
         } else {
           bondEl.textContent = '縁: なし';
@@ -961,23 +962,23 @@ async function boot() {
       shBtn.classList.toggle('active', renderer.shadowsEnabled);
     }
 
-    document.getElementById('statCourtyards').textContent = `${Math.floor(t[24] || 0)}`;
-    document.getElementById('statCorridors').textContent = `${Math.floor(t[25] || 0)}`;
-    document.getElementById('statMegas').textContent = `${Math.floor(t[26] || 0)}`;
-    document.getElementById('statBonds').textContent = `${Math.floor(t[4])} / ${Math.floor(t[38] || 0)}本(落${Math.floor(t[39] || 0)})`;
-    document.getElementById('statMassErr').textContent = t[8].toExponential(1);
-    document.getElementById('statCulture').textContent = `${(t[32] || 0).toFixed(2)} / ${Math.floor(t[28] || 0)}`;
-    document.getElementById('statCollapses').textContent = `${Math.floor(t[6])} / ${Math.floor(t[7])}`;
+    document.getElementById('statCourtyards').textContent = `${Math.floor(t[T.COURTYARDS] || 0)}`;
+    document.getElementById('statCorridors').textContent = `${Math.floor(t[T.CORRIDORS] || 0)}`;
+    document.getElementById('statMegas').textContent = `${Math.floor(t[T.MEGASTRUCTURES] || 0)}`;
+    document.getElementById('statBonds').textContent = `${Math.floor(t[T.BONDS])} / ${Math.floor(t[T.CLOSED_BRIDGES] || 0)}本(落${Math.floor(t[T.BRIDGES_COLLAPSED] || 0)})`;
+    document.getElementById('statMassErr').textContent = t[T.MATTER_ERROR].toExponential(1);
+    document.getElementById('statCulture').textContent = `${(t[T.DIALECT_DIV] || 0).toFixed(2)} / ${Math.floor(t[T.RUMOR_CARRIERS] || 0)}`;
+    document.getElementById('statCollapses').textContent = `${Math.floor(t[T.COLLAPSES])} / ${Math.floor(t[T.OOV_COUNT])}`;
     const statSocial = document.getElementById('statBonded');
-    if (statSocial) statSocial.textContent = `${Math.floor(t[37] || 0)}人`;
-    document.getElementById('statOE').textContent = t[9].toFixed(4);
-    document.getElementById('lineageSpread').textContent = `μ ${t[10]>=0?'+':''}${t[10].toFixed(2)} / σ ${t[11].toFixed(2)}`;
+    if (statSocial) statSocial.textContent = `${Math.floor(t[T.BONDED_CITIZENS] || 0)}人`;
+    document.getElementById('statOE').textContent = t[T.LIVE_OE].toFixed(4);
+    document.getElementById('lineageSpread').textContent = `μ ${t[T.G_MEAN]>=0?'+':''}${t[T.G_MEAN].toFixed(2)} / σ ${t[T.G_STD].toFixed(2)}`;
 
-    const tot = Math.max(1, t[12] + t[13] + t[14]);
+    const tot = Math.max(1, t[T.POS_COUNT] + t[T.MID_COUNT] + t[T.NEG_COUNT]);
     document.getElementById('lineageBars').innerHTML = [
-      ['警戒系 (g>0.3)', t[12], '#7bd4b5'],
-      ['越境系', t[13], '#aeb8c6'],
-      ['廃墟共生 (g<-0.1)', t[14], '#b392ff']
+      ['警戒系 (g>0.3)', t[T.POS_COUNT], '#7bd4b5'],
+      ['越境系', t[T.MID_COUNT], '#aeb8c6'],
+      ['廃墟共生 (g<-0.1)', t[T.NEG_COUNT], '#b392ff']
     ].map(([k, v, c]) => `<div class="bar-row"><span class="bar-name">${k}</span><div class="bar-track"><div class="bar-fill" style="width:${Math.round(v/tot*100)}%;background:${c};"></div></div><span class="bar-num">${Math.floor(v)}</span></div>`).join('');
 
     let sHtml = '';
@@ -986,7 +987,7 @@ async function boot() {
       sHtml += `<div class="bar-row"><span class="bar-name">${srpNames[i]}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${srp[i]>=0?'#7cc4b5':'#e09160'};"></div></div><span class="bar-num">${srp[i]>=0?'+':''}${srp[i].toFixed(2)}</span></div>`;
     }
     document.getElementById('srpBars').innerHTML = sHtml;
-    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[22])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[23])} · STRATA v2.5`;
+    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[T.GUARD_VERDICT])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[T.GUARD_BLOCKED])} · STRATA v2.5`;
     if (selectedTile) updateInspector();
   }
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import worker from "../worker/index.js";
+import { T, F, TELEMETRY_LEN, FOCUS_LEN } from "../web/js/protocol.js";
 
 // Minimal in-memory Cloudflare KV mock
 class MockKV {
@@ -224,7 +225,7 @@ async function run() {
     assert.equal(got429, true, "Expected 429 rate limit after 5 reports");
   }
 
-  // 8. ETag / 304 Not Modified asset check
+  // 8. ETag / 304 Not Modified asset check + protocol.js route & bijectivity
   {
     const a1 = await worker.fetch(makeReq("/js/main.js"), env, ctx);
     assert.equal(a1.status, 200);
@@ -234,6 +235,17 @@ async function run() {
 
     const a2 = await worker.fetch(makeReq("/js/main.js", { headers: { "If-None-Match": etag } }), env, ctx);
     assert.equal(a2.status, 304);
+
+    const ap = await worker.fetch(makeReq("/js/protocol.js"), env, ctx);
+    assert.equal(ap.status, 200);
+    assert.equal(ap.headers.get("ETag"), '"abc1234"');
+
+    const tVals = Object.values(T).sort((a, b) => a - b);
+    assert.equal(tVals.length, TELEMETRY_LEN);
+    assert.deepEqual(tVals, Array.from({ length: TELEMETRY_LEN }, (_, i) => i));
+    const fVals = Object.values(F).sort((a, b) => a - b);
+    assert.equal(fVals.length, FOCUS_LEN);
+    assert.deepEqual(fVals, Array.from({ length: FOCUS_LEN }, (_, i) => i));
   }
 
   // 9. Great Flood (kind=5) & cascading arch bridge collapse chronicle/chat

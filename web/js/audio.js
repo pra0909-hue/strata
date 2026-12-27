@@ -1,3 +1,4 @@
+import { T } from "./protocol.js?v=251";
 export class StrataSoundscape {
   constructor() {
     this.ctx = null; this.enabled = false; this.master = null;
@@ -79,12 +80,12 @@ export class StrataSoundscape {
   update(t, srp, camDist, nightMix = 0) {
     if (!this.enabled || !this.ctx) return;
     const now = this.ctx.currentTime;
-    const inCat = t[16] > 0.5;
-    const isFlood = inCat && Math.floor(t[17] || 0) === 5;
-    const weatherKind = Math.floor(t[34] || 0);
-    const weatherInt = Math.max(0, Math.min(1, t[35] || 0));
+    const inCat = t[T.CAT_ACTIVE] > 0.5;
+    const isFlood = inCat && Math.floor(t[T.CAT_KIND] || 0) === 5;
+    const weatherKind = Math.floor(t[T.WEATHER_KIND] || 0);
+    const weatherInt = Math.max(0, Math.min(1, t[T.WEATHER_INTENSITY] || 0));
     const proximity = Math.max(0, Math.min(1, 1.35 - camDist / 160));
-    const megas = Math.min(1, (t[26] || 0) / 350);
+    const megas = Math.min(1, (t[T.MEGASTRUCTURES] || 0) / 350);
 
     const hushMul = (weatherKind === 1 || weatherKind === 4) ? 0.72 : (weatherKind === 3 ? 1.45 : 1.0);
     this.windFilter.frequency.setTargetAtTime(220 + proximity * 500 - nightMix * 80 + (srp[1] || 0) * 80 + (weatherKind === 3 ? 180 * weatherInt : 0), now, 0.35);

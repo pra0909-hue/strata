@@ -1,3 +1,4 @@
+import { T, F, EV, CAUSE_LABELS } from "./protocol.js?v=251";
 import {
   escHtml,
   formatDayClock,
@@ -16,7 +17,7 @@ import {
   describeMealKind,
   describeSatiety,
   decodeRecentSensations
-} from "./describe.js?v=250";
+} from "./describe.js?v=251";
 
 function isHostedWorkerEnv() {
   const b64 = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '__STRATA') : '__STRATA';
@@ -95,21 +96,21 @@ export class ResidentDialogueUZU {
   }
 
   bindNewResident(f, t) {
-    this.currentCitizenId = Math.floor(f[1]);
-    this.currentHops = Math.floor(f[4]);
+    this.currentCitizenId = Math.floor(f[F.ID]);
+    this.currentHops = Math.floor(f[F.GEN_HOPS]);
     this.prevDelusion = '';
     this.messages = [];
     this.hasSpoken = false;
     this.pendingInheritanceNotice = false;
     this.lastVortexEvapSeen = false;
-    this.lastSpokenYear = Math.floor(t[0]);
-    this.lastSpokenDay = Math.floor(f[45] || 1);
-    this.lastSpokenSec = f[46] || 0;
+    this.lastSpokenYear = Math.floor(t[T.YEAR]);
+    this.lastSpokenDay = Math.floor(f[F.DAY_OF_YEAR] || 1);
+    this.lastSpokenSec = f[F.DAY_SECONDS] || 0;
     const place = describePlace(f);
     const sex = getFocusSex(f);
-    const role = describeRole(f[63] || 0);
+    const role = describeRole(f[F.ROLE_TAG] || 0);
     if (this.archive) this.archive.recordLineageStart(f, t);
-    this.pushSystem(`住民 #${this.currentCitizenId}（${describeAgeCohort(f[8], sex)}・${Math.floor(f[8])}歳・${role}・第${Math.floor(f[3])}世代）にフォーカス — ${place}`);
+    this.pushSystem(`住民 #${this.currentCitizenId}（${describeAgeCohort(f[F.AGE_YEARS], sex)}・${Math.floor(f[F.AGE_YEARS])}歳・${role}・第${Math.floor(f[F.GEN])}世代）にフォーカス — ${place}`);
   }
 
   onClear() {
@@ -127,42 +128,42 @@ export class ResidentDialogueUZU {
   }
 
   syncWithCore(f, t) {
-    if (f[0] < 0.5) return;
-    const id = Math.floor(f[1]);
-    const hops = Math.floor(f[4]);
-    const evMask = Math.floor(f[47] || 0);
+    if (f[F.ACTIVE] < 0.5) return;
+    const id = Math.floor(f[F.ID]);
+    const hops = Math.floor(f[F.GEN_HOPS]);
+    const evMask = Math.floor(f[F.RECENT_EVENTS] || 0);
 
     if (this.currentCitizenId !== 0 && id !== this.currentCitizenId && hops > this.currentHops) {
-      const causeWord = ['', '老衰', '飢え', '大崩落', '疫病'][Math.floor(f[41])] || '寿命';
+      const causeWord = CAUSE_LABELS[Math.floor(f[F.ANCESTOR_CAUSE])] || '寿命';
       const sex = getFocusSex(f);
       this.currentCitizenId = id;
       this.currentHops = hops;
       this.pendingInheritanceNotice = true;
       const oldDel = this.prevDelusion;
-      this.prevDelusion = `先代（${Math.floor(f[42])}歳没）が語り残した「風の声」の噂が気にかかっている`;
+      this.prevDelusion = `先代（${Math.floor(f[F.ANCESTOR_AGE])}歳没）が語り残した「風の声」の噂が気にかかっている`;
       if (this.archive) this.archive.recordLineageHop(f, t, oldDel);
-      this.pushSystem(`先代（${Math.floor(f[42])}歳・${causeWord}で他界、石積み${Math.floor(f[43])}基）から直系の子孫 #${id}（${describeAgeCohort(f[8], sex)}・${Math.floor(f[8])}歳・第${Math.floor(f[3])}世代）へ継承されました`);
+      this.pushSystem(`先代（${Math.floor(f[F.ANCESTOR_AGE])}歳・${causeWord}で他界、石積み${Math.floor(f[F.ANCESTOR_BUILDS])}基）から直系の子孫 #${id}（${describeAgeCohort(f[F.AGE_YEARS], sex)}・${Math.floor(f[F.AGE_YEARS])}歳・第${Math.floor(f[F.GEN])}世代）へ継承されました`);
     } else if (this.archive) {
       this.archive.updateCurrentNode(f, this.prevDelusion);
     }
 
-    if ((evMask & (1 << 8)) && !this.lastVortexEvapSeen) {
+    if ((evMask & (EV.VORTEX_EVAP)) && !this.lastVortexEvapSeen) {
       this.lastVortexEvapSeen = true;
       this.pushSystem('27秒の記憶渦が蒸発 — ふと気が逸れて立ち止まった');
-    } else if (!(evMask & (1 << 8))) {
+    } else if (!(evMask & (EV.VORTEX_EVAP))) {
       this.lastVortexEvapSeen = false;
     }
   }
 
   buildPerception(f, t) {
-    const year = Math.floor(t[0]);
-    const season = Math.floor(t[1]);
-    const day = Math.floor(f[45] || 1);
-    const daySec = f[46] || 0;
+    const year = Math.floor(t[T.YEAR]);
+    const season = Math.floor(t[T.SEASON]);
+    const day = Math.floor(f[F.DAY_OF_YEAR] || 1);
+    const daySec = f[F.DAY_SECONDS] || 0;
     const catNames = ['', '大崩落', '濃密な瘴気', '大火', '地盤陥没', '大洪水'];
     const seasonNames = ['', '増水期', '濃霧の夏', '乾風の秋', '凍結の冬'];
     const actNames = ['路地を歩いている', '石材を積み足している', '立ち止まって周囲をうかがっている', '崩落から必死に逃げている', '焚き火や軒先で体を休めている'];
-    const stateIdx = Math.floor(f[11]);
+    const stateIdx = Math.floor(f[F.STATE]);
 
     let timeGapYears = 0;
     let timeGapLabel = '初めて';
@@ -177,26 +178,26 @@ export class ResidentDialogueUZU {
     }
 
     let ancestorLegacy = '';
-    if (f[4] > 0.5 && f[42] > 0.5) {
-      const causeWord = ['', '老衰', '飢え', '大崩落', '疫病'][Math.floor(f[41])] || '寿命';
-      ancestorLegacy = `先代（${Math.floor(f[42])}歳で${causeWord}により他界、生前に${Math.floor(f[43])}回石を積んだ）から風の声の噂を聞いた`;
+    if (f[F.GEN_HOPS] > 0.5 && f[F.ANCESTOR_AGE] > 0.5) {
+      const causeWord = CAUSE_LABELS[Math.floor(f[F.ANCESTOR_CAUSE])] || '寿命';
+      ancestorLegacy = `先代（${Math.floor(f[F.ANCESTOR_AGE])}歳で${causeWord}により他界、生前に${Math.floor(f[F.ANCESTOR_BUILDS])}回石を積んだ）から風の声の噂を聞いた`;
     }
 
     const rHint = (this.archive && this.archive.latestRumorHint()) || this.prevDelusion;
     const sex = getFocusSex(f);
-    const ageNum = Number(f[8].toFixed(1));
+    const ageNum = Number(f[F.AGE_YEARS].toFixed(1));
     const ageGroup = ageNum < 15 ? 'child' : ageNum < 30 ? 'youth' : ageNum < 55 ? 'adult' : 'elder';
-    const partnerAge = f.length > 60 ? Math.floor(f[60]) : -1;
-    const partnerSexRaw = f.length > 61 ? Math.floor(f[61]) : -1;
-    const satietyVal = f.length > 67 ? f[67] : 0.65;
-    const stressCause = f.length > 70 ? Math.floor(f[70]) : 0;
-    const healthState = f.length > 71 ? Math.floor(f[71]) : 0;
+    const partnerAge = f.length > F.PARTNER_AGE ? Math.floor(f[F.PARTNER_AGE]) : -1;
+    const partnerSexRaw = f.length > F.PARTNER_SEX ? Math.floor(f[F.PARTNER_SEX]) : -1;
+    const satietyVal = f.length > F.SATIETY ? f[F.SATIETY] : 0.65;
+    const stressCause = f.length > F.STRESS_CAUSE ? Math.floor(f[F.STRESS_CAUSE]) : 0;
+    const healthState = f.length > F.HEALTH_STATE ? Math.floor(f[F.HEALTH_STATE]) : 0;
 
     return {
-      citizen_id: Math.floor(f[1]),
-      lineage_id: Math.floor(f[2]),
-      generation: Math.floor(f[3]),
-      generation_hops: Math.floor(f[4]),
+      citizen_id: Math.floor(f[F.ID]),
+      lineage_id: Math.floor(f[F.LINEAGE_ID]),
+      generation: Math.floor(f[F.GEN]),
+      generation_hops: Math.floor(f[F.GEN_HOPS]),
       age_years: ageNum,
       sex,
       age_group: ageGroup,
@@ -204,67 +205,67 @@ export class ResidentDialogueUZU {
       day_of_year: day,
       time_of_day_label: describeTimeOfDay(daySec),
       season_label: seasonNames[season] || '転換期',
-      weather_label: describeWeather(Math.floor(t[34] || 0)),
+      weather_label: describeWeather(Math.floor(t[T.WEATHER_KIND] || 0)),
       place_desc: describePlace(f),
-      nearby_people: Math.floor(f[36]),
-      nearby_megas: Math.floor(f[34]),
-      nearby_courtyards: Math.floor(f[32]),
-      nearby_bridges: Math.floor(f[31]),
-      nearby_water: Math.floor(f[30]),
-      closed_bridges: Math.floor(t[38] || 0),
-      bridges_collapsed_total: Math.floor(t[39] || 0),
-      near_forest: Math.floor(f[62] || 0),
-      local_scar: Number(f[37].toFixed(2)),
-      local_strata: Number(f[38].toFixed(2)),
+      nearby_people: Math.floor(f[F.NEAR_PEOPLE]),
+      nearby_megas: Math.floor(f[F.NEAR_MEGA]),
+      nearby_courtyards: Math.floor(f[F.NEAR_COURTYARD]),
+      nearby_bridges: Math.floor(f[F.NEAR_BRIDGE]),
+      nearby_water: Math.floor(f[F.NEAR_WATER]),
+      closed_bridges: Math.floor(t[T.CLOSED_BRIDGES] || 0),
+      bridges_collapsed_total: Math.floor(t[T.BRIDGES_COLLAPSED] || 0),
+      near_forest: Math.floor(f[F.NEAR_FOREST] || 0),
+      local_scar: Number(f[F.LOCAL_SCAR].toFixed(2)),
+      local_strata: Number(f[F.LOCAL_STRATA].toFixed(2)),
       action_state: actNames[stateIdx] || '歩いている',
-      structures_built: Math.floor(f[25]),
-      collapses_survived: Math.floor(f[26]),
-      g_scar: Number(f[12].toFixed(2)),
-      crowd_pref: Number(f[13].toFixed(2)),
-      gut_tone: Number(f[10].toFixed(2)),
-      energy: Number(f[9].toFixed(2)),
-      somatic_state: describeSomatic(f[10], f[9], healthState, stressCause, satietyVal),
-      temperament_hint: describeTemperament(f[12], f[13], [f[16], f[17], f[18]]),
-      recent_sensations: decodeRecentSensations(f[47]),
+      structures_built: Math.floor(f[F.BUILDS]),
+      collapses_survived: Math.floor(f[F.COLLAPSES_SURVIVED]),
+      g_scar: Number(f[F.G_SCAR].toFixed(2)),
+      crowd_pref: Number(f[F.CROWD_PREF].toFixed(2)),
+      gut_tone: Number(f[F.GUT_TONE].toFixed(2)),
+      energy: Number(f[F.ENERGY].toFixed(2)),
+      somatic_state: describeSomatic(f[F.GUT_TONE], f[F.ENERGY], healthState, stressCause, satietyVal),
+      temperament_hint: describeTemperament(f[F.G_SCAR], f[F.CROWD_PREF], [f[F.NICHE_0], f[F.NICHE_1], f[F.NICHE_2]]),
+      recent_sensations: decodeRecentSensations(f[F.RECENT_EVENTS]),
       time_gap_years: Number(timeGapYears.toFixed(2)),
       time_gap_label: timeGapLabel,
       ancestor_legacy: ancestorLegacy,
       prev_delusion: this.prevDelusion,
-      in_catastrophe: t[16] > 0.5,
-      catastrophe_label: catNames[Math.floor(t[17])] || '',
-      vortex_active: f[27] > 0.5,
+      in_catastrophe: t[T.CAT_ACTIVE] > 0.5,
+      catastrophe_label: catNames[Math.floor(t[T.CAT_KIND])] || '',
+      vortex_active: f[F.VORTEX_TTL] > 0.5,
       just_inherited: this.pendingInheritanceNotice,
-      dialect_label: describeDialect(f[48] || 0),
-      is_night: (f[54] || 0) > 0.45,
-      carrying_rumor: (f[50] || 0) > 0.12,
-      rumor_tone_hint: describeRumorTone(f[51] || 0),
-      nearby_rumor_carriers: Math.floor(f[55] || 0),
-      city_rumor_carriers: Math.floor(f[53] || 0),
+      dialect_label: describeDialect(f[F.DIALECT] || 0),
+      is_night: (f[F.NIGHT_FACTOR] || 0) > 0.45,
+      carrying_rumor: (f[F.RUMOR_STRENGTH] || 0) > 0.12,
+      rumor_tone_hint: describeRumorTone(f[F.RUMOR_TONE] || 0),
+      nearby_rumor_carriers: Math.floor(f[F.NEAR_RUMOR_CARRIERS] || 0),
+      city_rumor_carriers: Math.floor(f[F.CITY_RUMOR_CARRIERS] || 0),
       rumor_echo_hint: String(rHint || '').slice(0, 120),
-      role_label: describeRole(Math.floor(f[63] || 0)),
-      bond_partner_id: Math.floor(f[57] || 0),
-      bond_kind_label: describeBondKind(Math.floor(f[58] || 0)),
+      role_label: describeRole(Math.floor(f[F.ROLE_TAG] || 0)),
+      bond_partner_id: Math.floor(f[F.BOND_PARTNER_ID] || 0),
+      bond_kind_label: describeBondKind(Math.floor(f[F.BOND_KIND] || 0)),
       bond_partner_age: partnerAge,
       bond_partner_sex_label: partnerSexRaw === 1 ? '男性' : partnerSexRaw === 0 ? '女性' : '',
       bond_partner_alive: partnerAge >= 0,
       satiety: Number(satietyVal.toFixed(2)),
       satiety_label: describeSatiety(satietyVal),
-      last_meal_kind: f.length > 68 ? Math.floor(f[68]) : 0,
-      last_meal_label: describeMealKind(f.length > 68 ? f[68] : 0),
-      near_food: Number((f.length > 69 ? f[69] : 0).toFixed(2)),
-      granary_count: Math.floor(t[41] || 0),
-      hungry_citizens: Math.floor(t[42] || 0),
+      last_meal_kind: f.length > F.LAST_MEAL_KIND ? Math.floor(f[F.LAST_MEAL_KIND]) : 0,
+      last_meal_label: describeMealKind(f.length > F.LAST_MEAL_KIND ? f[F.LAST_MEAL_KIND] : 0),
+      near_food: Number((f.length > F.NEAR_FOOD ? f[F.NEAR_FOOD] : 0).toFixed(2)),
+      granary_count: Math.floor(t[T.GRANARY_COUNT] || 0),
+      hungry_citizens: Math.floor(t[T.HUNGRY_CITIZENS] || 0),
       stress_cause: stressCause,
       health_state: healthState,
       health_label: describeHealth(healthState),
-      near_sick: f.length > 72 ? Math.floor(f[72]) : 0,
-      infected_count: Math.floor(t[44] || 0),
-      epidemic_waves_total: Math.floor(t[45] || 0),
-      mind_tier: f.length > 73 ? Math.floor(f[73]) : 0,
-      near_ooparts: f.length > 74 ? Math.floor(f[74]) : 0,
-      near_lost_ooparts: f.length > 75 ? Math.floor(f[75]) : 0,
-      active_ooparts: Math.floor(t[47] || 0),
-      ooparts_lost_total: Math.floor(t[49] || 0)
+      near_sick: f.length > F.NEAR_SICK ? Math.floor(f[F.NEAR_SICK]) : 0,
+      infected_count: Math.floor(t[T.INFECTED_COUNT] || 0),
+      epidemic_waves_total: Math.floor(t[T.EPIDEMIC_WAVES] || 0),
+      mind_tier: f.length > F.MIND_TIER ? Math.floor(f[F.MIND_TIER]) : 0,
+      near_ooparts: f.length > F.NEAR_OOPARTS ? Math.floor(f[F.NEAR_OOPARTS]) : 0,
+      near_lost_ooparts: f.length > F.NEAR_LOST_OOPARTS ? Math.floor(f[F.NEAR_LOST_OOPARTS]) : 0,
+      active_ooparts: Math.floor(t[T.ACTIVE_OOPARTS] || 0),
+      ooparts_lost_total: Math.floor(t[T.OOPARTS_LOST] || 0)
     };
   }
 
@@ -542,7 +543,7 @@ export class ResidentDialogueUZU {
 
   async send(userMessage, f, t, wasm, worldPtr, sound) {
     const text = (userMessage || '').trim();
-    if (!text || this.inFlight || f[0] < 0.5) return false;
+    if (!text || this.inFlight || f[F.ACTIVE] < 0.5) return false;
     this.inFlight = true;
 
     const perception = this.buildPerception(f, t);
@@ -551,7 +552,7 @@ export class ResidentDialogueUZU {
       .slice(-6)
       .map(m => ({ role: m.role, text: m.text }));
 
-    this.messages.push({ role: 'user', text, meta: `Y${String(perception.year).padStart(3,'0')} ${formatDayClock(f[46] || 0)}` });
+    this.messages.push({ role: 'user', text, meta: `Y${String(perception.year).padStart(3,'0')} ${formatDayClock(f[F.DAY_SECONDS] || 0)}` });
     this.render();
 
     const btn = document.getElementById('btnChatSend');
@@ -585,7 +586,7 @@ export class ResidentDialogueUZU {
     this.pendingInheritanceNotice = false;
     this.lastSpokenYear = perception.year;
     this.lastSpokenDay = perception.day_of_year;
-    this.lastSpokenSec = f[46] || 0;
+    this.lastSpokenSec = f[F.DAY_SECONDS] || 0;
 
     const wb = resData.writeback || {};
     wasm.world_focus_receive_voice(

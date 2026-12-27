@@ -1,3 +1,4 @@
+import { F, EV } from "./protocol.js?v=251";
 export function escHtml(s) {
   return String(s || '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 }
@@ -49,8 +50,8 @@ export function describeRumorTone(tone) {
 }
 
 export function getFocusSex(f) {
-  if (f && f.length > 56) return f[56] >= 0.5 ? 'male' : 'female';
-  const id = Math.floor((f && f[1]) || 1);
+  if (f && f.length > F.SEX) return f[F.SEX] >= 0.5 ? 'male' : 'female';
+  const id = Math.floor((f && f[F.ID]) || 1);
   const h = (Math.imul(id, 2654435761) >>> 0);
   return (((h >>> 16) ^ (h >>> 8)) & 1) === 1 ? 'male' : 'female';
 }
@@ -69,18 +70,18 @@ export function describeAgeCohort(age, sex) {
 }
 
 export function describePlace(f) {
-  const hereTopo = Math.round(f[40]);
-  const nearWater = Math.round(f[30]);
-  const nearBridge = Math.round(f[31]);
-  const nearCourt = Math.round(f[32]);
-  const nearMega = Math.round(f[34]);
-  const scar = f[37];
-  const strata = f[38];
+  const hereTopo = Math.round(f[F.HERE_TOPO]);
+  const nearWater = Math.round(f[F.NEAR_WATER]);
+  const nearBridge = Math.round(f[F.NEAR_BRIDGE]);
+  const nearCourt = Math.round(f[F.NEAR_COURTYARD]);
+  const nearMega = Math.round(f[F.NEAR_MEGA]);
+  const scar = f[F.LOCAL_SCAR];
+  const strata = f[F.LOCAL_STRATA];
 
   if (hereTopo === 4) return '川霧が立ち上るアーチ架橋の上';
   if (hereTopo === 3) return '四方を壁に支えられた高層尖塔の足元';
   if (hereTopo === 2) return '往来が速い直線回廊の石畳';
-  if (hereTopo === 1) return (f[54] || 0) > 0.45 ? '焚き火が揺れる囲い中庭のそば' : '壁に囲まれて風が止んだ湿った中庭';
+  if (hereTopo === 1) return (f[F.NIGHT_FACTOR] || 0) > 0.45 ? '焚き火が揺れる囲い中庭のそば' : '壁に囲まれて風が止んだ湿った中庭';
   if (hereTopo === 5) return nearMega >= 2 ? '高い尖塔群に挟まれた古い石組の軒先' : '人が積み上げた石組の軒下';
   if (nearBridge > 0) return '川を跨ぐ橋のたもと';
   if (nearCourt > 0) return '囲い中庭へ抜ける狭い路地';
@@ -145,24 +146,24 @@ export function describeSatiety(sat) {
 export function decodeRecentSensations(mask) {
   const m = Math.floor(mask || 0);
   const out = [];
-  if (m & (1 << 6)) out.push('激しい崩壊の揺れと煙から逃れた');
-  if (m & (1 << 14)) out.push('増水や揺れで石橋が川へ崩れ落ちる轟音を聞いた');
-  if (m & (1 << 17)) out.push('急な高熱と咳に襲われて寝込みかけた');
-  if (m & (1 << 18)) out.push('長引いた熱がようやく引き始めた');
-  if (m & (1 << 19)) out.push('近所で熱にうなされる住民を見かけた');
-  if (m & (1 << 20)) out.push('誰も思いつかない精巧な石組みの工夫を形にした');
-  if (m & (1 << 21)) out.push('昔の不思議な石組みを直そうとしたが仕組みが分からず傷めてしまった');
-  if (m & (1 << 16)) out.push('食べ物が乏しく空腹をこらえていた');
-  if (m & (1 << 15)) out.push('採れたての食事で腹を満たした');
-  if (m & (1 << 8)) out.push('さっきまで気にしていた気配がふっと頭から抜けて立ち止まった');
-  if (m & (1 << 10)) out.push('すれ違った誰かから不思議な風の噂を耳にした');
-  if (m & (1 << 11)) out.push('夜の軒先や中庭の焚き火で少し体を休めていた');
-  if (m & (1 << 12)) out.push('縁のある相手と顔を合わせた');
-  if (m & (1 << 13)) out.push('雨を軒下でやり過ごした');
-  if (m & (1 << 0)) out.push('自分の手で石材を一段積み足した');
-  if (m & (1 << 1)) out.push('川の上のアーチ架橋を渡った');
-  if (m & (1 << 2)) out.push('壁に囲まれた中庭の空洞へ入った');
-  if (m & (1 << 4)) out.push('見上げるような高い尖塔の影をくぐった');
-  if (m & (1 << 5)) out.push('焦げた匂いに足がすくんでためらった');
+  if (m & (EV.COLLAPSE_ESCAPE)) out.push('激しい崩壊の揺れと煙から逃れた');
+  if (m & (EV.BRIDGE_COLLAPSE)) out.push('増水や揺れで石橋が川へ崩れ落ちる轟音を聞いた');
+  if (m & (EV.FEVER_ONSET)) out.push('急な高熱と咳に襲われて寝込みかけた');
+  if (m & (EV.RECOVERED_FEVER)) out.push('長引いた熱がようやく引き始めた');
+  if (m & (EV.SAW_SICK)) out.push('近所で熱にうなされる住民を見かけた');
+  if (m & (EV.CRAFTED_MASTERWORK)) out.push('誰も思いつかない精巧な石組みの工夫を形にした');
+  if (m & (EV.FAILED_REPAIR)) out.push('昔の不思議な石組みを直そうとしたが仕組みが分からず傷めてしまった');
+  if (m & (EV.FELT_HUNGRY)) out.push('食べ物が乏しく空腹をこらえていた');
+  if (m & (EV.ATE_MEAL)) out.push('採れたての食事で腹を満たした');
+  if (m & (EV.VORTEX_EVAP)) out.push('さっきまで気にしていた気配がふっと頭から抜けて立ち止まった');
+  if (m & (EV.HEARD_RUMOR)) out.push('すれ違った誰かから不思議な風の噂を耳にした');
+  if (m & (EV.HEARTH_REST)) out.push('夜の軒先や中庭の焚き火で少し体を休めていた');
+  if (m & (EV.MET_BOND)) out.push('縁のある相手と顔を合わせた');
+  if (m & (EV.RAIN_SHELTER)) out.push('雨を軒下でやり過ごした');
+  if (m & (EV.BUILT)) out.push('自分の手で石材を一段積み足した');
+  if (m & (EV.CROSSED_BRIDGE)) out.push('川の上のアーチ架橋を渡った');
+  if (m & (EV.ENTERED_COURTYARD)) out.push('壁に囲まれた中庭の空洞へ入った');
+  if (m & (EV.UNDER_MEGA)) out.push('見上げるような高い尖塔の影をくぐった');
+  if (m & (EV.SCAR_HESITATE)) out.push('焦げた匂いに足がすくんでためらった');
   return out;
 }
