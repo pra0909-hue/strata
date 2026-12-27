@@ -1,4 +1,4 @@
-import { escHtml, describeWeather } from "./describe.js?v=210";
+import { escHtml, describeWeather } from "./describe.js?v=220";
 
 function isHostedWorkerEnv() {
   const b64 = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '__STRATA') : '__STRATA';
@@ -23,6 +23,9 @@ export class ArchaeologicalChronicleL3 {
       structures: Math.floor(t[3]),
       bonds: Math.floor(t[4]),
       river_bridges: Math.floor(t[5]),
+      closed_bridges: Math.floor(t[38] || 0),
+      bridges_collapsed_total: Math.floor(t[39] || 0),
+      catastrophe_kind: Math.floor(t[17] || 0),
       collapses_total: Math.floor(t[6]),
       courtyards: Math.floor(t[24] || 0),
       express_corridors: Math.floor(t[25] || 0),
@@ -42,11 +45,18 @@ export class ArchaeologicalChronicleL3 {
   }
 
   synthesizeLocal(d) {
-    const h = (d.seed * 31 + d.year * 17 + d.collapses_total * 13) >>> 0;
+    const h = (d.seed * 31 + d.year * 17 + d.collapses_total * 13 + (d.bridges_collapsed_total || 0) * 7) >>> 0;
     const pick = arr => arr[h % arr.length];
 
     let title, note, rumor;
-    if (d.reason === 'collapse') {
+    if (d.reason === 'collapse' && (d.catastrophe_kind === 5 || (d.bridges_collapsed_total || 0) > 0)) {
+      title = pick(['大洪水と落橋の断層', '増水決壊と川底の碑', '石橋崩落の堆積期']);
+      note = `第${d.year}年層（${d.weather_label}）の河床から、流された石橋の橋脚と厚い泥砂層を確認。累計${d.bridges_collapsed_total || 1}本のアーチ橋が増水で崩れ落ちたが、住民たちは旧橋跡を避け、上流や下流へ新たな渡河橋（現在${d.closed_bridges || 0}本）を架け直した痕跡が残る。`;
+      rumor = pick([
+        '「あの増水の夜、真ん中の石が抜けた途端に橋ごと川へ呑み込まれた。以来、誰も同じ淵へは架けない」',
+        '「川底をさらうと古い橋桁がまだ眠っている。それでも両岸の連中はまた別の瀬を選んで石を渡した」'
+      ]);
+    } else if (d.reason === 'collapse') {
       title = pick(['灰層の断絶期', '崩壊と沈降の層位', '大亀裂の刻印層', '崩落後の中断期']);
       note = `第${d.year}年層（${d.weather_label}）に厚い焼灰と砕石の堆積を確認。直前の連結構造（${d.structures}基）の一部が一気に基礎ごと沈み込み、その上に別の石材で仮設の回廊が張り直された痕跡が残る。`;
       rumor = pick([
@@ -62,11 +72,11 @@ export class ArchaeologicalChronicleL3 {
         '「中庭の石畳だけはなぜか煤がつかない。風向きではなく、壁の囲い方そのもののせいだ」',
         '「四隅の柱が一つ抜けただけで、隣り合う塔まで一斉に軋んだ記録が残っている」'
       ]);
-    } else if (d.river_bridges > 60) {
-      title = pick(['渡河回廊の拡張期', '架橋網の定着期', '双岸連結期']);
-      note = `第${d.year}年層では河川を跨ぐ張出し架橋が${d.river_bridges}か所に達し、${d.express_corridors}本の直線回廊が両岸の集落を貫通している。川底の堆積物から、対岸同士で異質な建築様式が混ざり始めた兆候が見られる。`;
+    } else if ((d.closed_bridges || 0) >= 2 || d.river_bridges > 60) {
+      title = pick(['渡河回廊の拡張期', '双岸石橋の定着期', 'アーチ架橋網の時代']);
+      note = `第${d.year}年層では両岸を完全に繋ぐ石造アーチ橋が${d.closed_bridges || 0}本（計${d.river_bridges}区画）確認され、${d.express_corridors}本の直線回廊が東西の集落を貫通している。橋脚周辺の堆積物から、対岸同士で異質な建築様式が混ざり始めた兆候が見られる。`;
       rumor = pick([
-        '「橋の上を歩く者ほど足取りが速い。誰も設計していないのに、道の方が勝手に伸びた」',
+        '「石橋の灯りが対岸まで繋がってから、霧の匂いまで両岸で混ざり始めた」',
         '「対岸の連中は焦げた跡を嫌わない。橋が架かってから境界の空気が変わった」'
       ]);
     } else if (d.ruin_dweller_ratio > 0.20) {
@@ -83,6 +93,9 @@ export class ArchaeologicalChronicleL3 {
         '「最初に歩かれた細い道が、何十年経ってもそのまま大通りの輪郭になっている」',
         '「川の湿気が強い季節だけ、石の積み方が少し歪むと古い記録にある」'
       ]);
+    }
+    if ((d.closed_bridges || 0) >= 1 && !title.includes('橋') && !title.includes('渡河')) {
+      note += ` 東西を結ぶ石橋は現在${d.closed_bridges}本${(d.bridges_collapsed_total || 0) > 0 ? `（過去の落橋${d.bridges_collapsed_total}本）` : ''}。`;
     }
     if (d.forest_tiles > 400) {
       note += ` 外縁にはなお約${d.forest_tiles}区画の雑木林が残り、雨期の土留めとなっていた。`;

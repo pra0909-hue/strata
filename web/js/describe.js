@@ -120,6 +120,7 @@ export function decodeRecentSensations(mask) {
   const m = Math.floor(mask || 0);
   const out = [];
   if (m & (1 << 6)) out.push('激しい崩壊の揺れと煙から逃れた');
+  if (m & (1 << 14)) out.push('増水や揺れで石橋が川へ崩れ落ちる轟音を聞いた');
   if (m & (1 << 8)) out.push('さっきまで気にしていた気配がふっと頭から抜けて立ち止まった');
   if (m & (1 << 10)) out.push('すれ違った誰かから不思議な風の噂を耳にした');
   if (m & (1 << 11)) out.push('夜の軒先や中庭の焚き火で少し体を休めていた');

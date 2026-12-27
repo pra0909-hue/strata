@@ -412,4 +412,75 @@ mod tests {
             picked.len()
         );
     }
+
+    #[test]
+    fn test_autonomous_bank_to_bank_bridges_and_flood_cascade_conservation() {
+        let mut w = StrataWorld::new(4201, 128);
+        w.fast_forward_years(15);
+
+        let water_tiles = w.water.iter().filter(|&&v| v > 0.68).count();
+        let bridge_tiles = w.struct_alive.iter().filter(|&&a| a == 2).count();
+        assert!(
+            (2..=5).contains(&w.closed_bridges),
+            "Expected 2..=5 closed bank-to-bank bridges on 128x128 SEED 4201 Y15, got {} (bridge_tiles={bridge_tiles}, water_tiles={water_tiles})",
+            w.closed_bridges
+        );
+        assert!(
+            bridge_tiles < water_tiles / 3,
+            "Bridges should not dam the river: bridge_tiles={bridge_tiles}, water_tiles={water_tiles}"
+        );
+        assert!(
+            w.matter_error < 1e-8,
+            "Matter conservation violated before flood: {}",
+            w.matter_error
+        );
+        assert_eq!(w.telemetry_packed[38] as u32, w.closed_bridges);
+        assert_eq!(w.telemetry_packed[39] as u32, w.bridges_collapsed_total);
+
+        // Pick a closed bridge tile and trigger a Great Flood (kind = 5) directly on it
+        let closed_idx = (0..w.cells)
+            .find(|&i| w.struct_alive[i] == 2 && w.bridge_closed[i] == 1)
+            .expect("Expected at least one closed bridge tile");
+        let bx = closed_idx % w.n;
+        let by = closed_idx / w.n;
+        w.catastrophe = Some(crate::world::Catastrophe {
+            kind: 5,
+            cx: bx,
+            cy: by,
+            radius: 6.5,
+            ticks_left: 34,
+            total_ticks: 34,
+        });
+
+        // P40/P42 lockout must hold during Great Flood
+        assert_eq!(
+            w.apply_minimal_intervention(1, bx, by),
+            InterventionError::SovereignLock
+        );
+
+        let before_collapsed = w.bridges_collapsed_total;
+        w.step_n(44);
+        assert!(
+            w.bridges_collapsed_total > before_collapsed,
+            "Expected Great Flood to snap at least one closed bridge arch: before={before_collapsed}, after={}",
+            w.bridges_collapsed_total
+        );
+        assert!(
+            w.matter_error < 1e-8,
+            "Matter conservation violated after flood cascade: {}",
+            w.matter_error
+        );
+
+        // Snapshot v4 round-trip & bit-exact continuation
+        let snap = w.save_snapshot();
+        let mut restored = StrataWorld::load_snapshot(&snap).expect("v4 snapshot load must succeed");
+        assert_eq!(restored.closed_bridges, w.closed_bridges);
+        assert_eq!(restored.bridges_collapsed_total, w.bridges_collapsed_total);
+        w.step_n(60);
+        restored.step_n(60);
+        assert_eq!(restored.closed_bridges, w.closed_bridges);
+        assert_eq!(restored.bridges_collapsed_total, w.bridges_collapsed_total);
+        assert_eq!(restored.srp.state_matrix, w.srp.state_matrix);
+        assert!(restored.matter_error < 1e-8);
+    }
 }

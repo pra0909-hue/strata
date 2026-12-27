@@ -4,13 +4,13 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <link rel="icon" href="data:," />
-<title>STRATA v2.1 — 自律進化・PCF影・感情恒常性・クラウド管理 3D世界箱庭</title>
-<link rel="stylesheet" href="./css/strata.css?v=210" />
+<title>STRATA v2.2 — 自律石造アーチ架橋・大洪水・連鎖崩落 3D世界箱庭</title>
+<link rel="stylesheet" href="./css/strata.css?v=220" />
 </head>
 <body>
 
 <div id="bootOverlay">
-  <div style="letter-spacing:0.16em;font-weight:700;font-size:15px;">STRATA v2.1 · PCF SHADOWS × HOMEOSTASIS × CLOUD MODERATION</div>
+  <div style="letter-spacing:0.16em;font-weight:700;font-size:15px;">STRATA v2.2 · ARCH BRIDGES × GREAT FLOOD × CASCADE</div>
   <div id="bootStatus" style="color:#8a95a6;font-size:11px;">Initializing 128×128 Living World Core...</div>
 </div>
 
@@ -20,8 +20,8 @@
 <div class="topbar">
   <div class="glass brand">
     <div class="brand-title">
-      STRATA v2.1
-      <span class="wasm-tag" id="engineBadge">8-PASS 3D · PCF · BONDS</span>
+      STRATA v2.2
+      <span class="wasm-tag" id="engineBadge">8-PASS 3D · ARCH BRIDGES · FLOOD</span>
     </div>
     <div class="brand-meta">
       <span class="era-pill" id="clockLabel">YEAR 001 · D001 · 09:30:00</span>
@@ -29,7 +29,7 @@
       <span id="forestTopLabel">🌲 0</span>
       <span id="popLabel">住民 0</span>
       <span id="structLabel">構造 0</span>
-      <span id="bridgeLabel">架橋 0</span>
+      <span id="bridgeLabel">架橋 0本 (0マス)</span>
       <span id="rumorTopLabel" style="color:#b798ff;">噂 0</span>
       <span id="camLabel" style="font-family:monospace;color:#a9b4c4;">YAW 45° · PITCH 34°</span>
       <span id="perfLabel" style="font-family:monospace;color:#7cc4b5;">-- fps</span>
@@ -119,7 +119,7 @@
 
 <aside id="drawer" class="glass">
   <div class="drawer-head">
-    <span>STRATA v2.1 · LIVING ARCHIVE</span>
+    <span>STRATA v2.2 · LIVING ARCHIVE</span>
     <span id="seedTag" style="font-family:monospace; color:var(--muted);">SEED 4201</span>
   </div>
   <div class="drawer-tabs">
@@ -229,8 +229,8 @@
 
     <div class="stat-grid">
       <div class="stat-card">
-        <div class="stat-k">連結ボンド / 架橋</div>
-        <div class="stat-v" id="statBonds">0 / 0</div>
+        <div class="stat-k">連結 / 架橋(本・落橋)</div>
+        <div class="stat-v" id="statBonds">0 / 0本(落0)</div>
       </div>
       <div class="stat-card">
         <div class="stat-k">物質保存誤差 (f64)</div>
@@ -350,6 +350,6 @@
 </aside>
 
 <script>window.__STRATA_WASM_BASE64__ = "__STRATA_WASM_BASE64__";</script>
-<script type="module" src="./js/main.js?v=211"></script>
+<script type="module" src="./js/main.js?v=220"></script>
 </body>
 </html>

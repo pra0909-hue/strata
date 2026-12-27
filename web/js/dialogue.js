@@ -13,7 +13,7 @@ import {
   describeSomatic,
   describeTemperament,
   decodeRecentSensations
-} from "./describe.js?v=210";
+} from "./describe.js?v=220";
 
 function isHostedWorkerEnv() {
   const b64 = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '__STRATA') : '__STRATA';
@@ -156,7 +156,7 @@ export class ResidentDialogueUZU {
     const season = Math.floor(t[1]);
     const day = Math.floor(f[45] || 1);
     const daySec = f[46] || 0;
-    const catNames = ['', '大崩落', '濃密な瘴気', '大火', '地盤陥没'];
+    const catNames = ['', '大崩落', '濃密な瘴気', '大火', '地盤陥没', '大洪水'];
     const seasonNames = ['', '増水期', '濃霧の夏', '乾風の秋', '凍結の冬'];
     const actNames = ['路地を歩いている', '石材を積み足している', '立ち止まって周囲をうかがっている', '崩落から必死に逃げている', '焚き火や軒先で体を休めている'];
     const stateIdx = Math.floor(f[11]);
@@ -205,6 +205,8 @@ export class ResidentDialogueUZU {
       nearby_courtyards: Math.floor(f[32]),
       nearby_bridges: Math.floor(f[31]),
       nearby_water: Math.floor(f[30]),
+      closed_bridges: Math.floor(t[38] || 0),
+      bridges_collapsed_total: Math.floor(t[39] || 0),
       near_forest: Math.floor(f[62] || 0),
       local_scar: Number(f[37].toFixed(2)),
       local_strata: Number(f[38].toFixed(2)),
@@ -301,6 +303,7 @@ export class ResidentDialogueUZU {
 
     const msg = userMessage || '';
     const askBond = /友達|仲間|家族|隣人|一緒|知り合い|相棒|子ども|子供|親子|親しい|両親|わが子|誰と|人間関係|縁|仲良し|仲が|仲良/.test(msg);
+    const askBridge = /橋|渡河|対岸|洪水|増水|落橋|決壊|川/.test(msg);
     const askWeather = /天気|雨|雪|霧|嵐|空|晴れ|森|木|林|季節|寒|暑/.test(msg);
     const askFeel = /体調|気分|元気|調子|疲れ|大丈夫|平気|腹/.test(msg);
     const askPast = /昔|過去|親|先代|記憶|年齢|歳|いく|誰|名前|男|女/.test(msg);
@@ -311,6 +314,30 @@ export class ResidentDialogueUZU {
         : `かつての${p.bond_kind_label}だった#${p.bond_partner_id}`)
       : '';
     const forestBit = p.near_forest >= 2 ? `すぐ脇に${p.near_forest}区画ほど雑木林が揺れてる${v.yo}。` : p.near_forest === 1 ? `近くに木立がある${v.neV}。` : '';
+
+    if (askBridge) {
+      const closed = Math.floor(p.closed_bridges || 0);
+      const fell = Math.floor(p.bridges_collapsed_total || 0);
+      const heardSnap = Array.isArray(p.recent_sensations) && p.recent_sensations.some(s => s.includes('石橋が川へ崩れ落ちる'));
+      const fellBit = fell > 0
+        ? (heardSnap ? `さっき石橋が川へ呑まれる轟音を聞いたばかりで足がすくむ${v.yo}。` : `前に増水で${fell}本ほど落ちたから、みんな別の瀬へ架け直してる${v.nda}。`)
+        : '';
+      const reply = closed > 0
+        ? (g === 'child'
+          ? `川には今${closed}本も石の橋が架かってる${v.d}！ ${p.nearby_bridges > 0 ? 'ここからすぐ見えて、対岸まで歩いて渡れるんだ！' : '向こう岸まで灯りが続いててきれいだよ！'}${fellBit}`
+          : g === 'elder'
+          ? (isMale
+            ? `東西の両岸を結ぶ石橋が今は${closed}本ほど立っておるわい。${p.nearby_bridges > 0 ? 'ちょうどこの近くに橋脚が伸びておるな。' : ''}${fellBit}`
+            : `両岸を繋ぐ石の橋が今は${closed}本あるよ。${fellBit || '灯りが川面に映っていい眺めさ。'}`)
+          : `今は両岸を繋ぐ石のアーチ橋が${closed}本ほど架かってる${v.yo}。${p.nearby_bridges > 0 ? `ちょうどそばを橋が伸びていて、対岸の匂いまで届く${v.neV}。` : ''}${fellBit}`)
+        : `${v.p}が見る限り、今はまだ対岸まで繋がりきった石橋は見当たらない${v.neV}。${fellBit}`;
+      return {
+        reply,
+        inner_delusion: fell > 0 ? '落ちた石橋の話を誰かが蒸し返している気がする' : '川の向こう岸へ渡る道を気にする声が混ざった',
+        writeback: { valence: fell > 0 ? -0.08 : 0.12, arousal: 0.35, scent_delta: fell > 0 ? 0.02 : 0.06, fear_delta: fell > 0 ? 0.08 : 0.0 },
+        source: 'uzu-offline-L3'
+      };
+    }
 
     if (askBond) {
       const reply = partnerTxt

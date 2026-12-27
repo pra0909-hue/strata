@@ -80,6 +80,7 @@ export class StrataSoundscape {
     if (!this.enabled || !this.ctx) return;
     const now = this.ctx.currentTime;
     const inCat = t[16] > 0.5;
+    const isFlood = inCat && Math.floor(t[17] || 0) === 5;
     const weatherKind = Math.floor(t[34] || 0);
     const weatherInt = Math.max(0, Math.min(1, t[35] || 0));
     const proximity = Math.max(0, Math.min(1, 1.35 - camDist / 160));
@@ -88,7 +89,7 @@ export class StrataSoundscape {
     const hushMul = (weatherKind === 1 || weatherKind === 4) ? 0.72 : (weatherKind === 3 ? 1.45 : 1.0);
     this.windFilter.frequency.setTargetAtTime(220 + proximity * 500 - nightMix * 80 + (srp[1] || 0) * 80 + (weatherKind === 3 ? 180 * weatherInt : 0), now, 0.35);
     this.windGain.gain.setTargetAtTime(inCat ? 0.38 : (0.14 + proximity * 0.14) * hushMul, now, 0.3);
-    if (this.brookGain) this.brookGain.gain.setTargetAtTime(0.03 + proximity * 0.12, now, 0.4);
+    if (this.brookGain) this.brookGain.gain.setTargetAtTime(isFlood ? 0.38 : 0.03 + proximity * 0.12, now, 0.35);
     if (this.rainGain && this.rainFilter) {
       const rainTarget = (weatherKind === 2 ? 0.18 : weatherKind === 3 ? 0.34 : 0.0) * weatherInt;
       this.rainGain.gain.setTargetAtTime(rainTarget, now, 0.45);
@@ -100,7 +101,7 @@ export class StrataSoundscape {
       this.droneOscs[i].osc.detune.setTargetAtTime(detune * (i + 1) * 0.4, now, 0.6);
       if (i === 3) this.droneOscs[i].g.gain.setTargetAtTime(0.03 + megas * 0.12 + nightMix * 0.06, now, 0.6);
     }
-    this.rumbleGain.gain.setTargetAtTime(inCat ? 0.55 : (weatherKind === 3 ? 0.14 * weatherInt : 0.0), now, 0.25);
+    this.rumbleGain.gain.setTargetAtTime(isFlood ? 0.62 : (inCat ? 0.55 : (weatherKind === 3 ? 0.14 * weatherInt : 0.0)), now, 0.25);
   }
 
   playPebbleChime(toolId) {

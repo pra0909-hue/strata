@@ -604,11 +604,17 @@ void main() {
   }
 
   bool isBridge = topoCode > 0.5 && topoCode < 1.5;
+  bool isClosedBridge = isBridge && topoCode < 1.12;
+  bool isDamagedBridge = isBridge && topoCode >= 1.12;
   bool isCorridor = topoCode > 1.5 && topoCode < 2.5;
   bool isMega = topoCode > 2.5;
   float partId = aPart.x;
 
   if (isBridge && partId > 2.5 && partId < 3.5) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  if (isDamagedBridge && partId > 3.5) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
@@ -618,17 +624,19 @@ void main() {
   }
 
   float strataLift = (water <= 0.68) ? min(1.8, strata * 0.55) : 0.0;
-  float baseY = elev * 5.2 + strataLift + (isBridge ? 0.56 : 0.0);
+  float baseY = elev * 5.2 + strataLift + (isClosedBridge ? 0.62 : (isDamagedBridge ? 0.44 : 0.0));
 
-  float scaleW = isBridge ? 0.98 : (isMega ? 0.92 : (isCorridor ? 0.84 : (0.64 + (1.0 - v * 0.22) * 0.24 + c * 0.10)));
+  float scaleW = isBridge ? 1.0 : (isMega ? 0.92 : (isCorridor ? 0.84 : (0.64 + (1.0 - v * 0.22) * 0.24 + c * 0.10)));
   float supportBoost = 1.0 + min(0.45, bonds * 0.14);
   float massScale = min(1.5, 0.50 + mass * 0.88);
   float megaBoost = isMega ? 2.15 : (isCorridor ? 0.78 : 1.0);
-  float height = isBridge ? 0.42 : ((0.85 + pow(v, 1.25) * 4.2 * supportBoost * megaBoost) * massScale);
+  float height = isBridge ? (isClosedBridge ? 0.50 : 0.38) : ((0.85 + pow(v, 1.25) * 4.2 * supportBoost * megaBoost) * massScale);
 
   vec3 lp = aPos;
   vec3 ln = aNorm;
 
+  int bm = int(bondMask + 0.5);
+  bool bridgeNS = (((bm & 4) != 0) || ((bm & 8) != 0)) && (((bm & 1) == 0) && ((bm & 2) == 0));
   bool nsAxis = (bondMask > 3.5 && bondMask < 12.5 && abs(bondMask - 4.0) < 0.5) || (abs(bondMask - 8.0) < 0.5) || (abs(bondMask - 12.0) < 0.5);
   if (nsAxis && (partId > 2.5 && partId < 3.5)) {
     lp = vec3(lp.z, lp.y, -lp.x);
@@ -647,14 +655,21 @@ void main() {
     }
   }
   if (isBridge && partId < 0.5) {
-    lp.x *= 0.36; lp.z *= 0.36;
-    if (lp.y < 0.0) lp.y = -2.2;
+    lp.x *= 0.44; lp.z *= 0.44;
+    if (lp.y < 0.0) lp.y = -2.6;
   }
   if (isBridge && partId > 0.5 && partId < 1.5) {
-    lp.y = mix(0.25, 0.85, lp.y);
+    if (bridgeNS) { lp.x *= 0.84; lp.z *= 1.06; } else { lp.x *= 1.06; lp.z *= 0.84; }
+    lp.y = mix(0.28, 0.86, lp.y) + (isClosedBridge ? 0.10 : 0.0);
   }
-  if (isBridge && partId > 3.5) {
-    lp = vec3(lp.x * 0.65 + 0.26, lp.y * 0.88 + 0.10, lp.z * 0.65 + 0.34);
+  if (isBridge && partId > 1.5 && partId < 2.5) {
+    if (bridgeNS) { lp.x *= 0.90; lp.z *= 1.04; } else { lp.x *= 1.04; lp.z *= 0.90; }
+    lp.y = mix(0.76, 1.08, lp.y) + (isClosedBridge ? 0.08 : 0.0);
+  }
+  if (isClosedBridge && partId > 3.5) {
+    lp = bridgeNS
+      ? vec3(lp.x * 0.62 + 0.32, lp.y * 0.90 + 0.16, lp.z * 0.62)
+      : vec3(lp.x * 0.62, lp.y * 0.90 + 0.16, lp.z * 0.62 + 0.32);
   }
   if (isMega && partId > 3.5) {
     lp = vec3(lp.x * 0.55 - 0.12, lp.y * 1.18 + 0.10, lp.z * 0.55 + 0.08);
@@ -666,6 +681,9 @@ void main() {
     baseY + lp.y * height,
     (gz - uN * 0.5) + lp.z * scaleW * taper
   );
+  if (isDamagedBridge) {
+    worldPos += vec3(sin(uTime * 16.0 + tileId) * 0.03, 0.0, cos(uTime * 14.0 + tileId) * 0.03);
+  }
   gl_Position = uViewProj * vec4(worldPos, 1.0);
   vLightPos = uLightViewProj * vec4(worldPos, 1.0);
 
@@ -673,7 +691,8 @@ void main() {
   float lumType = 0.0;
   if (uLens == 1) {
     if (isMega) { baseCol = vec3(0.84, 0.66, 1.0); lumType = 3.0; }
-    else if (isBridge) baseCol = vec3(0.42, 0.95, 0.92);
+    else if (isClosedBridge) baseCol = vec3(0.36, 0.96, 0.92);
+    else if (isDamagedBridge) baseCol = vec3(0.98, 0.48, 0.34);
     else if (isCorridor) baseCol = vec3(0.95, 0.78, 0.42);
     else baseCol = vec3(0.36, 0.44, 0.54);
   } else if (uLens == 5) {
@@ -686,7 +705,7 @@ void main() {
       lumType = 1.0;
     }
   } else if (partId < 0.5) {
-    baseCol = vec3(0.36, 0.35, 0.34);
+    baseCol = isDamagedBridge ? vec3(0.28, 0.30, 0.34) : vec3(0.36, 0.35, 0.34);
   } else if (partId > 2.5 && partId < 3.5) {
     vec3 slateBlue = vec3(0.22, 0.30, 0.46);
     vec3 terracotta = vec3(0.72, 0.34, 0.24);
@@ -703,13 +722,15 @@ void main() {
       baseCol = mossVault;
     }
   } else if (partId > 1.5 && partId < 2.5) {
-    baseCol = isBridge ? vec3(0.62, 0.66, 0.68) : vec3(0.72, 0.68, 0.62);
+    baseCol = isBridge ? (isClosedBridge ? vec3(0.70, 0.73, 0.74) : vec3(0.44, 0.47, 0.52)) : vec3(0.72, 0.68, 0.62);
   } else if (partId > 3.5) {
-    baseCol = (isBridge || isMega) ? vec3(1.0, 0.84, 0.50) : vec3(0.34, 0.30, 0.30);
-    if (isBridge || isMega) lumType = 3.0;
+    baseCol = (isClosedBridge || isMega) ? vec3(1.0, 0.84, 0.50) : vec3(0.34, 0.30, 0.30);
+    if (isClosedBridge || isMega) lumType = 3.0;
   } else {
-    if (isBridge) {
-      baseCol = vec3(0.64, 0.69, 0.72);
+    if (isClosedBridge) {
+      baseCol = vec3(0.68, 0.71, 0.72);
+    } else if (isDamagedBridge) {
+      baseCol = vec3(0.45, 0.48, 0.53);
     } else if (isMega) {
       baseCol = vec3(0.74, 0.70, 0.82);
       lumType = 3.0;
@@ -1145,11 +1166,17 @@ void main() {
   }
 
   bool isBridge = topoCode > 0.5 && topoCode < 1.5;
+  bool isClosedBridge = isBridge && topoCode < 1.12;
+  bool isDamagedBridge = isBridge && topoCode >= 1.12;
   bool isCorridor = topoCode > 1.5 && topoCode < 2.5;
   bool isMega = topoCode > 2.5;
   float partId = aPart.x;
 
   if (isBridge && partId > 2.5 && partId < 3.5) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  if (isDamagedBridge && partId > 3.5) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
@@ -1159,14 +1186,16 @@ void main() {
   }
 
   float strataLift = (water <= 0.68) ? min(1.8, strata * 0.55) : 0.0;
-  float baseY = elev * 5.2 + strataLift + (isBridge ? 0.56 : 0.0);
-  float scaleW = isBridge ? 0.98 : (isMega ? 0.92 : (isCorridor ? 0.84 : (0.64 + (1.0 - v * 0.22) * 0.24 + c * 0.10)));
+  float baseY = elev * 5.2 + strataLift + (isClosedBridge ? 0.62 : (isDamagedBridge ? 0.44 : 0.0));
+  float scaleW = isBridge ? 1.0 : (isMega ? 0.92 : (isCorridor ? 0.84 : (0.64 + (1.0 - v * 0.22) * 0.24 + c * 0.10)));
   float supportBoost = 1.0 + min(0.45, bonds * 0.14);
   float massScale = min(1.5, 0.50 + mass * 0.88);
   float megaBoost = isMega ? 2.15 : (isCorridor ? 0.78 : 1.0);
-  float height = isBridge ? 0.42 : ((0.85 + pow(v, 1.25) * 4.2 * supportBoost * megaBoost) * massScale);
+  float height = isBridge ? (isClosedBridge ? 0.50 : 0.38) : ((0.85 + pow(v, 1.25) * 4.2 * supportBoost * megaBoost) * massScale);
 
   vec3 lp = aPos;
+  int bm = int(bondMask + 0.5);
+  bool bridgeNS = (((bm & 4) != 0) || ((bm & 8) != 0)) && (((bm & 1) == 0) && ((bm & 2) == 0));
   bool nsAxis = (bondMask > 3.5 && bondMask < 12.5 && abs(bondMask - 4.0) < 0.5) || (abs(bondMask - 8.0) < 0.5) || (abs(bondMask - 12.0) < 0.5);
   if (nsAxis && (partId > 2.5 && partId < 3.5)) {
     lp = vec3(lp.z, lp.y, -lp.x);
@@ -1183,14 +1212,21 @@ void main() {
     }
   }
   if (isBridge && partId < 0.5) {
-    lp.x *= 0.36; lp.z *= 0.36;
-    if (lp.y < 0.0) lp.y = -2.2;
+    lp.x *= 0.44; lp.z *= 0.44;
+    if (lp.y < 0.0) lp.y = -2.6;
   }
   if (isBridge && partId > 0.5 && partId < 1.5) {
-    lp.y = mix(0.25, 0.85, lp.y);
+    if (bridgeNS) { lp.x *= 0.84; lp.z *= 1.06; } else { lp.x *= 1.06; lp.z *= 0.84; }
+    lp.y = mix(0.28, 0.86, lp.y) + (isClosedBridge ? 0.10 : 0.0);
   }
-  if (isBridge && partId > 3.5) {
-    lp = vec3(lp.x * 0.65 + 0.26, lp.y * 0.88 + 0.10, lp.z * 0.65 + 0.34);
+  if (isBridge && partId > 1.5 && partId < 2.5) {
+    if (bridgeNS) { lp.x *= 0.90; lp.z *= 1.04; } else { lp.x *= 1.04; lp.z *= 0.90; }
+    lp.y = mix(0.76, 1.08, lp.y) + (isClosedBridge ? 0.08 : 0.0);
+  }
+  if (isClosedBridge && partId > 3.5) {
+    lp = bridgeNS
+      ? vec3(lp.x * 0.62 + 0.32, lp.y * 0.90 + 0.16, lp.z * 0.62)
+      : vec3(lp.x * 0.62, lp.y * 0.90 + 0.16, lp.z * 0.62 + 0.32);
   }
   if (isMega && partId > 3.5) {
     lp = vec3(lp.x * 0.55 - 0.12, lp.y * 1.18 + 0.10, lp.z * 0.55 + 0.08);

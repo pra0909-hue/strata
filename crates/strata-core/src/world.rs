@@ -14,7 +14,7 @@ pub const COMPACT_TREE_STRIDE: usize = 8;
 pub const DRAMA_STRIDE: usize = 5;
 pub const MAX_DRAMA_MARKERS: usize = 24;
 pub const AGENT_STRIDE: usize = 8;
-pub const TELEMETRY_LEN: usize = 38;
+pub const TELEMETRY_LEN: usize = 40;
 pub const FOCUS_LEN: usize = 67;
 pub const EMBED_DIM: usize = 24;
 pub const SIM_SECONDS_PER_YEAR: f64 = 365.0 * 86_400.0;
@@ -101,7 +101,7 @@ pub struct Vortex {
 
 #[derive(Clone, Debug)]
 pub struct Catastrophe {
-    pub kind: u32, // 1=cascade, 2=miasma, 3=fire, 4=subsidence
+    pub kind: u32, // 1=cascade, 2=miasma, 3=fire, 4=subsidence, 5=great_flood
     pub cx: usize,
     pub cy: usize,
     pub radius: f64,
@@ -165,6 +165,17 @@ pub struct StrataWorld {
     pub struct_bonds: Vec<u8>,
     pub struct_bond_mask: Vec<u8>,
     pub struct_gen: Vec<u32>,
+
+    // v2.2 Zero-alloc bank-to-bank arch bridge topology & cascading failure state
+    pub(crate) bank_id: Vec<i32>,
+    pub(crate) bridge_closed: Vec<u8>,
+    pub(crate) bridge_dist: Vec<u8>,
+    pub(crate) bridge_was_closed: Vec<u8>, // 0=never closed, 1=intact closed arch, 2=snapped & collapsing
+    pub(crate) bridge_queue: Vec<usize>,
+    pub(crate) bridge_comp_mark: Vec<u8>,
+    pub(crate) active_bridge_spans: u32,
+    pub closed_bridges: u32,
+    pub bridges_collapsed_total: u32,
 
     // Cultural rumor aura per tile (-1.0..=1.0) & zero-alloc contagion scratch
     pub tile_rumor: Vec<f32>,
@@ -331,6 +342,15 @@ impl StrataWorld {
             struct_bonds: vec![0; cells],
             struct_bond_mask: vec![0; cells],
             struct_gen: vec![0; cells],
+            bank_id: vec![-1; cells],
+            bridge_closed: vec![0; cells],
+            bridge_dist: vec![255; cells],
+            bridge_was_closed: vec![0; cells],
+            bridge_queue: Vec::with_capacity(cells),
+            bridge_comp_mark: vec![0; cells],
+            active_bridge_spans: 0,
+            closed_bridges: 0,
+            bridges_collapsed_total: 0,
             tile_rumor: vec![0.0; cells],
             rumor_cell_id: vec![0; cells],
             rumor_cell_str: vec![0.0; cells],
@@ -484,6 +504,235 @@ impl StrataWorld {
                 };
             }
         }
+        self.recompute_land_banks();
+    }
+
+    /// Labels static connected components of land (`water <= 0.68`) once per basin init/load.
+    pub(crate) fn recompute_land_banks(&mut self) {
+        let n = self.n;
+        let cells = self.cells;
+        self.bank_id.fill(-1);
+        let mut cur_bank = 0i32;
+        let dirs: [(isize, isize); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+        for start in 0..cells {
+            if self.water[start] > 0.68 || self.bank_id[start] != -1 {
+                continue;
+            }
+            self.bank_id[start] = cur_bank;
+            self.bridge_queue.clear();
+            self.bridge_queue.push(start);
+            let mut head = 0usize;
+            while head < self.bridge_queue.len() {
+                let u = self.bridge_queue[head];
+                head += 1;
+                let ux = u % n;
+                let uy = u / n;
+                for &(dx, dy) in &dirs {
+                    let nx = ux as isize + dx;
+                    let ny = uy as isize + dy;
+                    if nx >= 0 && ny >= 0 && nx < n as isize && ny < n as isize {
+                        let ni = (ny as usize) * n + (nx as usize);
+                        if self.water[ni] <= 0.68 && self.bank_id[ni] == -1 {
+                            self.bank_id[ni] = cur_bank;
+                            self.bridge_queue.push(ni);
+                        }
+                    }
+                }
+            }
+            cur_bank += 1;
+        }
+    }
+
+    /// Zero-allocation BFS solver detecting bank-to-bank closed arch bridges and snapped-arch cascades.
+    pub(crate) fn sync_bridge_arches(&mut self) {
+        let n = self.n;
+        let cells = self.cells;
+        let dirs: [(isize, isize); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
+
+        // Pass 1: shortest step distance along bridge tiles from any adjacent land cell
+        self.bridge_dist.fill(255);
+        self.bridge_queue.clear();
+        for i in 0..cells {
+            if self.struct_alive[i] != 2 {
+                continue;
+            }
+            let x = i % n;
+            let y = i / n;
+            let mut touches_land = false;
+            for &(dx, dy) in &dirs {
+                let nx = x as isize + dx;
+                let ny = y as isize + dy;
+                if nx >= 0 && ny >= 0 && nx < n as isize && ny < n as isize {
+                    let ni = (ny as usize) * n + (nx as usize);
+                    if self.water[ni] <= 0.68 {
+                        touches_land = true;
+                        break;
+                    }
+                }
+            }
+            if touches_land {
+                self.bridge_dist[i] = 1;
+                self.bridge_queue.push(i);
+            }
+        }
+        let mut head = 0usize;
+        while head < self.bridge_queue.len() {
+            let u = self.bridge_queue[head];
+            head += 1;
+            let next_d = self.bridge_dist[u].saturating_add(1);
+            let ux = u % n;
+            let uy = u / n;
+            for &(dx, dy) in &dirs {
+                let nx = ux as isize + dx;
+                let ny = uy as isize + dy;
+                if nx >= 0 && ny >= 0 && nx < n as isize && ny < n as isize {
+                    let ni = (ny as usize) * n + (nx as usize);
+                    if self.struct_alive[ni] == 2 && self.bridge_dist[ni] == 255 {
+                        self.bridge_dist[ni] = next_d;
+                        self.bridge_queue.push(ni);
+                    }
+                }
+            }
+        }
+
+        // Pass 2: connected bridge components -> bank-to-bank closure & cascading snap detection
+        self.bridge_closed.fill(0);
+        self.bridge_comp_mark.fill(0);
+        let mut closed_count = 0u32;
+        let mut active_spans = 0u32;
+        let mut collapsed_anchors = [(0usize, 0usize); 8];
+        let mut collapsed_anchor_len = 0usize;
+
+        let focused_xy = if self.focused_agent_id != 0 {
+            self.agents
+                .iter()
+                .find(|a| a.id == self.focused_agent_id)
+                .map(|a| (a.x, a.y))
+        } else {
+            None
+        };
+
+        for start in 0..cells {
+            if self.struct_alive[start] != 2 || self.bridge_comp_mark[start] != 0 {
+                continue;
+            }
+            self.bridge_comp_mark[start] = 1;
+            self.bridge_queue.clear();
+            self.bridge_queue.push(start);
+            let mut qhead = 0usize;
+
+            let mut first_bank = -1i32;
+            let mut multi_bank = false;
+            let mut any_intact_before = false;
+            let mut any_collapsing = false;
+            let mut min_lx = n;
+            let mut max_lx = 0usize;
+            let mut min_ly = n;
+            let mut max_ly = 0usize;
+
+            while qhead < self.bridge_queue.len() {
+                let u = self.bridge_queue[qhead];
+                qhead += 1;
+                if self.bridge_was_closed[u] == 1 {
+                    any_intact_before = true;
+                } else if self.bridge_was_closed[u] == 2 {
+                    any_collapsing = true;
+                }
+                let ux = u % n;
+                let uy = u / n;
+                for &(dx, dy) in &dirs {
+                    let nx = ux as isize + dx;
+                    let ny = uy as isize + dy;
+                    if nx < 0 || ny < 0 || nx >= n as isize || ny >= n as isize {
+                        continue;
+                    }
+                    let ni = (ny as usize) * n + (nx as usize);
+                    if self.water[ni] <= 0.68 {
+                        let bid = self.bank_id[ni];
+                        if bid >= 0 {
+                            if first_bank < 0 {
+                                first_bank = bid;
+                            } else if bid != first_bank {
+                                multi_bank = true;
+                            }
+                        }
+                        let lx = nx as usize;
+                        let ly = ny as usize;
+                        if lx < min_lx { min_lx = lx; }
+                        if lx > max_lx { max_lx = lx; }
+                        if ly < min_ly { min_ly = ly; }
+                        if ly > max_ly { max_ly = ly; }
+                    } else if self.struct_alive[ni] == 2 && self.bridge_comp_mark[ni] == 0 {
+                        self.bridge_comp_mark[ni] = 1;
+                        self.bridge_queue.push(ni);
+                    }
+                }
+            }
+
+            let is_closed = multi_bank
+                || (self.bridge_queue.len() >= 3
+                    && min_lx <= max_lx
+                    && (max_lx.saturating_sub(min_lx) >= 5 || max_ly.saturating_sub(min_ly) >= 5));
+
+            if is_closed {
+                closed_count += 1;
+                active_spans += 1;
+                for &u in &self.bridge_queue {
+                    self.bridge_closed[u] = 1;
+                    self.bridge_was_closed[u] = 1;
+                }
+            } else if any_intact_before {
+                // Arch snapped! Trigger cascading failure and imprint scar/fear on adjacent riverbanks.
+                for &u in &self.bridge_queue {
+                    self.bridge_was_closed[u] = 2;
+                    if self.bridge_dist[u] == 1 {
+                        let ux = u % n;
+                        let uy = u / n;
+                        let y0 = (uy as isize - 2).max(0) as usize;
+                        let y1 = (uy as isize + 2).min(n as isize - 1) as usize;
+                        let x0 = (ux as isize - 2).max(0) as usize;
+                        let x1 = (ux as isize + 2).min(n as isize - 1) as usize;
+                        for ly in y0..=y1 {
+                            for lx in x0..=x1 {
+                                if lx.abs_diff(ux) + ly.abs_diff(uy) <= 2 {
+                                    let li = ly * n + lx;
+                                    if self.water[li] <= 0.68 {
+                                        self.shared_scar[li] = (self.shared_scar[li] + 0.34).min(1.0);
+                                        self.karma_fear[li] = (self.karma_fear[li] + 0.24).min(1.0);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                let sx = start % n;
+                let sy = start / n;
+                let mut seen_near = false;
+                for &(ax, ay) in &collapsed_anchors[..collapsed_anchor_len] {
+                    if ax.abs_diff(sx) + ay.abs_diff(sy) <= 18 {
+                        seen_near = true;
+                        break;
+                    }
+                }
+                if !seen_near {
+                    self.bridges_collapsed_total = self.bridges_collapsed_total.saturating_add(1);
+                    if collapsed_anchor_len < collapsed_anchors.len() {
+                        collapsed_anchors[collapsed_anchor_len] = (sx, sy);
+                        collapsed_anchor_len += 1;
+                    }
+                }
+                if let Some((fx, fy)) = focused_xy {
+                    if fx.abs_diff(sx) + fy.abs_diff(sy) <= 32 || self.catastrophe.is_some() {
+                        self.focus_recent_events |= 1 << 14;
+                    }
+                }
+            } else if !any_collapsing {
+                active_spans += 1;
+            }
+        }
+
+        self.closed_bridges = closed_count;
+        self.active_bridge_spans = active_spans;
     }
 
     fn create_genome(&mut self, parent: Option<&Genome>) -> Genome {
@@ -1568,7 +1817,7 @@ impl StrataWorld {
                 let st_bonus = if alive != 0 {
                     (self.struct_p[ni] as f64) * 0.28
                         + (self.struct_r[ni] as f64) * rho_stick * 0.45
-                        + if alive == 2 { 0.72 } else { 0.0 }
+                        + if alive == 2 { if self.bridge_closed[ni] == 1 { 1.05 } else { 0.22 } } else { 0.0 }
                         + if topo == 2 { 0.48 } else if topo == 3 { 0.55 } else { 0.0 }
                 } else if topo == 1 {
                     0.62 // Enclosed courtyard sanctuary attraction
@@ -1853,6 +2102,8 @@ impl StrataWorld {
     }
 
     fn step_morphogenetic_cellular_layer(&mut self) {
+        self.sync_bridge_arches();
+
         let n = self.n;
         let n_dirs: [(isize, isize, u8, u8); 4] = [(1, 0, 1, 2), (-1, 0, 2, 1), (0, 1, 4, 8), (0, -1, 8, 4)];
         let hum_shift = (self.l1_humidity as f32 - 0.5) * 0.16;
@@ -1869,6 +2120,8 @@ impl StrataWorld {
         };
 
         let seed_f = (self.seed & 0xFFFF) as f32 * 0.013;
+        let max_bridges: u32 = if n >= 96 { 5 } else { 3 };
+        let spacing_r: isize = if n >= 96 { 15 } else { 7 };
 
         let mut total_stress = 0.0f64;
         let mut struct_count = 0usize;
@@ -1963,7 +2216,6 @@ impl StrataWorld {
 
                 let mut bonds = 0u8;
                 let mut mask = 0u8;
-                let mut land_anchor = alive != 2;
 
                 for &(dx, dy, bit, _) in &n_dirs {
                     let nx_i = x as isize + dx;
@@ -1975,12 +2227,10 @@ impl StrataWorld {
                     let nb_alive = self.struct_alive[ni];
                     if nb_alive != 0 {
                         let compat = 1.0 - (sv - self.struct_v[ni]).abs() * 0.35 - (sr - self.struct_r[ni]).abs() * 0.35;
-                        if (sc + self.struct_c[ni]) * 0.5 + compat * 0.25 > 0.52 {
+                        let bridge_link = alive == 2 || nb_alive == 2;
+                        if bridge_link || (sc + self.struct_c[ni]) * 0.5 + compat * 0.25 > 0.52 {
                             bonds += 1;
                             mask |= bit;
-                            if nb_alive != 2 {
-                                land_anchor = true;
-                            }
 
                             // v0.3 Express Corridor accelerates vascular energy piping 2.6x!
                             let pipe_boost = if self.struct_topo[i] == 2 || self.struct_topo[ni] == 2 { 2.6 } else { 1.0 };
@@ -2042,71 +2292,241 @@ impl StrataWorld {
                     }
                 }
 
-                // Biomaker-CA cellular budding & cantilevered river bridging (respects Courtyards & Roads!)
-                if !in_cat
+                // v2.2 A: Straight Cantilever Extension of Active Arch Bridge Spans
+                if alive == 2
+                    && !in_cat
+                    && self.bridge_closed[i] == 0
+                    && self.bridge_was_closed[i] == 0
+                    && self.bridge_dist[i] <= 11
+                {
+                    self.struct_energy[i] = (self.struct_energy[i] + 0.045).min(1.2);
+                    let cur_d = self.bridge_dist[i];
+                    let mut forward: Option<(isize, isize, u8)> = None;
+                    for &(pdx, pdy, pbit, _) in &n_dirs {
+                        let px = x as isize + pdx;
+                        let py = y as isize + pdy;
+                        if px < 0 || py < 0 || px >= n as isize || py >= n as isize {
+                            continue;
+                        }
+                        let pi = (py as usize) * n + (px as usize);
+                        let is_pred = if cur_d == 1 {
+                            self.water[pi] <= 0.68
+                        } else {
+                            self.struct_alive[pi] == 2 && self.bridge_dist[pi] < cur_d
+                        };
+                        if is_pred {
+                            forward = Some((-pdx, -pdy, pbit));
+                            break;
+                        }
+                    }
+                    if let Some((fdx, fdy, back_bit)) = forward {
+                        let tx_i = x as isize + fdx;
+                        let ty_i = y as isize + fdy;
+                        if tx_i >= 0 && ty_i >= 0 && tx_i < n as isize && ty_i < n as isize {
+                            let ti = (ty_i as usize) * n + (tx_i as usize);
+                            if self.water[ti] > 0.68 && self.struct_alive[ti] == 0 {
+                                // Enforce 1-tile-wide clean stone span (no lateral bridge tiles)
+                                let mut lateral_bridge = false;
+                                for &(lx_d, ly_d) in &[(-fdy, fdx), (fdy, -fdx)] {
+                                    let lx = tx_i + lx_d;
+                                    let ly = ty_i + ly_d;
+                                    if lx >= 0 && ly >= 0 && lx < n as isize && ly < n as isize {
+                                        if self.struct_alive[(ly as usize) * n + (lx as usize)] == 2 {
+                                            lateral_bridge = true;
+                                            break;
+                                        }
+                                    }
+                                }
+                                if !lateral_bridge && self.env_rng.next_f64() < 0.24 {
+                                    let bud_mass = 0.28_f64.min((self.soil_matter[ti] - 0.15).max(0.0));
+                                    if bud_mass >= 0.08 {
+                                        self.soil_matter[ti] -= bud_mass;
+                                        self.forest[ti] = 0.0;
+                                        self.struct_alive[ti] = 2;
+                                        self.struct_topo[ti] = 2;
+                                        self.struct_mass[ti] = bud_mass;
+                                        self.struct_energy[ti] = 0.55;
+                                        self.struct_v[ti] = 0.22;
+                                        self.struct_p[ti] = (sp + 0.15).clamp(0.25, 0.92);
+                                        self.struct_m[ti] = 0.20;
+                                        self.struct_r[ti] = (sr + 0.18).clamp(0.48, 0.96);
+                                        self.struct_c[ti] = (sc + 0.20).clamp(0.60, 0.98);
+                                        self.struct_b[ti] = sb.clamp(0.18, 0.72);
+                                        self.struct_g_scar[ti] = self.struct_g_scar[i];
+                                        self.struct_dialect[ti] = sd;
+                                        self.struct_bonds[ti] = 1;
+                                        self.struct_bond_mask[ti] = back_bit;
+                                        self.struct_gen[ti] = self.struct_gen[i];
+                                        self.bridge_closed[ti] = 0;
+                                        self.bridge_was_closed[ti] = 0;
+                                        self.bridge_dist[ti] = cur_d.saturating_add(1);
+                                        self.season_build_count = self.season_build_count.saturating_add(1);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // v2.2 B: Initiate a New Spaced Bank-to-Bank Arch Bridgehead from Land Building
+                if alive == 1
+                    && !in_cat
+                    && self.active_bridge_spans < max_bridges
+                    && self.closed_bridges < max_bridges
+                    && self.shared_scar[i] < 0.30
+                    && sc > 0.36
+                    && self.struct_mass[i] > 0.26
+                    && self.struct_energy[i] > 0.32
+                    && self.env_rng.next_f64() < 0.065 * (0.4 + sc as f64)
+                {
+                    let my_bank = self.bank_id[i];
+                    for &(dx, dy, _, opp_bit) in &n_dirs {
+                        let tx_i = x as isize + dx;
+                        let ty_i = y as isize + dy;
+                        if tx_i < 0 || ty_i < 0 || tx_i >= n as isize || ty_i >= n as isize {
+                            continue;
+                        }
+                        let ti = (ty_i as usize) * n + (tx_i as usize);
+                        if self.water[ti] <= 0.68 || self.struct_alive[ti] != 0 {
+                            continue;
+                        }
+                        // Raycast straight across water up to 12 tiles to verify opposite shore reachability
+                        let mut valid_crossing = false;
+                        for step in 2..=12isize {
+                            let rx = x as isize + dx * step;
+                            let ry = y as isize + dy * step;
+                            if rx < 0 || ry < 0 || rx >= n as isize || ry >= n as isize {
+                                break;
+                            }
+                            let ri = (ry as usize) * n + (rx as usize);
+                            if self.water[ri] <= 0.68 {
+                                if (3..=11).contains(&step)
+                                    && (self.bank_id[ri] != my_bank || step >= 5)
+                                    && self.shared_scar[ri] < 0.45
+                                {
+                                    valid_crossing = true;
+                                }
+                                break;
+                            }
+                        }
+                        if !valid_crossing {
+                            continue;
+                        }
+                        // Enforce lateral spacing so bridges stay distinct (2-5 spans, never river-blocking dams)
+                        let sy0 = (ty_i - spacing_r).max(0) as usize;
+                        let sy1 = (ty_i + spacing_r).min(n as isize - 1) as usize;
+                        let sx0 = (tx_i - spacing_r).max(0) as usize;
+                        let sx1 = (tx_i + spacing_r).min(n as isize - 1) as usize;
+                        let mut too_close = false;
+                        'space_chk: for sy in sy0..=sy1 {
+                            for sx in sx0..=sx1 {
+                                if self.struct_alive[sy * n + sx] == 2 {
+                                    too_close = true;
+                                    break 'space_chk;
+                                }
+                            }
+                        }
+                        if too_close {
+                            continue;
+                        }
+                        let bud_mass = 0.28_f64.min((self.soil_matter[ti] - 0.15).max(0.0));
+                        if bud_mass >= 0.08 {
+                            self.soil_matter[ti] -= bud_mass;
+                            self.forest[ti] = 0.0;
+                            self.struct_alive[ti] = 2;
+                            self.struct_topo[ti] = 2;
+                            self.struct_mass[ti] = bud_mass;
+                            self.struct_energy[ti] = 0.60;
+                            self.struct_v[ti] = 0.22;
+                            self.struct_p[ti] = (sp + 0.18).clamp(0.28, 0.94);
+                            self.struct_m[ti] = 0.20;
+                            self.struct_r[ti] = (sr + 0.18).clamp(0.52, 0.96);
+                            self.struct_c[ti] = (sc + 0.22).clamp(0.65, 0.98);
+                            self.struct_b[ti] = sb.clamp(0.18, 0.72);
+                            self.struct_g_scar[ti] = self.struct_g_scar[i];
+                            self.struct_dialect[ti] = sd;
+                            self.struct_bonds[ti] = 1;
+                            self.struct_bond_mask[ti] = opp_bit;
+                            self.struct_gen[ti] = self.struct_gen[i];
+                            self.bridge_closed[ti] = 0;
+                            self.bridge_was_closed[ti] = 0;
+                            self.bridge_dist[ti] = 1;
+                            self.active_bridge_spans = self.active_bridge_spans.saturating_add(1);
+                            self.season_build_count = self.season_build_count.saturating_add(1);
+                            break;
+                        }
+                    }
+                }
+
+                // v2.2 C: Biomaker-CA Land-to-Land Cellular Budding (respects Courtyards & Roads)
+                if alive == 1
+                    && !in_cat
                     && self.struct_energy[i] > 0.48
                     && self.struct_mass[i] > 0.36
                     && (sc > 0.42 || sv > 0.50)
                     && self.env_rng.next_f64() < 0.034 * (0.4 + sc as f64)
                 {
-                    let mut dir_idx = self.env_rng.range_usize(0, 4);
-                    if sc > 0.48 && land_anchor {
-                        for (d, &(dx, dy, _, _)) in n_dirs.iter().enumerate() {
-                            let cx = x as isize + dx;
-                            let cy = y as isize + dy;
-                            if cx >= 0 && cy >= 0 && cx < n as isize && cy < n as isize {
-                                let ci = (cy as usize) * n + (cx as usize);
-                                if self.water[ci] > 0.68 && self.struct_alive[ci] == 0 {
-                                    dir_idx = d;
-                                    break;
-                                }
-                            }
-                        }
-                    }
+                    let dir_idx = self.env_rng.range_usize(0, 4);
                     let (dx, dy, _, opp_bit) = n_dirs[dir_idx];
                     let tx_i = x as isize + dx;
                     let ty_i = y as isize + dy;
                     if tx_i >= 0 && ty_i >= 0 && tx_i < n as isize && ty_i < n as isize {
                         let ti = (ty_i as usize) * n + (tx_i as usize);
                         let is_water = self.water[ti] > 0.68;
-                        let can_bridge = is_water && sc > 0.44 && land_anchor;
                         // Preserve Courtyards (topo==1) & High-Traffic Streets (trails > 0.54) from being smothered!
                         let blocked_by_open_space = !is_water
                             && (self.struct_topo[ti] == 1 || (self.trails[ti] > 0.54 && sc < 0.72));
-                        if self.struct_alive[ti] == 0 && !blocked_by_open_space && (!is_water || can_bridge) {
+                        if self.struct_alive[ti] == 0 && !is_water && !blocked_by_open_space {
                             let bud_mass = (self.struct_mass[i] * 0.42).min(0.22);
                             self.struct_mass[i] -= bud_mass;
                             self.struct_energy[i] *= 0.62;
                             self.forest[ti] = 0.0;
-                            self.struct_alive[ti] = if can_bridge { 2 } else { 1 };
-                            self.struct_topo[ti] = if can_bridge { 2 } else { 0 };
+                            self.struct_alive[ti] = 1;
+                            self.struct_topo[ti] = 0;
                             self.struct_mass[ti] = bud_mass;
                             self.struct_energy[ti] = 0.42;
-                            let bv = (sv + (self.evo_rng.gauss() * 0.05) as f32 - if can_bridge { 0.25 } else { 0.0 }).clamp(0.04, 0.98);
-                            let bp = (sp + (self.evo_rng.gauss() * 0.05) as f32 + if can_bridge { 0.18 } else { 0.0 }).clamp(0.04, 0.98);
-                            let bm = (sm + (self.evo_rng.gauss() * 0.05) as f32 - if can_bridge { 0.22 } else { 0.0 }).clamp(0.04, 0.98);
-                            let br = (sr + (self.evo_rng.gauss() * 0.05) as f32).clamp(0.04, 0.98);
-                            let bc = (sc + (self.evo_rng.gauss() * 0.05) as f32 + if can_bridge { 0.18 } else { 0.0 }).clamp(0.04, 0.98);
-                            let bb = (sb + (self.evo_rng.gauss() * 0.05) as f32).clamp(0.04, 0.98);
-                            self.struct_v[ti] = bv;
-                            self.struct_p[ti] = bp;
-                            self.struct_m[ti] = bm;
-                            self.struct_r[ti] = br;
-                            self.struct_c[ti] = bc;
-                            self.struct_b[ti] = bb;
+                            self.struct_v[ti] = (sv + (self.evo_rng.gauss() * 0.05) as f32).clamp(0.04, 0.98);
+                            self.struct_p[ti] = (sp + (self.evo_rng.gauss() * 0.05) as f32).clamp(0.04, 0.98);
+                            self.struct_m[ti] = (sm + (self.evo_rng.gauss() * 0.05) as f32).clamp(0.04, 0.98);
+                            self.struct_r[ti] = (sr + (self.evo_rng.gauss() * 0.05) as f32).clamp(0.04, 0.98);
+                            self.struct_c[ti] = (sc + (self.evo_rng.gauss() * 0.05) as f32).clamp(0.04, 0.98);
+                            self.struct_b[ti] = (sb + (self.evo_rng.gauss() * 0.05) as f32).clamp(0.04, 0.98);
                             self.struct_g_scar[ti] = self.struct_g_scar[i];
                             self.struct_dialect[ti] = (sd + (self.evo_rng.gauss() * 0.03) as f32).clamp(-1.0, 1.0);
                             self.struct_bonds[ti] = 1;
                             self.struct_bond_mask[ti] = opp_bit;
                             self.struct_gen[ti] = self.struct_gen[i];
+                            self.bridge_closed[ti] = 0;
+                            self.bridge_was_closed[ti] = 0;
+                            self.bridge_dist[ti] = 255;
                             self.season_build_count = self.season_build_count.saturating_add(1);
                         }
                     }
                 }
 
-                // Weathering with strict mass conservation
+                // v2.2 D: Weathering & Cascading Arch Collapse (strict f64 mass conservation)
                 let buttress = 1.0 - ((bonds as f64) * 0.14).min(0.45);
-                let unanchored_pen = if alive == 2 && !land_anchor { 4.5 } else { 1.0 };
+                let unanchored_pen = if alive == 2 {
+                    if self.bridge_was_closed[i] == 2 || self.bridge_dist[i] == 255 {
+                        let crumble = self.struct_mass[i].min(0.055);
+                        self.struct_mass[i] -= crumble;
+                        self.strata_matter[i] += crumble;
+                        9.0
+                    } else if self.bridge_closed[i] == 1 {
+                        if self.struct_mass[i] < 0.36 {
+                            let add = 0.004_f64.min((self.soil_matter[i] - 0.15).max(0.0));
+                            self.soil_matter[i] -= add;
+                            self.struct_mass[i] += add;
+                        }
+                        0.28
+                    } else if self.bridge_dist[i] <= 11 {
+                        0.40
+                    } else {
+                        5.5
+                    }
+                } else {
+                    1.0
+                };
                 let occ_factor = if self.occ_scratch[i] > 0 { 0.55 } else { 1.10 };
                 let mass_drain = (0.0011 + (sb as f64) * 0.0010 + (sv as f64) * 0.0008)
                     * buttress
@@ -2139,6 +2559,9 @@ impl StrataWorld {
                     self.struct_alive[i] = 0;
                     self.struct_bonds[i] = 0;
                     self.struct_bond_mask[i] = 0;
+                    self.bridge_closed[i] = 0;
+                    self.bridge_was_closed[i] = 0;
+                    self.bridge_dist[i] = 255;
                 }
             }
         }
@@ -2172,7 +2595,10 @@ impl StrataWorld {
     fn trigger_sovereign_collapse(&mut self, cx: usize, cy: usize) {
         self.collapse_count = self.collapse_count.saturating_add(1);
         let roll = self.l1_rng.next_f64();
-        let kind = if self.l1_miasma > 0.50 || roll < 0.33 {
+        let wet_flood = self.season == 1 || self.weather_kind == 2 || self.weather_kind == 3 || self.l1_humidity > 0.60;
+        let kind = if (wet_flood && roll < 0.36) || (self.closed_bridges > 0 && roll < 0.22) {
+            5 // great_flood
+        } else if self.l1_miasma > 0.50 || roll < 0.33 {
             2 // miasma
         } else if roll < 0.66 {
             3 // fire
@@ -2182,11 +2608,39 @@ impl StrataWorld {
             4 // subsidence
         };
         let scale_r = (self.n as f64) * 0.14 + self.l1_rng.range_f64(0.02, 0.08) * (self.n as f64);
+        let (final_cx, final_cy, final_r) = if kind == 5 {
+            let n = self.n;
+            let mut chosen = None;
+            let mut seen = 0u32;
+            for i in 0..self.cells {
+                if self.struct_alive[i] == 2 && self.bridge_closed[i] == 1 {
+                    seen += 1;
+                    if self.l1_rng.range_usize(0, seen as usize) == 0 {
+                        chosen = Some((i % n, i / n));
+                    }
+                }
+            }
+            if chosen.is_none() {
+                for i in 0..self.cells {
+                    if self.water[i] > 0.68 {
+                        seen += 1;
+                        if self.l1_rng.range_usize(0, seen as usize) == 0 {
+                            chosen = Some((i % n, i / n));
+                        }
+                    }
+                }
+            }
+            let (fx, fy) = chosen.unwrap_or((cx, cy));
+            (fx, fy, (scale_r * 1.15).max(5.0))
+        } else {
+            (cx, cy, scale_r.max(3.8))
+        };
+
         self.catastrophe = Some(Catastrophe {
             kind,
-            cx,
-            cy,
-            radius: scale_r.max(3.8),
+            cx: final_cx,
+            cy: final_cy,
+            radius: final_r,
             ticks_left: 34,
             total_ticks: 34,
         });
@@ -2198,10 +2652,10 @@ impl StrataWorld {
     }
 
     fn step_catastrophe(&mut self) {
-        let (cx, cy, radius, ticks_left, total_ticks) = match self.catastrophe.as_mut() {
+        let (kind, cx, cy, radius, ticks_left, total_ticks) = match self.catastrophe.as_mut() {
             Some(c) => {
                 c.ticks_left = c.ticks_left.saturating_sub(1);
-                (c.cx, c.cy, c.radius, c.ticks_left, c.total_ticks)
+                (c.kind, c.cx, c.cy, c.radius, c.ticks_left, c.total_ticks)
             }
             None => return,
         };
@@ -2223,11 +2677,20 @@ impl StrataWorld {
                     }
                     let i = y * n + x;
                     let intensity = (1.0 - d / (radius + 1.2)).max(0.0);
-                    self.shared_scar[i] = (self.shared_scar[i] + (intensity as f32) * 0.28).min(1.0);
+                    let extra_scar = if kind == 5 && self.struct_alive[i] == 2 { 0.36 } else { 0.28 };
+                    self.shared_scar[i] = (self.shared_scar[i] + (intensity as f32) * extra_scar).min(1.0);
                     self.forest[i] *= 0.65;
                     if self.struct_alive[i] != 0 {
-                        let shatter = intensity * (0.20 + (self.struct_b[i] as f64) * 0.42 - (self.struct_r[i] as f64) * 0.16);
-                        let drop_m = self.struct_mass[i].min(shatter.max(0.04));
+                        let drop_m = if kind == 5 && self.struct_alive[i] == 2 {
+                            let shatter = intensity * (0.48 + (self.struct_b[i] as f64) * 0.45 - (self.struct_r[i] as f64) * 0.10);
+                            self.struct_mass[i].min(shatter.max(0.11))
+                        } else {
+                            let mut shatter = intensity * (0.20 + (self.struct_b[i] as f64) * 0.42 - (self.struct_r[i] as f64) * 0.16);
+                            if kind == 5 {
+                                shatter *= if self.water[i] > 0.45 { 1.40 } else { 0.50 };
+                            }
+                            self.struct_mass[i].min(shatter.max(0.04))
+                        };
                         self.struct_mass[i] -= drop_m;
                         self.strata_matter[i] += drop_m;
                         self.strata_trait_r[i] = self.strata_trait_r[i] * 0.5 + self.struct_r[i] * 0.5;
@@ -2238,10 +2701,14 @@ impl StrataWorld {
                             self.struct_alive[i] = 0;
                             self.struct_bonds[i] = 0;
                             self.struct_bond_mask[i] = 0;
+                            self.bridge_closed[i] = 0;
+                            self.bridge_was_closed[i] = 0;
+                            self.bridge_dist[i] = 255;
                         }
                     }
                 }
             }
+            self.sync_bridge_arches();
         }
 
         if ticks_left == 0 {
@@ -2716,9 +3183,9 @@ impl StrataWorld {
                 let s_gs = self.struct_g_scar[i];
                 let s_bd = self.struct_bonds[i] as f32;
                 let s_bm = self.struct_bond_mask[i] as f32;
-                // Encoded topology code for GPU shader: 0=normal, 1=bridge, 2=corridor, 3=megastructure
+                // Encoded topology code for GPU shader: 0=normal, 1.0=closed bridge, 1.25=unclosed/collapsing bridge, 2=corridor, 3=megastructure
                 let gpu_code = if alive == 2 {
-                    1.0
+                    if self.bridge_closed[i] == 1 { 1.0 } else { 1.25 }
                 } else if topo == 3 {
                     3.0
                 } else if topo == 2 {
@@ -2839,7 +3306,11 @@ impl StrataWorld {
                 let ci = ag.y * n + ag.x;
                 let water = self.water[ci];
                 let strata_lift = if water <= 0.68 { (self.strata_matter[ci] as f32 * 0.55).min(1.8) } else { 0.0 };
-                let world_y = self.elevation[ci] * 5.2 + strata_lift + if self.struct_alive[ci] == 2 { 0.92 } else { 0.10 };
+                let world_y = self.elevation[ci] * 5.2 + strata_lift + if self.struct_alive[ci] == 2 {
+                    if self.bridge_closed[ci] == 1 { 1.04 } else { 0.80 }
+                } else {
+                    0.10
+                };
                 let rumor_signed = if ag.rumor_strength > 0.10 {
                     ag.rumor_strength * if ag.rumor_tone >= 0.0 { 1.0 } else { -1.0 }
                 } else {
@@ -2975,6 +3446,8 @@ impl StrataWorld {
             self.weather_intensity as f64,
             forest_tiles as f64,
             bonded_citizens as f64,
+            self.closed_bridges as f64,
+            self.bridges_collapsed_total as f64,
         ];
 
         self.sync_focus_packed();

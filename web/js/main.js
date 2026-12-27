@@ -10,13 +10,13 @@ import {
   describeAgeCohort,
   describePlace,
   describeMoodTag
-} from "./describe.js?v=210";
-import { StrataVault, base64ToBytes } from "./vault.js?v=210";
-import { StrataArchiveTracker } from "./archive.js?v=210";
-import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=210";
-import { ResidentDialogueUZU } from "./dialogue.js?v=210";
-import { StrataSoundscape } from "./audio.js?v=210";
-import { StrataRenderer } from "./renderer.js?v=210";
+} from "./describe.js?v=220";
+import { StrataVault, base64ToBytes } from "./vault.js?v=220";
+import { StrataArchiveTracker } from "./archive.js?v=220";
+import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=220";
+import { ResidentDialogueUZU } from "./dialogue.js?v=220";
+import { StrataSoundscape } from "./audio.js?v=220";
+import { StrataRenderer } from "./renderer.js?v=220";
 
 async function loadStrataWasm() {
   const inline = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '') : '';
@@ -24,7 +24,7 @@ async function loadStrataWasm() {
   if (inline && !inline.startsWith('__STRATA')) {
     bytes = base64ToBytes(inline);
   } else {
-    const resp = await fetch('./strata_core.wasm?v=210');
+    const resp = await fetch('./strata_core.wasm?v=220');
     if (!resp.ok) throw new Error(`strata_core.wasm HTTP ${resp.status}`);
     bytes = new Uint8Array(await resp.arrayBuffer());
   }
@@ -862,7 +862,7 @@ async function boot() {
   }
 
   const srpNames = ['垂直傾性','透過傾性','代謝傾性','共鳴傾性','連結傾性','剛性傾性'];
-  const catNames = ['', '臨界構造決壊', '瘴気氾濫', '臨界大火', '地盤陥没'];
+  const catNames = ['', '臨界構造決壊', '瘴気氾濫', '臨界大火', '地盤陥没', '大洪水（増水決壊）'];
   const verdicts = ['NORMAL', 'FLAGGED', 'RESTRICTED'];
   const focusStateNames = ['歩行中', '石積み中', 'ためらい', '逃走中', '休息中'];
 
@@ -884,7 +884,7 @@ async function boot() {
     document.getElementById('forestTopLabel').textContent = `🌲 ${Math.floor(t[36] || 0)}`;
     document.getElementById('popLabel').textContent = `住民 ${Math.floor(t[2])}`;
     document.getElementById('structLabel').textContent = `構造 ${Math.floor(t[3])}`;
-    document.getElementById('bridgeLabel').textContent = `架橋 ${Math.floor(t[5])}`;
+    document.getElementById('bridgeLabel').textContent = `架橋 ${Math.floor(t[38] || 0)}本 (${Math.floor(t[5])}マス)`;
     document.getElementById('rumorTopLabel').textContent = `噂 ${Math.floor(t[28] || 0)}`;
     document.getElementById('budgetLabel').textContent = `余力 ${Math.floor(t[15])}/3`;
 
@@ -948,7 +948,7 @@ async function boot() {
     document.getElementById('statCourtyards').textContent = `${Math.floor(t[24] || 0)}`;
     document.getElementById('statCorridors').textContent = `${Math.floor(t[25] || 0)}`;
     document.getElementById('statMegas').textContent = `${Math.floor(t[26] || 0)}`;
-    document.getElementById('statBonds').textContent = `${Math.floor(t[4])} / ${Math.floor(t[5])}`;
+    document.getElementById('statBonds').textContent = `${Math.floor(t[4])} / ${Math.floor(t[38] || 0)}本(落${Math.floor(t[39] || 0)})`;
     document.getElementById('statMassErr').textContent = t[8].toExponential(1);
     document.getElementById('statCulture').textContent = `${(t[32] || 0).toFixed(2)} / ${Math.floor(t[28] || 0)}`;
     document.getElementById('statCollapses').textContent = `${Math.floor(t[6])} / ${Math.floor(t[7])}`;
@@ -970,7 +970,7 @@ async function boot() {
       sHtml += `<div class="bar-row"><span class="bar-name">${srpNames[i]}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${srp[i]>=0?'#7cc4b5':'#e09160'};"></div></div><span class="bar-num">${srp[i]>=0?'+':''}${srp[i].toFixed(2)}</span></div>`;
     }
     document.getElementById('srpBars').innerHTML = sHtml;
-    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[22])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[23])} · STRATA v2.1`;
+    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[22])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[23])} · STRATA v2.2`;
     if (selectedTile) updateInspector();
   }
 

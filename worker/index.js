@@ -1,9 +1,9 @@
 /**
- * STRATA v2.1.0 Cloudflare Worker
+ * STRATA v2.2.0 Cloudflare Worker
  * - Serves modular zero-dependency WebGL2 + Rust/WASM assets (env.ASSETS or edge-cached GitHub fallback)
  * - Per-IP sliding-window rate limiting (chat, chronicle, cloud publish, cloud report)
- * - POST /api/chronicle       : Ultra-low-frequency L3 Archaeological Excavation Note (weather + forest + dialect + rumors)
- * - POST /api/chat            : UZU L3 Focused Resident Dialogue (4 age x 2 gender voices + social bonds + role + weather)
+ * - POST /api/chronicle       : Ultra-low-frequency L3 Archaeological Excavation Note (bridges + floods + weather + rumors)
+ * - POST /api/chat            : UZU L3 Focused Resident Dialogue (4 age x 2 gender voices + bridges + floods + bonds)
  * - GET/POST /api/worlds      : Cloud Shared Worlds gallery search/filter & publish backed by WORLDS_KV (90-day TTL)
  * - GET/DELETE /api/worlds/:id: Fetch sanitized snapshot or owner-delete with X-Strata-Delete-Token
  * - POST /api/worlds/:id/report: Deduplicated abuse report (auto-hides world at >= 3 unique reporters)
@@ -179,6 +179,9 @@ function validateDigest(raw) {
     structures: clampInt(raw.structures, 0, 20000, 0),
     bonds: clampInt(raw.bonds, 0, 80000, 0),
     river_bridges: clampInt(raw.river_bridges, 0, 20000, 0),
+    closed_bridges: clampInt(raw.closed_bridges, 0, 500, 0),
+    bridges_collapsed_total: clampInt(raw.bridges_collapsed_total, 0, 10000, 0),
+    catastrophe_kind: clampInt(raw.catastrophe_kind, 0, 10, 0),
     collapses_total: clampInt(raw.collapses_total, 0, 100000, 0),
     courtyards: clampInt(raw.courtyards, 0, 20000, 0),
     express_corridors: clampInt(raw.express_corridors, 0, 20000, 0),
@@ -198,7 +201,7 @@ function validateDigest(raw) {
 }
 
 function synthesizeDeterministicChronicle(d) {
-  const hash = ((d.seed * 37) ^ (d.year * 131) ^ (d.collapses_total * 977) ^ (d.megastructures * 17)) >>> 0;
+  const hash = ((d.seed * 37) ^ (d.year * 131) ^ (d.collapses_total * 977) ^ (d.megastructures * 17) ^ (d.bridges_collapsed_total * 13)) >>> 0;
   const pick = (arr) => arr[hash % arr.length];
 
   const seasonWord = ["", "雪解けの増水期", "濃霧と湿潤期", "乾燥した強風期", "凍結と沈降期"][d.season] || "転換期";
@@ -211,7 +214,17 @@ function synthesizeDeterministicChronicle(d) {
   let excavationNote;
   let mythicRumor;
 
-  if (d.reason === "collapse") {
+  if (d.reason === "collapse" && (d.catastrophe_kind === 5 || d.bridges_collapsed_total > 0)) {
+    eraTitle = pick(["大洪水と落橋の断層", "増水決壊と川底の碑", "石橋崩落の堆積期"]);
+    excavationNote =
+      `第${d.year}年層（${seasonWord}・${d.weather_label}）の河床から、濁流に流された石橋の橋脚と厚い泥砂層を確認。` +
+      `累計${d.bridges_collapsed_total || 1}本のアーチ橋が増水で崩落したが、住民たちは旧橋跡の忌避痕を避け、` +
+      `上流や下流へ新たな渡河橋（現在${d.closed_bridges}本）を架け直した痕跡が残る。`;
+    mythicRumor = pick([
+      "「あの増水の夜、中央の石が抜けた途端に橋ごと川へ呑み込まれた。以来、誰も同じ淵へは架けない」",
+      "「川底をさらうと古い橋桁がまだ眠っている。それでも両岸の連中はまた別の瀬を選んで石を渡した」"
+    ]);
+  } else if (d.reason === "collapse") {
     eraTitle = pick(["灰層断絶期", "大沈降と再積層の時代", "黒焦げの境界層", "崩落後の中断期"]);
     excavationNote =
       `第${d.year}年層（${seasonWord}・${d.weather_label}）に連続した焼灰と砕石の断層面を確認。` +
@@ -233,15 +246,15 @@ function synthesizeDeterministicChronicle(d) {
       "「囲われた中庭の石畳だけはなぜか煤がつかない。壁の組み方そのものが風を折っているのだ」",
       "「四隅の支えが一つ抜けただけで、隣り合う塔まで一斉に軋んだという言い伝えが残る」"
     ]);
-  } else if (d.river_bridges >= 50) {
-    eraTitle = pick(["渡河回廊の拡張期", "双岸架橋網の定着層", "水脈横断と往来加速期"]);
+  } else if (d.closed_bridges >= 2 || d.river_bridges >= 50) {
+    eraTitle = pick(["渡河回廊の拡張期", "双岸石橋の定着期", "アーチ架橋網の時代"]);
     excavationNote =
-      `第${d.year}年層では河川を跨ぐ張出し架橋が${d.river_bridges}か所に達し、` +
+      `第${d.year}年層では両岸を完全に結ぶ石造アーチ橋が${d.closed_bridges}本（計${d.river_bridges}区画）確認され、` +
       `${d.express_corridors}本の直線回廊が両岸の集落を直接貫通している。` +
       `橋脚周辺の堆積物から、対岸同士で異質な石材加工と居住習性が混ざり始めた兆候が読み取れる。`;
     mythicRumor = pick([
-      "「橋の上を歩く者ほど足取りが速くなる。誰も線を引いていないのに、道の方が勝手に伸びた」",
-      "「対岸の連中は古い焦げ跡を恐れない。橋が繋がってから川面の霧の匂いまで変わった」"
+      "「石橋の灯りが対岸まで繋がってから、川面の霧の匂いまで両岸で混ざり始めた」",
+      "「対岸の連中は古い焦げ跡を恐れない。橋が繋がってから境界の空気が変わった」"
     ]);
   } else if (d.ruin_dweller_ratio >= 0.18 || resonanceTilt > 0.35) {
     eraTitle = pick(["旧層再占有と二極化期", "瓦礫共生区の分化層", "禁忌跡の再利用期"]);
@@ -266,6 +279,9 @@ function synthesizeDeterministicChronicle(d) {
     ]);
   }
 
+  if (d.closed_bridges >= 1 && !eraTitle.includes("橋") && !eraTitle.includes("渡河")) {
+    excavationNote += ` 東西を結ぶ石橋は現在${d.closed_bridges}本${d.bridges_collapsed_total > 0 ? `（過去の落橋${d.bridges_collapsed_total}本）` : ""}。`;
+  }
   if (d.forest_tiles > 400) {
     excavationNote += ` 外縁にはなお約${d.forest_tiles}区画の豊かな雑木林が残り、雨期のたびに土を留めていた。`;
   }
@@ -361,6 +377,7 @@ async function generateWithGemini(digest, env) {
     "- 専門理論用語・システム用語（川底、L0〜L3、SRP、DeltaNet、WASM、OU過程、シミュレーション、エージェント、パラメータ等）は一切禁止。",
     "- 物理的・感覚的な考古学フィールドノートとして簡潔に描写する。",
     "- weather_label や forest_tiles（残存森林量）から季節・植生・気候の手触りを織り込む。",
+    "- closed_bridges（両岸を繋ぐ石橋の本数）・bridges_collapsed_total（過去の落橋数）・catastrophe_kind===5（大洪水）がある場合は、増水と落橋・別の瀬での架け直しを物理的痕跡として織り込む。",
     "- dialect_divergence > 0.28 の場合は東西や地区ごとの屋根様式（赤土瓦・藍石板）の文化分化に言及する。",
     "- rumor_peak_carriers >= 6 または rumor_gen_span >= 1 の場合は、rumor_echo_hint と世代を跨いだ噂・言い伝えの痕跡を織り込む。",
     "",
@@ -531,6 +548,8 @@ function validateChatRequest(raw) {
       nearby_courtyards: clampInt(p.nearby_courtyards, 0, 50, 0),
       nearby_bridges: clampInt(p.nearby_bridges, 0, 50, 0),
       nearby_water: clampInt(p.nearby_water, 0, 50, 0),
+      closed_bridges: clampInt(p.closed_bridges, 0, 500, 0),
+      bridges_collapsed_total: clampInt(p.bridges_collapsed_total, 0, 10000, 0),
       near_forest: clampInt(p.near_forest, 0, 50, 0),
       local_scar: clampFloat(p.local_scar, 0, 1, 0),
       local_strata: clampFloat(p.local_strata, 0, 10, 0),
@@ -690,6 +709,7 @@ function synthesizeLocalResidentReply(req) {
   }
 
   const askBond = /友達|仲間|家族|隣人|一緒|知り合い|相棒|子ども|子供|親子|親しい|両親|わが子|誰と|人間関係|縁|仲良し|仲が|仲良/.test(msg);
+  const askBridge = /橋|渡河|対岸|洪水|増水|落橋|決壊|川/.test(msg);
   const askWeather = /天気|雨|雪|霧|嵐|空|晴れ|森|木|林|季節|寒|暑/.test(msg);
   const askWhere = /どこ|場所|景色|見え|周り|街|建物|塔|橋|川|風景/.test(msg);
   const askAction = /何して|なに|仕事|作|積|歩|暮らし|生活|役割/.test(msg);
@@ -738,7 +758,33 @@ function synthesizeLocalResidentReply(req) {
         : `足元の石畳の下に、もっと古い時代の崩れた壁が何層も埋まってるのが感触でわかる${v.nda}`
       : `踏み固められた石と湿った土の匂いがする${v.yo}`;
 
-  if (askBond) {
+  if (askBridge) {
+    const closed = p.closed_bridges || 0;
+    const fell = p.bridges_collapsed_total || 0;
+    const heardSnap = Array.isArray(p.recent_sensations) && p.recent_sensations.some((s) => s.includes("石橋が川へ崩れ落ちる"));
+    const fellBit = fell > 0
+      ? (heardSnap
+        ? `さっき石橋が川へ呑まれる轟音を聞いたばかりで、まだ足元が震える${v.yo}。`
+        : `前に増水で${fell}本ほど落ちたから、みんな別の瀬を選んで架け直してる${v.nda}。`)
+      : "";
+    if (closed > 0) {
+      if (v.group === "child") {
+        reply = `川には今${closed}本も石の橋が架かってる${v.d}！ ${p.nearby_bridges > 0 ? "ここからすぐ見えて、対岸まで歩いて渡れるんだ！" : "向こう岸まで灯りが続いててきれいだよ！"}${fellBit}`;
+      } else if (v.group === "elder") {
+        reply = isMale
+          ? `東西の両岸を結ぶ石橋が今は${closed}本ほど立っておるわい。${p.nearby_bridges > 0 ? "ちょうどこの近くに橋脚が伸びておるな。" : ""}${fellBit}`
+          : `両岸を繋ぐ石の橋が今は${closed}本あるよ。${fellBit || "灯りが川面に映っていい眺めさ。"}`;
+      } else {
+        reply = `今は両岸を繋ぐ石のアーチ橋が${closed}本ほど架かってる${v.yo}。${p.nearby_bridges > 0 ? `ちょうどそばを橋が伸びていて、対岸の匂いまで届く${v.neV}。` : ""}${fellBit}`;
+      }
+    } else {
+      reply = `${v.pronoun}が見る限り、今はまだ対岸まで繋がりきった石橋は見当たらない${v.neV}。${fellBit}`;
+    }
+    innerDelusion = fell > 0 ? "落ちた石橋の話を誰かが蒸し返している気がする" : "川の向こう岸へ渡る道を気にする声が混ざった";
+    scentDelta = fell > 0 ? 0.02 : 0.06;
+    fearDelta = fell > 0 ? 0.08 : 0.0;
+    valence = fell > 0 ? -0.08 : 0.12;
+  } else if (askBond) {
     if (partnerTxt) {
       if (v.group === "child") {
         reply = p.bond_partner_alive
@@ -1014,6 +1060,8 @@ async function generateResidentChatWithGemini(req, env) {
         megastructure_spires: p.nearby_megas,
         enclosed_courtyards: p.nearby_courtyards,
         river_bridges: p.nearby_bridges,
+        closed_arch_bridges: p.closed_bridges,
+        collapsed_bridges_total: p.bridges_collapsed_total,
         water_tiles: p.nearby_water
       },
       ground_scent_scar: p.local_scar > 0.35 ? "焦げ跡や傷が濃い" : "穏やか",
@@ -1111,12 +1159,12 @@ export default {
       return Response.json({
         status: "ok",
         service: "strata-city",
-        version: "2.1.0",
+        version: "2.2.0",
         default_model: resolveGeminiModel(env, null),
         asset_ref: env.ASSET_GIT_REF || "main",
         llm_configured: Boolean(env.GEMINI_API_KEY),
         cloud_worlds: Boolean(env.WORLDS_KV),
-        features: ["shadow_map", "somatic_homeostasis", "cloud_gallery_moderation"]
+        features: ["shadow_map", "somatic_homeostasis", "cloud_gallery_moderation", "arch_bridges_and_floods"]
       });
     }
 

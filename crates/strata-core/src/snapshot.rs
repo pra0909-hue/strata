@@ -8,7 +8,7 @@ use crate::world::{
 };
 
 const SNAPSHOT_MAGIC: &[u8; 8] = b"STRATA01";
-const SNAPSHOT_VERSION: u32 = 3;
+const SNAPSHOT_VERSION: u32 = 4;
 
 #[inline]
 fn put_u8(out: &mut Vec<u8>, v: u8) {
@@ -164,6 +164,7 @@ impl StrataWorld {
         put_u8(&mut out, self.weather_kind);
         put_f32(&mut out, self.weather_intensity);
         put_u16(&mut out, self.weather_timer);
+        put_u32(&mut out, self.bridges_collapsed_total);
 
         // Ephemeral vortices
         put_u32(&mut out, self.vortices.len() as u32);
@@ -228,6 +229,7 @@ impl StrataWorld {
                 put_u8(&mut out, self.struct_bonds[i]);
                 put_u8(&mut out, self.struct_bond_mask[i]);
                 put_u32(&mut out, self.struct_gen[i]);
+                put_u8(&mut out, self.bridge_was_closed[i]);
             }
         }
 
@@ -393,6 +395,11 @@ impl StrataWorld {
             w.weather_intensity = 0.0;
             w.weather_timer = 24;
         }
+        w.bridges_collapsed_total = if version >= 4 {
+            get_u32(data, &mut pos).ok_or(3u32)?
+        } else {
+            0
+        };
 
         let v_len = get_u32(data, &mut pos).ok_or(3u32)?;
         if v_len > 1024 {
@@ -437,6 +444,11 @@ impl StrataWorld {
         w.struct_bonds.fill(0);
         w.struct_bond_mask.fill(0);
         w.struct_gen.fill(0);
+        w.bridge_closed.fill(0);
+        w.bridge_dist.fill(255);
+        w.bridge_was_closed.fill(0);
+        w.closed_bridges = 0;
+        w.active_bridge_spans = 0;
 
         for i in 0..w.cells {
             w.elevation[i] = get_f32(data, &mut pos).ok_or(3u32)?;
@@ -490,6 +502,11 @@ impl StrataWorld {
             w.struct_bonds[idx] = get_u8(data, &mut pos).ok_or(3u32)?;
             w.struct_bond_mask[idx] = get_u8(data, &mut pos).ok_or(3u32)?;
             w.struct_gen[idx] = get_u32(data, &mut pos).ok_or(3u32)?;
+            w.bridge_was_closed[idx] = if version >= 4 {
+                get_u8(data, &mut pos).ok_or(3u32)?.min(2)
+            } else {
+                0
+            };
         }
 
         let ag_len = get_u32(data, &mut pos).ok_or(3u32)? as usize;
@@ -604,6 +621,8 @@ impl StrataWorld {
             w.agents.push(ag);
         }
 
+        w.recompute_land_banks();
+        w.sync_bridge_arches();
         w.sync_render_buffers();
         Ok(w)
     }

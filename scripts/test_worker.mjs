@@ -65,17 +65,18 @@ function makeReq(path, { method = "GET", headers = {}, body = null } = {}) {
 const VALID_SNAP_B64 = Buffer.from("STRATA01\x03\x00\x00\x00\x00\x00\x00\x00mockpayload", "binary").toString("base64");
 
 async function run() {
-  // 1. Health check v2.1.0
+  // 1. Health check v2.2.0
   {
     const res = await worker.fetch(makeReq("/api/health"), env, ctx);
     assert.equal(res.status, 200);
     const json = await res.json();
-    assert.equal(json.version, "2.1.0");
+    assert.equal(json.version, "2.2.0");
     assert.equal(json.cloud_worlds, true);
     assert.ok(Array.isArray(json.features));
     assert.ok(json.features.includes("shadow_map"));
     assert.ok(json.features.includes("somatic_homeostasis"));
     assert.ok(json.features.includes("cloud_gallery_moderation"));
+    assert.ok(json.features.includes("arch_bridges_and_floods"));
   }
 
   // 2. Publish 2 worlds (different titles & weather)
@@ -232,7 +233,64 @@ async function run() {
     assert.equal(a2.status, 304);
   }
 
-  console.log("Worker v2.1.0 contract tests PASSED (8/8 groups)");
+  // 9. Great Flood (kind=5) & cascading arch bridge collapse chronicle/chat
+  {
+    const cRes = await worker.fetch(makeReq("/api/chronicle", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.55" },
+      body: {
+        seed: 4201,
+        year: 18,
+        season: 1,
+        reason: "collapse",
+        catastrophe_kind: 5,
+        population: 950,
+        structures: 3200,
+        bonds: 4100,
+        river_bridges: 31,
+        closed_bridges: 3,
+        bridges_collapsed_total: 1,
+        courtyards: 900,
+        express_corridors: 120,
+        megastructures: 200,
+        weather_label: "嵐",
+        forest_tiles: 600
+      }
+    }), env, ctx);
+    assert.equal(cRes.status, 200);
+    const cj = await cRes.json();
+    assert.ok(cj.era_title.includes("洪水") || cj.era_title.includes("落橋") || cj.era_title.includes("増水") || cj.era_title.includes("崩落"), `Unexpected title: ${cj.era_title}`);
+    assert.ok(cj.excavation_note.includes("橋") || cj.excavation_note.includes("増水"), `Unexpected note: ${cj.excavation_note}`);
+    assert.ok(!cj.excavation_note.includes("WASM") && !cj.excavation_note.includes("SRP"));
+
+    const chRes = await worker.fetch(makeReq("/api/chat", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.56" },
+      body: {
+        user_message: "橋や川の様子はどう？",
+        perception: {
+          citizen_id: 101,
+          age_years: 36,
+          sex: "male",
+          year: 18,
+          season_label: "増水期",
+          weather_label: "嵐",
+          place_desc: "川を跨ぐ橋のたもと",
+          nearby_bridges: 3,
+          closed_bridges: 4,
+          bridges_collapsed_total: 1,
+          in_catastrophe: true,
+          catastrophe_label: "大洪水"
+        }
+      }
+    }), env, ctx);
+    assert.equal(chRes.status, 200);
+    const chj = await chRes.json();
+    assert.ok(chj.reply.includes("大洪水"), `Expected 大洪水 in reply: ${chj.reply}`);
+    assert.ok(!chj.reply.includes("川底") && !chj.reply.includes("L3"));
+  }
+
+  console.log("Worker v2.2.0 contract tests PASSED (9/9 groups)");
 }
 
 run().catch((err) => {

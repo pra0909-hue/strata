@@ -1,5 +1,5 @@
-import { mat4Perspective, mat4Ortho, mat4LookAt, mat4Mul, mat4Invert, vec4Transform } from "./math.js?v=210";
-import { getFocusSex, describeBondKind } from "./describe.js?v=210";
+import { mat4Perspective, mat4Ortho, mat4LookAt, mat4Mul, mat4Invert, vec4Transform } from "./math.js?v=220";
+import { getFocusSex, describeBondKind } from "./describe.js?v=220";
 import {
   linkProgram,
   create3DBoxGeometry,
@@ -15,7 +15,7 @@ import {
   TREE_3D_VS, TREE_3D_FS,
   AGENT_3D_VS, AGENT_3D_FS,
   PARTICLE_VS, PARTICLE_FS
-} from "./shaders.js?v=210";
+} from "./shaders.js?v=220";
 
 const DRAMA_ICONS = ['', '💬', '⚠', '🔥', '⚒', '☂'];
 const DRAMA_COLORS = ['', 'rgba(183,152,255,0.85)', 'rgba(248,113,113,0.9)', 'rgba(251,146,60,0.88)', 'rgba(124,196,181,0.85)', 'rgba(96,165,250,0.9)'];
@@ -26,7 +26,7 @@ export class StrataRenderer {
     this.hudCanvas = hudCanvas;
     this.hudCtx = hudCanvas.getContext('2d');
     this.gl = glCanvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
-    if (!this.gl) throw new Error('WebGL2 is required for STRATA v2.1 3D rendering.');
+    if (!this.gl) throw new Error('WebGL2 is required for STRATA v2.2 3D rendering.');
 
     this.gridN = gridN;
     this.cells = gridN * gridN;
@@ -44,6 +44,7 @@ export class StrataRenderer {
     this.lastStructsView = null;
     this.lastStructCompactView = null;
     this.lastDramaView = null;
+    this.lastBridgesCollapsed = 0;
 
     this.viewW = window.innerWidth;
     this.viewH = window.innerHeight;
@@ -552,15 +553,49 @@ export class StrataRenderer {
     }
 
     if (inCat) {
+      const catKind = Math.floor(t[17] || 0);
       const cx = t[18] - this.gridN * 0.5, cz = t[19] - this.gridN * 0.5, rad = t[20] || 6;
-      for (let i = 0; i < 4; i++) {
-        const ang = Math.random() * Math.PI * 2, rr = Math.random() * rad * 0.85;
+      if (catKind === 5) {
+        for (let i = 0; i < 6; i++) {
+          const ang = Math.random() * Math.PI * 2, rr = Math.random() * rad * 0.90;
+          const isDebris = i >= 4;
+          this.spawnParticle(
+            cx + Math.cos(ang) * rr, 2.2 + Math.random() * 1.4, cz + Math.sin(ang) * rr,
+            (Math.random() - 0.5) * 2.8, 2.2 + Math.random() * 2.8, (Math.random() - 0.5) * 2.8,
+            1.3 + Math.random() * 0.9, isDebris ? 6.5 : 8.5,
+            isDebris ? 0.42 : 0.74, isDebris ? 0.46 : 0.91, isDebris ? 0.52 : 1.0,
+            isDebris ? 0.85 : 0.78
+          );
+        }
+      } else {
+        for (let i = 0; i < 4; i++) {
+          const ang = Math.random() * Math.PI * 2, rr = Math.random() * rad * 0.85;
+          this.spawnParticle(
+            cx + Math.cos(ang) * rr, 2.8 + Math.random() * 2.0, cz + Math.sin(ang) * rr,
+            (Math.random() - 0.5) * 1.8, 2.6 + Math.random() * 2.6, (Math.random() - 0.5) * 1.8,
+            1.6 + Math.random() * 1.2, 9.0, 1.0, 0.42 + Math.random() * 0.25, 0.22, 0.85
+          );
+        }
+      }
+    }
+
+    const curCollapsed = Math.floor(t[39] || 0);
+    if (curCollapsed > this.lastBridgesCollapsed) {
+      this.lastBridgesCollapsed = curCollapsed;
+      const bx = inCat ? t[18] - this.gridN * 0.5 : cam.tx;
+      const bz = inCat ? t[19] - this.gridN * 0.5 : cam.tz;
+      for (let i = 0; i < 14; i++) {
+        const isStone = (i % 3) === 0;
         this.spawnParticle(
-          cx + Math.cos(ang) * rr, 2.8 + Math.random() * 2.0, cz + Math.sin(ang) * rr,
-          (Math.random() - 0.5) * 1.8, 2.6 + Math.random() * 2.6, (Math.random() - 0.5) * 1.8,
-          1.6 + Math.random() * 1.2, 9.0, 1.0, 0.42 + Math.random() * 0.25, 0.22, 0.85
+          bx + (Math.random() - 0.5) * 3.0, 2.6 + Math.random() * 1.2, bz + (Math.random() - 0.5) * 3.0,
+          (Math.random() - 0.5) * 4.5, 3.0 + Math.random() * 3.8, (Math.random() - 0.5) * 4.5,
+          1.4 + Math.random() * 0.9, isStone ? 7.2 : 9.5,
+          isStone ? 0.44 : 0.78, isStone ? 0.48 : 0.93, isStone ? 0.54 : 1.0,
+          0.90
         );
       }
+    } else if (curCollapsed < this.lastBridgesCollapsed) {
+      this.lastBridgesCollapsed = curCollapsed;
     }
 
     if (focusActive && f[0] > 0.5 && f[27] > 0.5) {
@@ -996,9 +1031,15 @@ export class StrataRenderer {
       if (p) {
         const rad = t[20] * (0.35 + 0.85 * t[21]) * (this.viewH / Math.max(40, cam.dist)) * 1.1;
         const g = ctx.createRadialGradient(p[0], p[1], 2, p[0], p[1], rad);
-        g.addColorStop(0, 'rgba(255, 110, 75, 0.42)');
-        g.addColorStop(0.7, 'rgba(220, 50, 50, 0.16)');
-        g.addColorStop(1, 'rgba(220, 50, 50, 0)');
+        if (Math.floor(t[17] || 0) === 5) {
+          g.addColorStop(0, 'rgba(70, 195, 255, 0.42)');
+          g.addColorStop(0.7, 'rgba(35, 130, 220, 0.16)');
+          g.addColorStop(1, 'rgba(35, 130, 220, 0)');
+        } else {
+          g.addColorStop(0, 'rgba(255, 110, 75, 0.42)');
+          g.addColorStop(0.7, 'rgba(220, 50, 50, 0.16)');
+          g.addColorStop(1, 'rgba(220, 50, 50, 0)');
+        }
         ctx.fillStyle = g;
         ctx.beginPath(); ctx.arc(p[0], p[1], rad, 0, Math.PI * 2); ctx.fill();
       }
