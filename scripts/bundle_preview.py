@@ -60,14 +60,16 @@ def main() -> None:
         tmp_path.unlink(missing_ok=True)
 
     # Use lambda replacement so backslashes in JS/CSS are never interpreted as regex escapes
-    html = html.replace(
-        '<link rel="stylesheet" href="./css/strata.css" />',
-        f"<style>\n{css}\n</style>",
+    html = re.sub(
+        r'<link\s+rel="stylesheet"\s+href="\.\/css\/strata\.css(?:\?[^"]*)?"\s*\/>',
+        lambda _: f"<style>\n{css}\n</style>",
+        html,
     )
     html = html.replace("__STRATA_WASM_BASE64__", wasm_b64)
-    html = html.replace(
-        '<script type="module" src="./js/main.js"></script>',
-        f"<script>\n{bundled_js}</script>",
+    html = re.sub(
+        r'<script\s+type="module"\s+src="\.\/js\/main\.js(?:\?[^"]*)?"><\/script>',
+        lambda _: f"<script>\n{bundled_js}</script>",
+        html,
     )
 
     OUT.parent.mkdir(parents=True, exist_ok=True)

@@ -1294,6 +1294,18 @@ export default {
     }
 
     const ref = env.ASSET_GIT_REF || "main";
+    const etag = `"${ref}"`;
+    const cacheControl = "public, max-age=0, s-maxage=3600, must-revalidate";
+    if (request.headers.get("If-None-Match") === etag) {
+      return new Response(null, {
+        status: 304,
+        headers: {
+          "ETag": etag,
+          "Cache-Control": cacheControl,
+          "X-Strata-Asset-Source": ref
+        }
+      });
+    }
     const cache = caches.default;
     const cacheKey = new Request(`${url.origin}${url.pathname}?v=${encodeURIComponent(ref)}`, { method: "GET" });
     const cached = await cache.match(cacheKey);
@@ -1311,7 +1323,8 @@ export default {
             status: 200,
             headers: {
               "Content-Type": asset.contentType,
-              "Cache-Control": "public, max-age=3600",
+              "Cache-Control": cacheControl,
+              "ETag": etag,
               "X-Strata-Asset-Source": ref
             }
           });
