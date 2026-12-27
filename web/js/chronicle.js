@@ -1,5 +1,5 @@
-import { T } from "./protocol.js?v=260";
-import { escHtml, describeWeather } from "./describe.js?v=260";
+import { T } from "./protocol.js?v=270";
+import { escHtml, describeWeather } from "./describe.js?v=270";
 
 function isHostedWorkerEnv() {
   const b64 = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '__STRATA') : '__STRATA';

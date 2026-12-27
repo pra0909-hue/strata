@@ -660,7 +660,7 @@ impl StrataWorld {
                     get_u32(data, &mut pos).ok_or(3u32)?,
                     get_u8(data, &mut pos).ok_or(3u32)?.min(3),
                     get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.0, 1.0),
-                    Some(get_u8(data, &mut pos).ok_or(3u32)?.min(if version >= 6 { 5 } else { 4 })),
+                    Some(get_u8(data, &mut pos).ok_or(3u32)?.min(if version >= 6 { (crate::world::ROLE_COUNT - 1) as u8 } else { 4 })),
                 )
             } else {
                 (0u32, 0u8, 0.0f32, None)

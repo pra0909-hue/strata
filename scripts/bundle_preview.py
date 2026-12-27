@@ -18,6 +18,7 @@ MODULE_ORDER = [
     "protocol.js",
     "math.js",
     "describe.js",
+    "voice.js",
     "vault.js",
     "archive.js",
     "chronicle.js",

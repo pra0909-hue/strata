@@ -1,9 +1,9 @@
 /**
- * STRATA v2.6.0 Cloudflare Worker
+ * STRATA v2.7.0 Cloudflare Worker
  * - Serves modular zero-dependency WebGL2 + Rust/WASM assets (env.ASSETS or edge-cached GitHub fallback)
  * - Per-IP sliding-window rate limiting (chat, chronicle, cloud publish, cloud report)
  * - POST /api/chronicle       : Ultra-low-frequency L3 Archaeological Excavation Note (rare granaries + epidemics + OOPArts + bridges + floods + weather + rumors)
- * - POST /api/chat            : UZU L3 Focused Resident Dialogue (4 age x 2 gender voices + illness/immunity + OOPArts dilemma + food/meals + bridges + floods + bonds)
+ * - POST /api/chat            : UZU L3 Focused Resident Dialogue (11 emergent roles + 4 age x 2 gender voices + illness/immunity + OOPArts dilemma + food/meals + bridges + floods + bonds)
  * - GET/POST /api/worlds      : Cloud Shared Worlds gallery search/filter & publish backed by WORLDS_KV (90-day TTL)
  * - GET/DELETE /api/worlds/:id: Fetch sanitized snapshot or owner-delete with X-Strata-Delete-Token
  * - POST /api/worlds/:id/report: Deduplicated abuse report (auto-hides world at >= 3 unique reporters)
@@ -478,56 +478,56 @@ function getVoiceProfile(ageYears, sex) {
       group, sex: "male", sexLabel: "男性", groupLabel: "子ども（男の子）",
       pronoun: "ぼく", you: "きみ",
       styleHint: "一人称「ぼく」。素直で好奇心が強く、背の低い子ども目線（石積みの高さや大人の動きを見上げる）。語尾は「〜だよ」「〜んだ」「〜ね」「〜かな？」。",
-      d: "だよ", nda: "んだ", neV: "ね", neN: "だね", yo: "よ", na: "なあ", ka: "かな",
+      d: "だよ", nda: "んだ", neV: "ね", neN: "だね", yo: "よ", na: "なあ", ka: "かな", kedo: "なんだけど、",
       sigh: "うーん……", huh: "えっ、なに？", listen: "……うん、聞こえてるよ！"
     },
     child_f: {
       group, sex: "female", sexLabel: "女性", groupLabel: "子ども（女の子）",
       pronoun: "わたし", you: "あなた",
       styleHint: "一人称「わたし」。無邪気で感覚が鋭く、匂いや音や光によく気づく子ども目線。語尾は「〜だよ」「〜の」「〜ね」「〜かな？」。",
-      d: "だよ", nda: "の", neV: "ね", neN: "だね", yo: "よ", na: "なぁ", ka: "かな",
+      d: "だよ", nda: "の", neV: "ね", neN: "だね", yo: "よ", na: "なぁ", ka: "かな", kedo: "なんだけど、",
       sigh: "うぅ……", huh: "えっ、だあれ？", listen: "……うん、聞こえてるよ。"
     },
     youth_m: {
       group, sex: "male", sexLabel: "男性", groupLabel: "若者（青年）",
       pronoun: "俺", you: "あんた",
       styleHint: "一人称「俺」。勢いがあり率直で少しぶっきらぼうな若い男性口調。語尾は「〜だぜ」「〜んだぜ」「〜な」「〜かよ」。",
-      d: "だぜ", nda: "んだぜ", neV: "な", neN: "だな", yo: "ぜ", na: "な", ka: "かよ",
+      d: "だぜ", nda: "んだぜ", neV: "な", neN: "だな", yo: "ぜ", na: "な", ka: "かよ", kedo: "なんだけど、",
       sigh: "ったく……", huh: "なんだよ、", listen: "……ああ、聞こえてるぜ。"
     },
     youth_f: {
       group, sex: "female", sexLabel: "女性", groupLabel: "若者（若い女性）",
       pronoun: "あたし", you: "あんた",
       styleHint: "一人称「あたし」。快活で少し勝気、でも周囲の空気や噂には敏感な若い女性口調。語尾は「〜よ」「〜のよ」「〜よね」。",
-      d: "よ", nda: "のよ", neV: "よね", neN: "よね", yo: "よ", na: "ね", ka: "よ",
+      d: "よ", nda: "のよ", neV: "よね", neN: "よね", yo: "よ", na: "ね", ka: "よ", kedo: "なんだけど、",
       sigh: "はぁ……", huh: "なに、急に？", listen: "……ええ、聞こえてるわよ。"
     },
     adult_m: {
       group, sex: "male", sexLabel: "男性", groupLabel: "壮年（男性）",
       pronoun: "俺", you: "あんた",
       styleHint: "一人称「俺」。現実的で生活感と職人気質のある壮年男性口調。語尾は「〜だ」「〜んだ」「〜な」「〜だろう」。",
-      d: "だ", nda: "んだ", neV: "な", neN: "だな", yo: "よ", na: "な", ka: "か",
+      d: "だ", nda: "んだ", neV: "な", neN: "だな", yo: "よ", na: "な", ka: "か", kedo: "なんだが、",
       sigh: "ふぅ……", huh: "なんだ、", listen: "……ああ、聞こえてるよ。"
     },
     adult_f: {
       group, sex: "female", sexLabel: "女性", groupLabel: "壮年（女性）",
       pronoun: "私", you: "あなた",
       styleHint: "一人称「私」。落ち着いて芯があり、街の暮らしや人の流れをよく見ている壮年女性口調。語尾は「〜よ」「〜のよ」「〜わね」「〜かしら」。",
-      d: "よ", nda: "のよ", neV: "わね", neN: "ね", yo: "わ", na: "ね", ka: "かしら",
+      d: "よ", nda: "のよ", neV: "わね", neN: "ね", yo: "わ", na: "ね", ka: "かしら", kedo: "なんだけど、",
       sigh: "ふぅ……", huh: "まあ、どなた？", listen: "……ええ、聞こえているわ。"
     },
     elder_m: {
       group, sex: "male", sexLabel: "男性", groupLabel: "高齢（長老・男性）",
       pronoun: "わし", you: "おぬし",
       styleHint: "一人称「わし」。長い歳月と何層もの崩落を見てきた重みと達観のある高齢男性口調。語尾は「〜じゃ」「〜のじゃ」「〜のう」「〜わい」。",
-      d: "じゃ", nda: "のじゃ", neV: "のう", neN: "じゃのう", yo: "わい", na: "のう", ka: "かのう",
+      d: "じゃ", nda: "のじゃ", neV: "のう", neN: "じゃのう", yo: "わい", na: "のう", ka: "かのう", kedo: "じゃが、",
       sigh: "やれやれ……", huh: "むっ、何者じゃ。", listen: "……うむ、ちゃんと聞こえておるぞ。"
     },
     elder_f: {
       group, sex: "female", sexLabel: "女性", groupLabel: "高齢（長老・女性）",
       pronoun: "あたし", you: "あんた",
       styleHint: "一人称「あたし」。穏やかで含蓄があり、長い暮らしの知恵と静かな諦観が滲む高齢女性口調。語尾は「〜だよ」「〜のさ」「〜ねぇ」「〜もんだよ」。",
-      d: "だよ", nda: "のさ", neV: "ねぇ", neN: "だねぇ", yo: "よ", na: "ねぇ", ka: "かねぇ",
+      d: "だよ", nda: "のさ", neV: "ねぇ", neN: "だねぇ", yo: "よ", na: "ねぇ", ka: "かねぇ", kedo: "なんだけどね、",
       sigh: "やれやれ……", huh: "おやまあ、", listen: "……ああ、ちゃんと聞こえてるよ。"
     }
   };
@@ -610,6 +610,7 @@ function validateChatRequest(raw) {
       rumor_echo_hint: sanitizeJargon(String(p.rumor_echo_hint || "").slice(0, 120)),
       city_rumor_carriers: clampInt(p.city_rumor_carriers, 0, 20000, 0),
       weather_label: sanitizeJargon(String(p.weather_label || "快晴").slice(0, 20)),
+      role_tag: clampInt(p.role_tag, 0, 10, 0),
       role_label: sanitizeJargon(String(p.role_label || "路地歩み").slice(0, 30)),
       bond_partner_id: clampInt(p.bond_partner_id, 0, 99999999, 0),
       bond_kind_label: sanitizeJargon(String(p.bond_kind_label || "").slice(0, 30)),
@@ -638,6 +639,29 @@ function validateChatRequest(raw) {
   };
 }
 
+const ROLE_LEXICON = [
+  { label: "路地歩み", work: "路地を巡って様子を見る", partnerPhrase: "歩幅を合わせる", sensory: "石畳の乾き具合" },
+  { label: "石工", work: "石を割って壁を積む", partnerPhrase: "石の運び方で通じる", sensory: "石の重さと継ぎ目" },
+  { label: "渡河人", work: "両岸の街道を往き来する", partnerPhrase: "同じ道を渡る", sensory: "川風と両岸の匂い" },
+  { label: "廃墟守", work: "古い瓦礫や埋没跡を見回る", partnerPhrase: "静かな窪地を分かち合う", sensory: "古い焦げ跡と苔の匂い" },
+  { label: "炉端守", work: "中庭の焚き火と畑を守る", partnerPhrase: "炉端で肩を並べる", sensory: "薪の煙と土の温み" },
+  { label: "川漁師", work: "浅瀬で網を打ち魚を揚げる", partnerPhrase: "川辺で籠を並べる", sensory: "水面の濁りと川藻の匂い" },
+  { label: "森番", work: "外縁の林で木の実や山菜を摘む", partnerPhrase: "木立の下を連れ立つ", sensory: "葉の湿りと樹脂の香り" },
+  { label: "倉番", work: "石倉の湿気と備蓄穀物を確かめる", partnerPhrase: "倉の扉を見守る", sensory: "乾いた穀物と石室の冷気" },
+  { label: "橋守", work: "石橋の欄干や橋脚を点検する", partnerPhrase: "橋桁の音を聞き分ける", sensory: "橋脚を叩く水音と揺れ" },
+  { label: "看病役", work: "水や布を運んで熱のある人を看る", partnerPhrase: "弱った隣人に寄り添う", sensory: "額の熱と湯気の香り" },
+  { label: "語り部", work: "街に流れた噂や先人の話を伝える", partnerPhrase: "話を交わして記憶を繋ぐ", sensory: "路地裏の囁きと反響" }
+];
+
+function getRoleLexicon(roleTag, roleLabel) {
+  const idx = clampInt(roleTag, 0, ROLE_LEXICON.length - 1, -1);
+  if (idx >= 0 && roleTag !== undefined && roleTag !== null) {
+    return ROLE_LEXICON[idx];
+  }
+  const byLabel = ROLE_LEXICON.find((r) => r.label === roleLabel);
+  return byLabel || ROLE_LEXICON[0];
+}
+
 function describePartnerSnippet(p) {
   if (!p.bond_partner_id || !p.bond_kind_label) return "";
   const ageSex =
@@ -656,6 +680,8 @@ function synthesizeLocalResidentReply(req) {
   const age = Math.floor(p.age_years);
   const v = getVoiceProfile(age, p.sex);
   const isMale = v.sex === "male";
+  const roleLex = getRoleLexicon(p.role_tag, p.role_label);
+  const roleLabel = p.role_label || roleLex.label;
 
   const isIrritable = p.gut_tone < -0.22 || p.energy < 0.35;
   const isCalm = p.gut_tone > 0.22 && p.energy > 0.55;
@@ -813,26 +839,26 @@ function synthesizeLocalResidentReply(req) {
     const inf = p.infected_count || 0;
     const nearSick = p.near_sick || 0;
     const waves = p.epidemic_waves_total || 0;
-    const healthBit = hs === 2
-      ? "今は高熱と咳がつらくて、まともに石も積めない"
+    const healthSent = hs === 2
+      ? `今は高熱と咳がつらくて、まともに石も積めない${v.yo}。`
       : hs === 1
-      ? "少し悪寒がして体が重だるい"
+      ? `少し悪寒がして体が重だるい${v.group === "child" ? v.nda : v.yo}。`
       : hs === 3
-      ? "熱はやっと引いたけど、まだ病み上がりで本調子じゃない"
-      : "今のところ自分の体は健やか";
+      ? `熱はやっと引いたけど、まだ病み上がりで本調子じゃない${v.yo}。`
+      : roleLex.label === "看病役"
+      ? `手元にある湯と布で、せめて冷えを逃がすようにしてる${v.yo}。`
+      : `今のところ自分の体は健やか${v.d}。`;
     const cityBit = inf >= 12
       ? `街全体でも${inf}人ほど熱を出してて、${nearSick > 0 ? `すぐそばにも${nearSick}人くらい具合が悪そうな人がいる` : "湿った路地や人混みは避けてる"}${v.nda}。`
       : waves > 0
       ? `今は落ち着いてるけど、前にも流行り病が街を巡ったことがあるから油断できない${v.neV}。`
       : `今のところ周囲で熱病が流行ってる様子はない${v.neV}。`;
-    if (v.group === "child") {
-      reply = isMale ? `${healthBit}${v.nda}。${cityBit}` : `${healthBit}${v.yo}。${cityBit}`;
-    } else if (v.group === "elder") {
+    if (v.group === "elder") {
       reply = isMale
-        ? `${healthBit}わい。湿気の多い年ほど熱が巡るものじゃ。${cityBit}`
-        : `${healthBit}よ。雨季の冷えと空き腹が重なると危ないねぇ。${cityBit}`;
+        ? `${healthSent}湿気の多い年ほど熱が巡るものじゃ。${cityBit}`
+        : `${healthSent}雨季の冷えと空き腹が重なると危ないねぇ。${cityBit}`;
     } else {
-      reply = `${healthBit}${v.d}。${cityBit}`;
+      reply = `${healthSent}${cityBit}`;
     }
     innerDelusion = hs > 0 ? "熱で頭がぼんやりする日に限って奇妙な声が響く" : "街の病の気配を探っている声に感じた";
     valence = hs > 0 || inf >= 12 ? -0.14 : 0.04;
@@ -892,6 +918,11 @@ function synthesizeLocalResidentReply(req) {
     const closed = p.closed_bridges || 0;
     const fell = p.bridges_collapsed_total || 0;
     const heardSnap = Array.isArray(p.recent_sensations) && p.recent_sensations.some((s) => s.includes("石橋が川へ崩れ落ちる"));
+    const roleBridge = roleLex.label === "橋守"
+      ? "欄干と橋脚の音を聞き分けて回ってる。"
+      : roleLex.label === "川漁師"
+      ? "橋の下の淀みは魚が集まるからよく見る。"
+      : "";
     const fellBit = fell > 0
       ? (heardSnap
         ? `さっき石橋が川へ呑まれる轟音を聞いたばかりで、まだ足元が震える${v.yo}。`
@@ -902,10 +933,10 @@ function synthesizeLocalResidentReply(req) {
         reply = `川には今${closed}本も石の橋が架かってる${v.nda}！ ${p.nearby_bridges > 0 ? "ここからすぐ見えて、対岸まで歩いて渡れるんだ！" : "向こう岸まで灯りが続いててきれいだよ！"}${fellBit}`;
       } else if (v.group === "elder") {
         reply = isMale
-          ? `東西の両岸を結ぶ石橋が今は${closed}本ほど立っておるわい。${p.nearby_bridges > 0 ? "ちょうどこの近くに橋脚が伸びておるな。" : ""}${fellBit}`
-          : `両岸を繋ぐ石の橋が今は${closed}本あるよ。${fellBit || "灯りが川面に映っていい眺めさ。"}`;
+          ? `東西の両岸を結ぶ石橋が今は${closed}本ほど立っておるわい。${roleBridge || (p.nearby_bridges > 0 ? "ちょうどこの近くに橋脚が伸びておるな。" : "")}${fellBit}`
+          : `両岸を繋ぐ石の橋が今は${closed}本あるよ。${roleBridge}${fellBit || "灯りが川面に映っていい眺めさ。"}`;
       } else {
-        reply = `今は両岸を繋ぐ石のアーチ橋が${closed}本ほど架かってる${v.yo}。${p.nearby_bridges > 0 ? `ちょうどそばを橋が伸びていて、対岸の匂いまで届く${v.neV}。` : ""}${fellBit}`;
+        reply = `今は両岸を繋ぐ石のアーチ橋が${closed}本ほど架かってる${v.yo}。${roleBridge || (p.nearby_bridges > 0 ? `ちょうどそばを橋が伸びていて、対岸の匂いまで届く${v.neV}。` : "")}${fellBit}`;
       }
     } else {
       reply = `${v.pronoun}が見る限り、今はまだ対岸まで繋がりきった石橋は見当たらない${v.neV}。${fellBit}`;
@@ -920,27 +951,29 @@ function synthesizeLocalResidentReply(req) {
     const granaries = p.granary_count || 0;
     const hungry = p.hungry_citizens || 0;
     const isHungry = p.satiety < 0.38;
+    const roleFood = roleLex.label === "川漁師"
+      ? "浅瀬の流れが濁らなければ魚もまずまず揚がる。"
+      : roleLex.label === "森番"
+      ? "林の奥の木の実や山菜を毎日見回ってる。"
+      : roleLex.label === "倉番"
+      ? "石倉に湿気が回らないよう気を使ってる。"
+      : "";
     const storeBit = granaries > 0
       ? `街には石倉が${granaries}か所ほどあって、${p.season_label === "凍結の冬" ? "冬越しの穀物をみんなで分け合ってる" : "余った収穫を蓄えてる"}${v.nda}。`
-      : "まだ大きな石倉は見当たらないから、川岸や林へ採りに行くしかない";
+      : "まだ大きな石倉は見当たらないから、川岸や林へ採りに行くしかない。";
     const hungryBit = hungry >= 80 ? `今年は食べ物が足りなくて、近所にもお腹を空かせてる人が${hungry}人ほどいる${v.neV}。` : "";
-    const mealBit = meal ? `さっきは「${meal}」を食べたところ${v.d}。` : "まだ今日は何も口にしていない";
-    if (v.group === "child") {
+    const mealBit = meal ? `さっきは「${meal}」を食べたところ${v.d}。` : "まだ今日は何も口にしていない。";
+    const satEnd = v.group === "adult" && isMale ? `${satTxt}。` : `${satTxt}${v.yo}。`;
+    if (v.group === "elder") {
       reply = isMale
-        ? `${mealBit}${satTxt}${v.nda}！ ${storeBit}${hungryBit}`
-        : `${mealBit}${satTxt}${v.yo}。${storeBit}${hungryBit}`;
-    } else if (v.group === "elder") {
-      reply = isMale
-        ? `${mealBit}${satTxt}わい。${p.season_label}は腹の底まで響くからのう。${storeBit}${hungryBit}`
-        : `${mealBit}${satTxt}よ。${p.season_label}の食い物は大事にせねばねえ。${storeBit}${hungryBit}`;
-    } else if (v.group === "youth") {
-      reply = isMale
-        ? `${mealBit}${satTxt}${v.d}。${storeBit}${hungryBit}`
-        : `${mealBit}${satTxt}${v.yo}。${storeBit}${hungryBit}`;
+        ? `${mealBit}${satEnd}${p.season_label}は腹の底まで響くからのう。${roleFood}${storeBit}${hungryBit}`
+        : `${mealBit}${satEnd}${p.season_label}の食い物は大事にせねばねえ。${roleFood}${storeBit}${hungryBit}`;
+    } else if (v.group === "adult" && isMale) {
+      reply = `${mealBit}${satEnd}${p.season_label}の巡りに合わせて動くしかない${v.na}。${roleFood}${storeBit}${hungryBit}`;
+    } else if (v.group === "adult") {
+      reply = `${mealBit}${satEnd}${p.season_label}の実りはありがたいものね。${roleFood}${storeBit}${hungryBit}`;
     } else {
-      reply = isMale
-        ? `${mealBit}${satTxt}。${p.season_label}の巡りに合わせて動くしかない${v.na}。${storeBit}${hungryBit}`
-        : `${mealBit}${satTxt}${v.yo}。${p.season_label}の実りはありがたいものね。${storeBit}${hungryBit}`;
+      reply = `${mealBit}${satEnd}${roleFood}${storeBit}${hungryBit}`;
     }
     innerDelusion = isHungry ? "腹が減っているときほど食べ物の話をされる気がする" : "今日の食い物や石倉の中身を誰かが覗き込んでいる気がした";
     valence = isHungry ? -0.14 : 0.16;
@@ -956,32 +989,32 @@ function synthesizeLocalResidentReply(req) {
       } else if (v.group === "elder") {
         reply = p.bond_partner_alive
           ? (isMale
-            ? `最近は${partnerTxt}とよく顔を合わせるわい。${p.role_label}同士、言葉はいらずとも石の運び方で通じるもんじゃ。`
-            : `最近は${partnerTxt}とよく顔を合わせるよ。${p.place_desc}で肩を並べるとほっとするもんだねぇ。`)
+            ? `最近は${partnerTxt}とよく顔を合わせるわい。${roleLabel}同士、言葉はいらずとも${roleLex.partnerPhrase}もんじゃ。`
+            : `最近は${partnerTxt}とよく顔を合わせるよ。${roleLex.partnerPhrase}とほっとするもんだねぇ。`)
           : (isMale
             ? `${partnerTxt}とは長い付き合いじゃったが、時の巡りには勝てんのう。`
             : `${partnerTxt}とは長い付き合いだったけどね、もう姿が見えなくなっちまったよ。`);
       } else {
         reply = p.bond_partner_alive
-          ? `この辺りだと、よく${partnerTxt}と一緒になる${v.neV}。${v.pronoun}は「${p.role_label}」みたいな性分だけど、言葉がなくても歩幅が合う相手がいると気が楽${v.d}。`
+          ? `この辺りだと、よく${partnerTxt}と一緒になる${v.neV}。${v.pronoun}は「${roleLabel}」みたいな性分だけど、${roleLex.partnerPhrase}相手がいると気が楽${v.d}。`
           : `前までは${partnerTxt}と顔を合わせてたんだが、もう街で見かけなくなった${v.neV}。人が入れ替わるのも早いもん${v.d}。`;
       }
       innerDelusion = `${partnerTxt}との縁を風の声が気にかけている気がする`;
       scentDelta = 0.07;
       valence = 0.16;
     } else {
-      reply = `${v.pronoun}はまだ誰かと深く結ばれてはいない${v.nda}。今は${weatherBit}${p.place_desc}で${crowdNote}。${p.role_label}として自分の歩幅で歩いてる${v.yo}。`;
+      reply = `${v.pronoun}はまだ誰かと深く結ばれてはいない${v.nda}。今は${weatherBit}${p.place_desc}で${crowdNote}。${roleLabel}として自分の歩幅で歩いてる${v.yo}。`;
       innerDelusion = "一人きりの足音を見透かされた気がした";
     }
   } else if (askWeather) {
     if (v.group === "child") {
-      reply = `今日の空は「${p.weather_label}」${v.d}！ ${weatherBit}${p.season_label}の匂いがして、${forestBit || `${p.place_desc}の石の色もいつもとちがって見える${v.yo}`}`;
+      reply = `今日の空は「${p.weather_label}」${v.d}！ ${weatherBit}${p.season_label}の匂いがして、${roleLex.sensory}も変わる${v.yo}。${forestBit}`;
     } else if (v.group === "elder") {
       reply = isMale
-        ? `今日の空模様は「${p.weather_label}」じゃ。${weatherBit}${p.season_label}らしくなってきたのう。${forestBit || "外縁の林が湿気を吸って、街の石も長持ちするのじゃ。"}`
-        : `今日の空は「${p.weather_label}」だよ。${weatherBit}${p.season_label}の空気が染みてくるねぇ。${forestBit || "遠くの木立が風に揺れる音は昔から変わらないよ。"}`;
+        ? `今日の空模様は「${p.weather_label}」じゃ。${weatherBit}${p.season_label}らしくなってきたのう。${forestBit || `${roleLex.sensory}がよくわかるもんじゃ。`}`
+        : `今日の空は「${p.weather_label}」だよ。${weatherBit}${p.season_label}の空気が染みてくるねぇ。${forestBit || `${roleLex.sensory}も昔から変わらないよ。`}`;
     } else {
-      reply = `今は「${p.weather_label}」${v.d}。${weatherBit}${p.time_of_day_label}の${p.place_desc}に立ってると、${p.season_label}の湿度が肌でわかる${v.yo}。${forestBit}`;
+      reply = `今は「${p.weather_label}」${v.d}。${weatherBit}${p.time_of_day_label}の${p.place_desc}に立ってると、${p.season_label}の湿度と${roleLex.sensory}がよくわかる${v.yo}。${forestBit}`;
     }
     innerDelusion = `${p.weather_label}の空の下で、誰かが同じ風を感じているのかもしれない`;
     scentDelta = 0.05;
@@ -1024,9 +1057,9 @@ function synthesizeLocalResidentReply(req) {
 
     if (isIrritable) {
       if (v.group === "child") {
-        reply = `${weatherBit}今は${p.place_desc}で${p.action_state}ところ${v.d}けど……なんだか体がだるくてうまく動けない${v.yo}。${buildHistory}のに。`;
+        reply = `${weatherBit}今は${p.place_desc}で${p.action_state}ところ${v.kedo}なんだか体がだるくてうまく動けない${v.yo}。${buildHistory}のに。`;
       } else if (v.group === "elder") {
-        reply = `${v.sigh}${weatherBit}今は${p.place_desc}で${p.action_state}ところ${v.d}が、どうにも体の節々が重くて${v.neV}。${buildHistory}が、無理は禁物${v.d}。`;
+        reply = `${v.sigh}${weatherBit}今は${p.place_desc}で${p.action_state}ところ${v.kedo}どうにも体の節々が重くて${v.neV}。${buildHistory}が、無理は禁物${v.d}。`;
       } else {
         reply = `${weatherBit}見ればわかる${isMale ? "だろ" : "でしょ"}、今は${p.place_desc}で${p.action_state}ところ${v.d}。${buildHistory}けど、今日は手が鈍る${v.neV}。`;
       }
@@ -1034,17 +1067,17 @@ function synthesizeLocalResidentReply(req) {
       valence = -0.12;
     } else {
       if (v.group === "child") {
-        reply = `${weatherBit}今は${p.place_desc}で${p.action_state}${v.nda}！ ${buildHistory}${v.yo}。${mateBit}`;
+        reply = `${weatherBit}${roleLabel}のまねごとで、${p.place_desc}で${p.action_state}${v.nda}！ ${buildHistory}${v.yo}。${mateBit}`;
       } else if (v.group === "youth") {
         reply = isMale
-          ? `${weatherBit}「${p.role_label}」らしく、今は${p.place_desc}で${p.action_state}ところだぜ。${buildHistory}しな！ ${mateBit}`
-          : `${weatherBit}今は${p.place_desc}で${p.action_state}ところよ。${buildHistory}のよね。${mateBit}`;
+          ? `${weatherBit}「${roleLabel}」として普段は${roleLex.work}んだが、今は${p.place_desc}で${p.action_state}ところだぜ。${buildHistory}しな！ ${mateBit}`
+          : `${weatherBit}「${roleLabel}」として普段は${roleLex.work}のよ。今は${p.place_desc}で${p.action_state}ところよ。${mateBit}`;
       } else if (v.group === "elder") {
-        reply = `${weatherBit}今は${p.place_desc}で${p.action_state}ところ${v.d}。${buildHistory}${v.neV}。${mateBit}`;
+        reply = `${weatherBit}${roleLabel}として${roleLex.work}暮らしじゃが、今は${p.place_desc}で${p.action_state}ところ${v.d}。${buildHistory}${v.neV}。${mateBit}`;
       } else {
-        reply = `${weatherBit}「${p.role_label}」みたいな性分で、今は${p.place_desc}で${p.action_state}ところ${v.d}。${buildHistory}${v.neV}。${mateBit}`;
+        reply = `${weatherBit}「${roleLabel}」として普段は${roleLex.work}。今は${p.place_desc}で${p.action_state}ところ${v.d}。${buildHistory}${v.neV}。${mateBit}`;
       }
-      innerDelusion = "自分の石積みの癖を誰かが覚えているのかもしれない";
+      innerDelusion = `自分の${roleLabel}としての癖を誰かが覚えているのかもしれない`;
       valence = 0.14;
     }
     scentDelta = 0.04;
@@ -1117,7 +1150,7 @@ function synthesizeLocalResidentReply(req) {
     }
     innerDelusion = "あの声が警告した方角には何か嫌な澱みが溜まっている気がする";
   } else {
-    const recent = p.recent_sensations.length ? `さっき${p.recent_sensations[0]}ばかり${v.d}けど、` : "";
+    const recent = p.recent_sensations.length ? `さっき${p.recent_sensations[0]}ばかり${v.kedo}` : "";
     const nightNote = p.is_night ? "焚き火の明かりのそばで体を休めながら、" : "";
     const rumorNote = p.nearby_rumor_carriers >= 2
       ? `そういえば近所で「${p.rumor_echo_hint || "風の声"}」っていう噂が${p.nearby_rumor_carriers}人くらいに広まってる${v.yo}。`
@@ -1129,7 +1162,7 @@ function synthesizeLocalResidentReply(req) {
 
     if (isIrritable) {
       reply = isWarm
-        ? `${v.sigh}急に愛想よく話しかけてきても、${weatherBit}こっちは${p.somatic_state}${v.nda}。今は${p.dialect_label}の${p.place_desc}にいる${v.yo}。`
+        ? `${v.sigh}急に愛想よく話しかけてきても、${weatherBit}こっちは${p.somatic_state}。今は${p.dialect_label}の${p.place_desc}にいる${v.yo}。`
         : `${v.huh}また風の向こうから声がする${v.neV}。${recent}${weatherBit}${nightNote}${crowdNote}。こっちは手一杯${v.d}。${rumorNote}`;
       fearDelta = 0.05;
       valence = -0.15;
@@ -1329,6 +1362,7 @@ const ASSET_MAP = {
   "/js/protocol.js": { file: "js/protocol.js", contentType: "application/javascript; charset=utf-8" },
   "/js/math.js": { file: "js/math.js", contentType: "application/javascript; charset=utf-8" },
   "/js/describe.js": { file: "js/describe.js", contentType: "application/javascript; charset=utf-8" },
+  "/js/voice.js": { file: "js/voice.js", contentType: "application/javascript; charset=utf-8" },
   "/js/vault.js": { file: "js/vault.js", contentType: "application/javascript; charset=utf-8" },
   "/js/archive.js": { file: "js/archive.js", contentType: "application/javascript; charset=utf-8" },
   "/js/chronicle.js": { file: "js/chronicle.js", contentType: "application/javascript; charset=utf-8" },
@@ -1348,12 +1382,12 @@ export default {
       return Response.json({
         status: "ok",
         service: "strata-city",
-        version: "2.6.0",
+        version: "2.7.0",
         default_model: resolveGeminiModel(env, null),
         asset_ref: env.ASSET_GIT_REF || "main",
         llm_configured: Boolean(env.GEMINI_API_KEY),
         cloud_worlds: Boolean(env.WORLDS_KV),
-        features: ["shadow_map", "somatic_homeostasis", "cloud_gallery_moderation", "arch_bridges_and_floods", "organic_food_granaries", "epidemic_immunity", "visionary_ooparts", "smooth_terrain_oldtown"]
+        features: ["shadow_map", "somatic_homeostasis", "cloud_gallery_moderation", "arch_bridges_and_floods", "organic_food_granaries", "epidemic_immunity", "visionary_ooparts", "smooth_terrain_oldtown", "emergent_roles_roster", "overheard_whispers"]
       });
     }
 

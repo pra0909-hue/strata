@@ -235,7 +235,9 @@ impl StrataWorld {
 
         let focused_id = self.focused_agent_id;
         let mut focused_xy: Option<(usize, usize)> = None;
+        self.role_counts = [0; ROLE_COUNT];
         for (idx, ag) in self.agents.iter().enumerate() {
+            self.role_counts[(ag.role_tag as usize).min(ROLE_COUNT - 1)] += 1;
             if ag.rumor_strength > 0.10 {
                 live_carriers += 1;
             }
@@ -427,11 +429,20 @@ impl StrataWorld {
         self.focus_packed[65] = -1.0;
         self.focus_packed[66] = -1.0;
         if self.focused_agent_id == 0 {
+            self.overheard_packed.fill(0.0);
             return;
         }
-        let ag = match self.agents.iter().find(|a| a.id == self.focused_agent_id) {
-            Some(a) => a,
-            None => return,
+        let (ag_idx, ag) = match self
+            .agents
+            .iter()
+            .enumerate()
+            .find(|(_, a)| a.id == self.focused_agent_id)
+        {
+            Some(pair) => pair,
+            None => {
+                self.overheard_packed.fill(0.0);
+                return;
+            }
         };
         let n = self.n;
         let ci = ag.y * n + ag.x;
@@ -616,5 +627,349 @@ impl StrataWorld {
         self.focus_packed[73] = focus_mind_tier;
         self.focus_packed[74] = near_ooparts as f64;
         self.focus_packed[75] = near_lost_ooparts as f64;
+        self.sync_overheard_pair(ag_idx);
     }
+
+    /// Lightweight filtered & paginated resident roster query for UI tab A.
+    /// Zero cognition/IQ data is packed into `roster_packed`.
+    pub fn query_roster(
+        &mut self,
+        role_filter: i32,
+        age_filter: i32,
+        sex_filter: i32,
+        cond_filter: i32,
+        id_query: u32,
+        offset: u32,
+    ) -> u32 {
+        let focused_id = self.focused_agent_id;
+        let mut matched: Vec<usize> = Vec::with_capacity(self.agents.len().min(512));
+        for (idx, ag) in self.agents.iter().enumerate() {
+            if role_filter >= 0 && (ag.role_tag as i32) != role_filter {
+                continue;
+            }
+            if age_filter >= 0 {
+                let ok = match age_filter {
+                    0 => ag.age_years < 15.0,
+                    1 => ag.age_years >= 15.0 && ag.age_years < 30.0,
+                    2 => ag.age_years >= 30.0 && ag.age_years < 55.0,
+                    3 => ag.age_years >= 55.0,
+                    _ => true,
+                };
+                if !ok {
+                    continue;
+                }
+            }
+            if sex_filter >= 0 && (ag.sex as i32) != sex_filter {
+                continue;
+            }
+            if cond_filter > 0 {
+                let ok = match cond_filter {
+                    1 => ag.health_state == 1 || ag.health_state == 2,
+                    2 => ag.satiety < 0.35,
+                    3 => ag.bond_partner_id != 0,
+                    4 => ag.rumor_strength > 0.14,
+                    _ => true,
+                };
+                if !ok {
+                    continue;
+                }
+            }
+            if id_query > 0 && !id_contains_digits(ag.id, id_query) {
+                continue;
+            }
+            matched.push(idx);
+        }
+
+        let agents = &self.agents;
+        matched.sort_by(|&ia, &ib| {
+            let a = &agents[ia];
+            let b = &agents[ib];
+            let fa = if focused_id != 0 && a.id == focused_id { 0u8 } else { 1u8 };
+            let fb = if focused_id != 0 && b.id == focused_id { 0u8 } else { 1u8 };
+            fa.cmp(&fb)
+                .then_with(|| {
+                    let pa = (a.health_state == 2) as u8;
+                    let pb = (b.health_state == 2) as u8;
+                    pb.cmp(&pa)
+                })
+                .then_with(|| b.structures_built.cmp(&a.structures_built))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+
+        self.roster_total_matched = matched.len() as u32;
+        let start = (offset as usize).min(matched.len());
+        let end = (start + MAX_ROSTER_ROWS).min(matched.len());
+        let count = end - start;
+        for (row, &idx) in matched[start..end].iter().enumerate() {
+            let ag = &self.agents[idx];
+            let o = row * ROSTER_STRIDE;
+            self.roster_packed[o] = ag.id as f32;
+            self.roster_packed[o + 1] = ag.age_years;
+            self.roster_packed[o + 2] = ag.sex as f32;
+            self.roster_packed[o + 3] = ag.role_tag as f32;
+            self.roster_packed[o + 4] = ag.state as f32;
+            self.roster_packed[o + 5] = ag.health_state as f32;
+            self.roster_packed[o + 6] = ag.satiety;
+            self.roster_packed[o + 7] = ag.gut_tone as f32;
+            self.roster_packed[o + 8] = ag.structures_built as f32;
+            self.roster_packed[o + 9] = ag.bond_partner_id as f32;
+            self.roster_packed[o + 10] = ag.bond_kind as f32;
+            self.roster_packed[o + 11] = ag.dna.dialect;
+        }
+        count as u32
+    }
+
+    /// Selects a single nearby ephemeral overheard pair `(A, B)` around the focused resident.
+    /// Zero heap allocation, zero history storage, zero numeric cognition exposed.
+    pub(super) fn sync_overheard_pair(&mut self, focus_idx: usize) {
+        self.overheard_packed.fill(0.0);
+        if self.agents.len() < 2 {
+            return;
+        }
+        let n = self.n;
+        let f_ag = &self.agents[focus_idx];
+        let fx = f_ag.x;
+        let fy = f_ag.y;
+
+        // Collect up to 32 closest residents within Manhattan distance <= 7
+        const MAX_CAND: usize = 32;
+        let mut cands = [0usize; MAX_CAND];
+        let mut cand_d = [999usize; MAX_CAND];
+        let mut cand_len = 0usize;
+
+        for (i, ag) in self.agents.iter().enumerate() {
+            let d = ag.x.abs_diff(fx) + ag.y.abs_diff(fy);
+            if d > 7 {
+                continue;
+            }
+            if cand_len < MAX_CAND {
+                cands[cand_len] = i;
+                cand_d[cand_len] = d;
+                cand_len += 1;
+            } else {
+                let mut worst = 0usize;
+                for k in 1..MAX_CAND {
+                    if cand_d[k] > cand_d[worst] {
+                        worst = k;
+                    }
+                }
+                if d < cand_d[worst] {
+                    cands[worst] = i;
+                    cand_d[worst] = d;
+                }
+            }
+        }
+        if cand_len < 2 {
+            return;
+        }
+
+        let is_near_oopart = |x: usize, y: usize| -> bool {
+            let x0 = (x as isize - 4).max(0) as usize;
+            let x1 = (x as isize + 4).min(n as isize - 1) as usize;
+            let y0 = (y as isize - 4).max(0) as usize;
+            let y1 = (y as isize + 4).min(n as isize - 1) as usize;
+            for ty in y0..=y1 {
+                for tx in x0..=x1 {
+                    if self.is_intact_oopart(ty * n + tx) {
+                        return true;
+                    }
+                }
+            }
+            false
+        };
+        let is_near_bridge = |x: usize, y: usize| -> bool {
+            let x0 = (x as isize - 2).max(0) as usize;
+            let x1 = (x as isize + 2).min(n as isize - 1) as usize;
+            let y0 = (y as isize - 2).max(0) as usize;
+            let y1 = (y as isize + 2).min(n as isize - 1) as usize;
+            for ty in y0..=y1 {
+                for tx in x0..=x1 {
+                    if self.struct_alive[ty * n + tx] == 2 {
+                        return true;
+                    }
+                }
+            }
+            false
+        };
+        let is_near_granary = |x: usize, y: usize| -> bool {
+            let x0 = (x as isize - 2).max(0) as usize;
+            let x1 = (x as isize + 2).min(n as isize - 1) as usize;
+            let y0 = (y as isize - 2).max(0) as usize;
+            let y1 = (y as isize + 2).min(n as isize - 1) as usize;
+            for ty in y0..=y1 {
+                for tx in x0..=x1 {
+                    if self.granary_food[ty * n + tx] > 0.35 {
+                        return true;
+                    }
+                }
+            }
+            false
+        };
+
+        let weather_active = (self.weather_kind == 2 || self.weather_kind == 3 || self.weather_kind == 4)
+            && self.weather_intensity > 0.30;
+        let night = self.night_factor();
+        let nonce = ((self.tick / 12) as u32) ^ ((self.day_seconds as u32) / 10);
+
+        let mut best: Option<(f32, usize, usize, u8, f64, u8)> = None;
+        for p in 0..cand_len {
+            let ia = cands[p];
+            let a = &self.agents[ia];
+            for q in (p + 1)..cand_len {
+                let ib = cands[q];
+                let b = &self.agents[ib];
+                let pair_d = a.x.abs_diff(b.x) + a.y.abs_diff(b.y);
+                if pair_d > 3 {
+                    continue;
+                }
+                let bond_kind = if a.bond_partner_id == b.id && a.bond_kind != 0 {
+                    a.bond_kind
+                } else if b.bond_partner_id == a.id && b.bond_kind != 0 {
+                    b.bond_kind
+                } else if a.lineage_id != 0 && a.lineage_id == b.lineage_id {
+                    1
+                } else {
+                    0
+                };
+
+                let oopart_near = is_near_oopart(a.x, a.y) || is_near_oopart(b.x, b.y);
+                let has_master = a.effective_cognition() >= 150.0 || b.effective_cognition() >= 150.0;
+                let (topic, urgent, base_score) = if oopart_near || has_master {
+                    (1u8, 1.0_f64, 3.2_f32)
+                } else if a.health_state == 1
+                    || a.health_state == 2
+                    || b.health_state == 1
+                    || b.health_state == 2
+                    || ((a.health_state == 3 || a.role_tag == 9 || b.health_state == 3 || b.role_tag == 9)
+                        && self.infected_count >= 6)
+                {
+                    (2u8, 1.0_f64, 3.0_f32)
+                } else if weather_active {
+                    let urg = if self.weather_kind == 2 || self.weather_kind == 3 { 1.0 } else { 0.0 };
+                    (3u8, urg, 2.5_f32)
+                } else if a.role_tag == 8
+                    || b.role_tag == 8
+                    || is_near_bridge(a.x, a.y)
+                    || is_near_bridge(b.x, b.y)
+                {
+                    let urg = if self.bridges_collapsed_total > 0 { 1.0 } else { 0.0 };
+                    (4u8, urg, 2.2_f32)
+                } else if a.satiety < 0.38
+                    || b.satiety < 0.38
+                    || a.role_tag == 5
+                    || a.role_tag == 6
+                    || a.role_tag == 7
+                    || b.role_tag == 5
+                    || b.role_tag == 6
+                    || b.role_tag == 7
+                    || is_near_granary(a.x, a.y)
+                    || is_near_granary(b.x, b.y)
+                {
+                    (5u8, 0.0_f64, 1.9_f32)
+                } else if bond_kind != 0 {
+                    (6u8, 0.0_f64, 2.0_f32)
+                } else if a.rumor_strength > 0.16 || b.rumor_strength > 0.16 {
+                    (7u8, 0.0_f64, 1.85_f32)
+                } else if night > 0.45 || a.state == 4 || b.state == 4 {
+                    (8u8, 0.0_f64, 1.7_f32)
+                } else {
+                    (9u8, 0.0_f64, 1.3_f32)
+                };
+
+                let proximity = (4 - pair_d.min(3)) as f32 * 0.20;
+                let jitter = ((a.id.wrapping_mul(2_654_435_761)
+                    ^ b.id.wrapping_mul(2_246_822_519)
+                    ^ nonce.wrapping_mul(0x9E37_79B9))
+                    & 0xFFFF) as f32
+                    / 65535.0;
+                let score = base_score + proximity + jitter * 2.1;
+                if best.map(|x| score > x.0).unwrap_or(true) {
+                    best = Some((score, ia, ib, topic, urgent, bond_kind));
+                }
+            }
+        }
+
+        if let Some((_, ia, ib, topic, urgent, bond_kind)) = best {
+            let a = &self.agents[ia];
+            let b = &self.agents[ib];
+            let agent_wy = |ag: &Agent| -> f64 {
+                let ci = ag.y * n + ag.x;
+                let water = self.water[ci];
+                let lift = if water <= 0.68 {
+                    (self.strata_matter[ci] * 0.55).min(1.8)
+                } else {
+                    0.0
+                };
+                (self.elevation[ci] as f64) * 5.2
+                    + lift
+                    + if self.struct_alive[ci] == 2 {
+                        if self.bridge_closed[ci] == 1 { 1.04 } else { 0.80 }
+                    } else {
+                        0.10
+                    }
+            };
+
+            self.overheard_packed[0] = 1.0;
+            self.overheard_packed[1] = topic as f64;
+            self.overheard_packed[2] = urgent;
+            self.overheard_packed[3] = a.id as f64;
+            self.overheard_packed[4] = a.fx as f64;
+            self.overheard_packed[5] = a.fy as f64;
+            self.overheard_packed[6] = agent_wy(a);
+            self.overheard_packed[7] = a.age_years as f64;
+            self.overheard_packed[8] = a.sex as f64;
+            self.overheard_packed[9] = a.role_tag as f64;
+            self.overheard_packed[10] = a.health_state as f64;
+            self.overheard_packed[11] = a.satiety as f64;
+            self.overheard_packed[12] = b.id as f64;
+            self.overheard_packed[13] = b.fx as f64;
+            self.overheard_packed[14] = b.fy as f64;
+            self.overheard_packed[15] = agent_wy(b);
+            self.overheard_packed[16] = b.age_years as f64;
+            self.overheard_packed[17] = b.sex as f64;
+            self.overheard_packed[18] = b.role_tag as f64;
+            self.overheard_packed[19] = b.health_state as f64;
+            self.overheard_packed[20] = b.satiety as f64;
+            self.overheard_packed[21] = bond_kind as f64;
+            self.overheard_packed[22] = self.weather_kind as f64;
+            self.overheard_packed[23] = ((a.dna.dialect + b.dna.dialect) * 0.5) as f64;
+        }
+    }
+}
+
+fn write_u32_digits(mut v: u32, buf: &mut [u8; 10]) -> usize {
+    if v == 0 {
+        buf[0] = b'0';
+        return 1;
+    }
+    let mut tmp = [0u8; 10];
+    let mut len = 0usize;
+    while v > 0 {
+        tmp[len] = b'0' + (v % 10) as u8;
+        v /= 10;
+        len += 1;
+    }
+    for i in 0..len {
+        buf[i] = tmp[len - 1 - i];
+    }
+    len
+}
+
+fn id_contains_digits(id: u32, needle: u32) -> bool {
+    if needle == 0 {
+        return true;
+    }
+    let mut id_buf = [0u8; 10];
+    let mut n_buf = [0u8; 10];
+    let id_len = write_u32_digits(id, &mut id_buf);
+    let n_len = write_u32_digits(needle, &mut n_buf);
+    if n_len > id_len {
+        return false;
+    }
+    for start in 0..=(id_len - n_len) {
+        if id_buf[start..start + n_len] == n_buf[..n_len] {
+            return true;
+        }
+    }
+    false
 }

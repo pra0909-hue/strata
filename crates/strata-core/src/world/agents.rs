@@ -13,6 +13,7 @@ impl StrataWorld {
         self.cell_rep_id.fill(0);
         self.cell_rep_state.fill(0);
         self.cell_rep_lineage.fill(0);
+        self.cell_sick_scratch.fill(0);
 
         for ag in &mut self.agents {
             if ag.bond_strength > 0.0 {
@@ -23,8 +24,10 @@ impl StrataWorld {
                     ag.bond_strength = 0.0;
                 }
             }
-            ag.role_tag = compute_role_tag(ag);
             let ci = ag.y * n + ag.x;
+            if ag.health_state == 1 || ag.health_state == 2 {
+                self.cell_sick_scratch[ci] = 1;
+            }
             if self.cell_rep_id[ci] == 0 || ag.state == 1 || ag.state == 4 {
                 self.cell_rep_id[ci] = ag.id;
                 self.cell_rep_state[ci] = ag.state;
@@ -32,7 +35,10 @@ impl StrataWorld {
             }
         }
 
-        for ag in &mut self.agents {
+        for idx in 0..self.agents.len() {
+            let role = self.compute_agent_role(&self.agents[idx]);
+            let ag = &mut self.agents[idx];
+            ag.role_tag = role;
             let ci = ag.y * n + ag.x;
             let other_id = self.cell_rep_id[ci];
             let other_state = self.cell_rep_state[ci];

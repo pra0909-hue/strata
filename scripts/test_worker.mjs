@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import worker from "../worker/index.js";
-import { T, F, TELEMETRY_LEN, FOCUS_LEN } from "../web/js/protocol.js";
+import { T, F, R, OH, TELEMETRY_LEN, FOCUS_LEN, ROSTER_STRIDE, OVERHEARD_LEN } from "../web/js/protocol.js";
 
 // Minimal in-memory Cloudflare KV mock
 class MockKV {
@@ -66,12 +66,12 @@ function makeReq(path, { method = "GET", headers = {}, body = null } = {}) {
 const VALID_SNAP_B64 = Buffer.from("STRATA01\x03\x00\x00\x00\x00\x00\x00\x00mockpayload", "binary").toString("base64");
 
 async function run() {
-  // 1. Health check v2.6.0
+  // 1. Health check v2.7.0
   {
     const res = await worker.fetch(makeReq("/api/health"), env, ctx);
     assert.equal(res.status, 200);
     const json = await res.json();
-    assert.equal(json.version, "2.6.0");
+    assert.equal(json.version, "2.7.0");
     assert.equal(json.cloud_worlds, true);
     assert.ok(Array.isArray(json.features));
     assert.ok(json.features.includes("shadow_map"));
@@ -82,6 +82,8 @@ async function run() {
     assert.ok(json.features.includes("epidemic_immunity"));
     assert.ok(json.features.includes("visionary_ooparts"));
     assert.ok(json.features.includes("smooth_terrain_oldtown"));
+    assert.ok(json.features.includes("emergent_roles_roster"));
+    assert.ok(json.features.includes("overheard_whispers"));
   }
 
   // 2. Publish 2 worlds (different titles & weather)
@@ -241,12 +243,22 @@ async function run() {
     assert.equal(ap.status, 200);
     assert.equal(ap.headers.get("ETag"), '"abc1234"');
 
+    const av = await worker.fetch(makeReq("/js/voice.js"), env, ctx);
+    assert.equal(av.status, 200);
+    assert.equal(av.headers.get("ETag"), '"abc1234"');
+
     const tVals = Object.values(T).sort((a, b) => a - b);
     assert.equal(tVals.length, TELEMETRY_LEN);
     assert.deepEqual(tVals, Array.from({ length: TELEMETRY_LEN }, (_, i) => i));
     const fVals = Object.values(F).sort((a, b) => a - b);
     assert.equal(fVals.length, FOCUS_LEN);
     assert.deepEqual(fVals, Array.from({ length: FOCUS_LEN }, (_, i) => i));
+    const rVals = Object.values(R).sort((a, b) => a - b);
+    assert.equal(rVals.length, ROSTER_STRIDE);
+    assert.deepEqual(rVals, Array.from({ length: ROSTER_STRIDE }, (_, i) => i));
+    const ohVals = Object.values(OH).sort((a, b) => a - b);
+    assert.equal(ohVals.length, OVERHEARD_LEN);
+    assert.deepEqual(ohVals, Array.from({ length: OVERHEARD_LEN }, (_, i) => i));
   }
 
   // 9. Great Flood (kind=5) & cascading arch bridge collapse chronicle/chat
@@ -537,7 +549,74 @@ async function run() {
     }
   }
 
-  console.log("Worker v2.6.0 contract tests PASSED (12/12 groups)");
+  // 13. 11 emergent roles x 8 age/sex grammar & forbidden-term sweep
+  {
+    const ROLE_LABELS = [
+      "路地歩み", "石工", "渡河人", "廃墟守", "炉端守",
+      "川漁師", "森番", "倉番", "橋守", "看病役", "語り部"
+    ];
+    const BAD_JOIN_RE = /(?:だぜ|だよ|わよ|じゃ|よ)けど|(?:だぜ|だよ|わよ|[^い]よ)が|(?:重だるい|積めない|じゃない|減ってきた|ちょうどよい|満たされている|出ない|してる)(?:だぜ|だよ|じゃ|だ[。、！])|健やかんだ|ところわね|気分(?:ぜ|わ|わい|んだ|のよ)|架かってるだよ/;
+    const FORBIDDEN_RE = /IQ|知能指数|ギフテッド|6シグマ|偏差値|異才の匠/;
+    const cohorts = [
+      [10, "male"], [10, "female"],
+      [22, "male"], [22, "female"],
+      [40, "male"], [40, "female"],
+      [66, "male"], [66, "female"]
+    ];
+    let seq = 0;
+    const sendChat = async (user_message, perception) => {
+      seq += 1;
+      const ipBucket = Math.floor(seq / 30) + 1;
+      const res = await worker.fetch(makeReq("/api/chat", {
+        method: "POST",
+        headers: { "CF-Connecting-IP": `203.0.113.${ipBucket}` },
+        body: { user_message, perception }
+      }), env, ctx);
+      assert.equal(res.status, 200, `Unexpected status ${res.status} for seq=${seq} msg=${user_message}`);
+      const json = await res.json();
+      assert.ok(!BAD_JOIN_RE.test(json.reply), `Broken join in "${json.reply}" (role=${perception.role_tag} age=${perception.age_years} sex=${perception.sex} msg=${user_message})`);
+      assert.ok(!FORBIDDEN_RE.test(json.reply), `Forbidden term in "${json.reply}"`);
+      return json;
+    };
+
+    for (let role = 0; role < 11; role++) {
+      for (const [age, sex] of cohorts) {
+        const base = {
+          citizen_id: 500 + role * 10 + age,
+          age_years: age,
+          sex,
+          year: 24,
+          role_tag: role,
+          role_label: ROLE_LABELS[role],
+          season_label: "濃霧の夏",
+          weather_label: "雨",
+          place_desc: "石畳の路地",
+          action_state: "歩いている",
+          recent_sensations: ["石材を積み足した"],
+          gut_tone: (role + age) % 2 === 0 ? 0.35 : -0.35,
+          energy: (role + age) % 2 === 0 ? 0.75 : 0.25,
+          somatic_state: (role + age) % 2 === 0 ? "心が晴れやかで落ち着いた気分" : "腹の底に疲れが澱んで、少し気むずかしい気分",
+          last_meal_label: "川辺の魚",
+          satiety: role % 2 === 0 ? 0.25 : 0.70,
+          satiety_label: role % 2 === 0 ? "空腹で少し力が出ない" : "腹具合はちょうどよい",
+          granary_count: 8,
+          closed_bridges: 3,
+          bond_partner_id: 901,
+          bond_kind_label: "石積み仲間",
+          bond_partner_age: 30,
+          bond_partner_sex_label: "男性",
+          bond_partner_alive: true
+        };
+        await sendChat("こんにちは", base);
+        await sendChat("今そこで何をしているの？", base);
+        await sendChat("今の体調や流行り病はどう？", { ...base, health_state: role % 4, infected_count: 20, near_sick: 2 });
+        await sendChat("今日の食事はどう？", base);
+      }
+    }
+    assert.ok(seq >= 352, `Expected 11*8*4 chat sweep requests, ran ${seq}`);
+  }
+
+  console.log("Worker v2.7.0 contract tests PASSED (13/13 groups)");
 }
 
 run().catch((err) => {

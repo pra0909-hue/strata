@@ -1,4 +1,4 @@
-import { T, F } from "./protocol.js?v=260";
+import { T, F, ROLE_COUNT, ROSTER_STRIDE, OVERHEARD_LEN, R, OH } from "./protocol.js?v=270";
 import {
   escHtml,
   formatDayClock,
@@ -12,13 +12,14 @@ import {
   describePlace,
   describeMoodTag,
   describeMealKind
-} from "./describe.js?v=260";
-import { StrataVault, base64ToBytes } from "./vault.js?v=260";
-import { StrataArchiveTracker } from "./archive.js?v=260";
-import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=260";
-import { ResidentDialogueUZU } from "./dialogue.js?v=260";
-import { StrataSoundscape } from "./audio.js?v=260";
-import { StrataRenderer } from "./renderer.js?v=260";
+} from "./describe.js?v=270";
+import { ROLE_META, OverhearScheduler } from "./voice.js?v=270";
+import { StrataVault, base64ToBytes } from "./vault.js?v=270";
+import { StrataArchiveTracker } from "./archive.js?v=270";
+import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=270";
+import { ResidentDialogueUZU } from "./dialogue.js?v=270";
+import { StrataSoundscape } from "./audio.js?v=270";
+import { StrataRenderer } from "./renderer.js?v=270";
 
 async function loadStrataWasm() {
   const inline = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '') : '';
@@ -26,7 +27,7 @@ async function loadStrataWasm() {
   if (inline && !inline.startsWith('__STRATA')) {
     bytes = base64ToBytes(inline);
   } else {
-    const resp = await fetch('./strata_core.wasm?v=260');
+    const resp = await fetch('./strata_core.wasm?v=270');
     if (!resp.ok) throw new Error(`strata_core.wasm HTTP ${resp.status}`);
     bytes = new Uint8Array(await resp.arrayBuffer());
   }
@@ -97,11 +98,28 @@ async function boot() {
     return wasm.world_snapshot_load(worldPtr, u8.length);
   }
 
+  const overhear = new OverhearScheduler();
+  let overhearEnabled = true;
+  let lastTickerKey = '';
+  const ROSTER_PAGE_SIZE = 80;
+  let rosterOffset = 0;
+  let rosterLastRefreshMs = 0;
+
   function getTelemetry() {
     return new Float64Array(wasm.memory.buffer, wasm.world_telemetry_ptr(worldPtr), wasm.world_telemetry_len());
   }
   function getFocus() {
     return new Float64Array(wasm.memory.buffer, wasm.world_focus_ptr(worldPtr), FOCUS_LEN);
+  }
+  function getRoleCounts() {
+    if (!wasm.world_role_counts_ptr) return new Uint32Array(ROLE_COUNT);
+    const len = wasm.world_role_count ? wasm.world_role_count() : ROLE_COUNT;
+    return new Uint32Array(wasm.memory.buffer, wasm.world_role_counts_ptr(worldPtr), len);
+  }
+  function getOverheard() {
+    if (!wasm.world_overheard_ptr) return null;
+    const len = wasm.world_overheard_len ? wasm.world_overheard_len() : OVERHEARD_LEN;
+    return new Float64Array(wasm.memory.buffer, wasm.world_overheard_ptr(worldPtr), len);
   }
 
   function buildMetaSnapshot() {
@@ -234,20 +252,182 @@ async function boot() {
   function setDrawerTab(tabName) {
     document.querySelectorAll('.tab-btn').forEach(b => b.classList.toggle('active', b.dataset.tab === tabName));
     document.getElementById('panelResident').classList.toggle('active', tabName === 'resident');
+    const rosterPanel = document.getElementById('panelRoster');
+    if (rosterPanel) rosterPanel.classList.toggle('active', tabName === 'roster');
     document.getElementById('panelArch').classList.toggle('active', tabName === 'arch');
     document.getElementById('panelArchive').classList.toggle('active', tabName === 'archive');
     drawer.classList.remove('collapsed');
     dToggle.textContent = '観測・対話・保存 ▾';
-    if (tabName === 'archive') {
-      archive.renderAll(getTelemetry()[32] || 0);
+    if (tabName === 'roster') {
+      refreshRoster(true);
+    } else if (tabName === 'archive') {
+      archive.renderAll(getTelemetry()[T.DIALECT_DIV] || 0);
       refreshSlotList();
       refreshCloudGallery();
+    }
+  }
+
+  function updateOverhearTicker(ohb, canListen) {
+    const el = document.getElementById('overhearTicker');
+    if (!el) return;
+    let key = '';
+    let text = '';
+    let isActive = false;
+    if (!overhearEnabled) {
+      key = 'off';
+      text = '👂 立ち聞き: OFF';
+    } else if (jumping || timeGear === 'year10s') {
+      key = 'paused_fast';
+      text = '👂 立ち聞き: 高速進化中は一時休止（1× / 1日/分で再開）';
+    } else if (canListen && ohb) {
+      key = `${ohb.aId}:${ohb.bId}:${ohb.startMs}:${ohb.showB ? 1 : 0}`;
+      text = ohb.showB
+        ? `👂 [${ohb.topicLabel}] ${ohb.aLabel}「${ohb.aLine}」 ⇄ ${ohb.bLabel}「${ohb.bLine}」`
+        : `👂 [${ohb.topicLabel}] ${ohb.aLabel}「${ohb.aLine}」`;
+      isActive = true;
+    } else {
+      key = 'quiet';
+      text = '👂 周囲の路地は静か…';
+    }
+    if (key !== lastTickerKey) {
+      lastTickerKey = key;
+      el.textContent = text;
+      el.classList.toggle('active', isActive);
+    }
+  }
+
+  function refreshRoster(force = false) {
+    const listEl = document.getElementById('rosterList');
+    const barsEl = document.getElementById('rosterRoleBars');
+    if (!listEl || !barsEl) return;
+    const now = performance.now();
+    if (!force && now - rosterLastRefreshMs < 1500) return;
+    rosterLastRefreshMs = now;
+
+    const roleSel = document.getElementById('rosterRoleSelect');
+    const ageSel = document.getElementById('rosterAgeSelect');
+    const sexSel = document.getElementById('rosterSexSelect');
+    const condSel = document.getElementById('rosterCondSelect');
+    const searchEl = document.getElementById('rosterSearchInput');
+
+    const roleFilter = roleSel ? Number(roleSel.value) : -1;
+    const ageFilter = ageSel ? Number(ageSel.value) : -1;
+    const sexFilter = sexSel ? Number(sexSel.value) : -1;
+    const condFilter = condSel ? Number(condSel.value) : 0;
+    const digits = searchEl ? searchEl.value.replace(/\D/g, '').slice(0, 9) : '';
+    const idQuery = digits ? Number(digits) : 0;
+
+    const counts = getRoleCounts();
+    let maxRoleCount = 1;
+    for (let i = 0; i < counts.length; i++) {
+      if (counts[i] > maxRoleCount) maxRoleCount = counts[i];
+    }
+    barsEl.innerHTML = ROLE_META.map(meta => {
+      const cnt = counts[meta.id] || 0;
+      const pct = Math.max(cnt > 0 ? 4 : 0, Math.round((cnt / maxRoleCount) * 100));
+      const act = roleFilter === meta.id ? ' active' : '';
+      return `<button type="button" class="roster-bar-btn${act}" data-role="${meta.id}">
+        <span class="roster-bar-dot" style="background:${meta.color};"></span>
+        <span class="roster-bar-label">${escHtml(meta.label)}</span>
+        <span class="roster-bar-track"><span class="roster-bar-fill" style="width:${pct}%;background:${meta.color};"></span></span>
+        <span class="roster-bar-num">${cnt}</span>
+      </button>`;
+    }).join('');
+    barsEl.querySelectorAll('.roster-bar-btn').forEach(btn => btn.addEventListener('click', () => {
+      if (!roleSel) return;
+      const rid = Number(btn.dataset.role);
+      roleSel.value = Number(roleSel.value) === rid ? '-1' : String(rid);
+      rosterOffset = 0;
+      refreshRoster(true);
+    }));
+
+    if (!wasm.world_query_roster || !wasm.world_roster_ptr || !wasm.world_roster_total) {
+      listEl.innerHTML = '<div class="hint">名簿モジュールが利用できません。</div>';
+      return;
+    }
+
+    let rowCount = wasm.world_query_roster(worldPtr, roleFilter, ageFilter, sexFilter, condFilter, idQuery, rosterOffset);
+    const total = wasm.world_roster_total(worldPtr);
+    if (rosterOffset >= total && total > 0) {
+      rosterOffset = Math.floor((total - 1) / ROSTER_PAGE_SIZE) * ROSTER_PAGE_SIZE;
+      rowCount = wasm.world_query_roster(worldPtr, roleFilter, ageFilter, sexFilter, condFilter, idQuery, rosterOffset);
+    }
+
+    const popTotal = Math.floor(getTelemetry()[T.POP]);
+    const badgeEl = document.getElementById('rosterCountBadge');
+    if (badgeEl) badgeEl.textContent = `${total} / ${popTotal}人`;
+    const curPage = Math.floor(rosterOffset / ROSTER_PAGE_SIZE) + 1;
+    const totalPages = Math.max(1, Math.ceil(total / ROSTER_PAGE_SIZE));
+    const pageEl = document.getElementById('rosterPageLabel');
+    if (pageEl) pageEl.textContent = `${curPage} / ${totalPages}`;
+    const prevBtn = document.getElementById('btnRosterPrev');
+    const nextBtn = document.getElementById('btnRosterNext');
+    if (prevBtn) prevBtn.disabled = rosterOffset <= 0;
+    if (nextBtn) nextBtn.disabled = rosterOffset + ROSTER_PAGE_SIZE >= total;
+
+    if (rowCount === 0) {
+      listEl.innerHTML = '<div class="hint">条件に一致する住民はいません。</div>';
+      return;
+    }
+
+    const f = getFocus();
+    const focusedId = focusActive && f[F.ACTIVE] > 0.5 ? Math.floor(f[F.ID]) : 0;
+    const view = new Float32Array(wasm.memory.buffer, wasm.world_roster_ptr(worldPtr), rowCount * ROSTER_STRIDE);
+    const rowsHtml = [];
+    for (let i = 0; i < rowCount; i++) {
+      const o = i * ROSTER_STRIDE;
+      const id = Math.floor(view[o + R.ID]);
+      const age = Math.floor(view[o + R.AGE]);
+      const sexLabel = view[o + R.SEX] >= 0.5 ? '♂' : '♀';
+      const roleIdx = Math.floor(view[o + R.ROLE]);
+      const meta = ROLE_META[roleIdx] || ROLE_META[0];
+      const health = Math.floor(view[o + R.HEALTH]);
+      const satiety = view[o + R.SATIETY];
+      const builds = Math.floor(view[o + R.BUILDS]);
+      const partnerId = Math.floor(view[o + R.PARTNER_ID]);
+      const bondLabel = describeBondKind(Math.floor(view[o + R.BOND_KIND]));
+      const badges = [];
+      if (health === 1 || health === 2) badges.push(`<span class="r-badge sick">${health === 2 ? '高熱' : '悪寒'}</span>`);
+      if (satiety < 0.35) badges.push('<span class="r-badge hungry">空腹</span>');
+      if (partnerId > 0) badges.push(`<span class="r-badge bond">${escHtml(bondLabel || '縁')}</span>`);
+      const cls = focusedId === id ? 'roster-row focused' : 'roster-row';
+      rowsHtml.push(`<button type="button" class="${cls}" data-agent-id="${id}">
+        <span class="roster-row-main">
+          <span class="roster-row-top">
+            <span>#${id}</span>
+            <span>${age}歳${sexLabel}</span>
+            <span class="roster-role-pill" style="border-color:${meta.color};color:${meta.color};">${escHtml(meta.label)}</span>
+          </span>
+          <span class="roster-row-sub">
+            <span>石積み ${builds}</span>
+            ${partnerId > 0 ? `<span>縁 #${partnerId}</span>` : ''}
+          </span>
+        </span>
+        <span class="roster-badges">${badges.join('')}</span>
+      </button>`);
+    }
+    listEl.innerHTML = rowsHtml.join('');
+    listEl.querySelectorAll('.roster-row').forEach(btn => btn.addEventListener('click', () => {
+      const aid = Number(btn.dataset.agentId);
+      if (aid > 0) focusResidentById(aid);
+    }));
+  }
+
+  function focusResidentById(id) {
+    if (!id || !wasm.world_focus_by_id) return;
+    const focusedId = wasm.world_focus_by_id(worldPtr, Math.floor(id));
+    if (focusedId > 0) {
+      enterFocusMode(focusedId);
+    } else {
+      showToast('指定された住民は見つかりませんでした');
     }
   }
 
   function enterFocusMode(id) {
     if (!id) return;
     focusActive = true;
+    overhear.reset(performance.now());
+    lastTickerKey = '';
     uploadBuffers();
     const f = getFocus();
     const t = getTelemetry();
@@ -272,8 +452,17 @@ async function boot() {
 
   function exitFocusMode() {
     focusActive = false;
+    overhear.reset(performance.now());
+    lastTickerKey = '';
+    updateOverhearTicker(null, false);
     wasm.world_focus_clear(worldPtr);
     residentChat.onClear();
+    const bondEl = document.getElementById('focusBondMeta');
+    if (bondEl) {
+      bondEl.textContent = '縁: なし';
+      bondEl.dataset.partnerId = '';
+      bondEl.disabled = true;
+    }
     uploadBuffers();
     document.getElementById('btnFocusPick').classList.remove('active');
     document.getElementById('btnFocusNext').style.display = 'none';
@@ -612,6 +801,66 @@ async function boot() {
   document.getElementById('btnFocusNext').addEventListener('click', () => enterFocusMode(wasm.world_focus_pick_interesting(worldPtr)));
   document.getElementById('btnFocusClear').addEventListener('click', exitFocusMode);
 
+  const btnOverhear = document.getElementById('btnOverhearToggle');
+  if (btnOverhear) {
+    btnOverhear.addEventListener('click', () => {
+      overhearEnabled = !overhearEnabled;
+      btnOverhear.classList.toggle('active', overhearEnabled);
+      overhear.reset(performance.now());
+      lastTickerKey = '';
+      updateOverhearTicker(null, focusActive && !jumping && timeGear !== 'year10s');
+    });
+  }
+  const bondJumpBtn = document.getElementById('focusBondMeta');
+  if (bondJumpBtn) {
+    bondJumpBtn.addEventListener('click', () => {
+      const pid = Number(bondJumpBtn.dataset.partnerId || 0);
+      if (pid > 0) focusResidentById(pid);
+    });
+  }
+  ['rosterRoleSelect', 'rosterAgeSelect', 'rosterSexSelect', 'rosterCondSelect'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.addEventListener('change', () => { rosterOffset = 0; refreshRoster(true); });
+  });
+  const rosterSearchEl = document.getElementById('rosterSearchInput');
+  let rosterSearchTimer = null;
+  if (rosterSearchEl) {
+    rosterSearchEl.addEventListener('input', () => {
+      if (rosterSearchTimer) clearTimeout(rosterSearchTimer);
+      rosterSearchTimer = setTimeout(() => { rosterOffset = 0; refreshRoster(true); }, 120);
+    });
+  }
+  const btnRosterReset = document.getElementById('btnRosterReset');
+  if (btnRosterReset) {
+    btnRosterReset.addEventListener('click', () => {
+      const rSel = document.getElementById('rosterRoleSelect');
+      const aSel = document.getElementById('rosterAgeSelect');
+      const sSel = document.getElementById('rosterSexSelect');
+      const cSel = document.getElementById('rosterCondSelect');
+      if (rSel) rSel.value = '-1';
+      if (aSel) aSel.value = '-1';
+      if (sSel) sSel.value = '-1';
+      if (cSel) cSel.value = '0';
+      if (rosterSearchEl) rosterSearchEl.value = '';
+      rosterOffset = 0;
+      refreshRoster(true);
+    });
+  }
+  const btnRosterPrev = document.getElementById('btnRosterPrev');
+  if (btnRosterPrev) {
+    btnRosterPrev.addEventListener('click', () => {
+      rosterOffset = Math.max(0, rosterOffset - ROSTER_PAGE_SIZE);
+      refreshRoster(true);
+    });
+  }
+  const btnRosterNext = document.getElementById('btnRosterNext');
+  if (btnRosterNext) {
+    btnRosterNext.addEventListener('click', () => {
+      rosterOffset += ROSTER_PAGE_SIZE;
+      refreshRoster(true);
+    });
+  }
+
   // BYOK Gemini key UI
   const keyBox = document.getElementById('keyBox');
   const keyInput = document.getElementById('geminiKeyInput');
@@ -642,7 +891,7 @@ async function boot() {
     showToast(`スロット保存完了 (Y${String(meta.year).padStart(3,'0')})`);
   });
   document.getElementById('btnShareUrl').addEventListener('click', async () => {
-    const y = Math.floor(getTelemetry()[0]);
+    const y = Math.floor(getTelemetry()[T.YEAR]);
     const url = `${location.origin}${location.pathname}?seed=${currentSeed}&y=${y}`;
     const copied = await safeCopyClipboard(url);
     showToast(copied ? `共有URLをコピー: ${url}` : `共有URL: ?seed=${currentSeed}&y=${y}`, 4500);
@@ -776,7 +1025,10 @@ async function boot() {
   btnJump10.addEventListener('click', async () => {
     if (jumping) return;
     jumping = true; btnJump10.disabled = true; btnJump10.textContent = '進化演算中...';
-    const prevId = focusActive ? Math.floor(getFocus()[1]) : 0;
+    overhear.reset(performance.now());
+    lastTickerKey = '';
+    updateOverhearTicker(null, false);
+    const prevId = focusActive ? Math.floor(getFocus()[F.ID]) : 0;
     await runChunkedTicks(10 * 4 * 60, null);
     uploadBuffers();
     const f = getFocus();
@@ -789,6 +1041,8 @@ async function boot() {
         residentChat.pushSystem(`10年が経過しました（YEAR ${String(Math.floor(t[T.YEAR])).padStart(3,'0')} · 住民 #${prevId} は ${Math.floor(f[F.AGE_YEARS])}歳に成長）`);
       }
     }
+    overhear.reset(performance.now());
+    lastTickerKey = '';
     updateUI();
     await doAutosave();
     btnJump10.textContent = '＋10年 自己進化'; btnJump10.disabled = false; jumping = false;
@@ -797,12 +1051,15 @@ async function boot() {
   document.getElementById('btnReseed').addEventListener('click', async () => {
     if (jumping) return;
     jumping = true;
+    overhear.reset(performance.now());
+    lastTickerKey = '';
     if (focusActive) exitFocusMode();
     wasm.world_destroy(worldPtr);
     currentSeed = Math.floor(Math.random() * 90000) + 1000;
     worldPtr = wasm.world_create(currentSeed, GRID_N);
     chronicle.reset();
     archive.reset();
+    rosterOffset = 0;
     await runChunkedTicks(4 * 4 * 60, null);
     selectedTile = null;
     document.getElementById('seedTag').textContent = `SEED ${currentSeed}`;
@@ -949,9 +1206,19 @@ async function boot() {
         if (pid > 0 && bKind) {
           const pAge = Math.floor(f[F.PARTNER_AGE] ?? -1);
           const pSex = f[F.PARTNER_SEX] === 1 ? '♂' : f[F.PARTNER_SEX] === 0 ? '♀' : '';
-          bondEl.textContent = pAge >= 0 ? `縁: ${bKind} #${pid} (${pAge}歳${pSex})` : `縁: 旧${bKind} #${pid}`;
+          if (pAge >= 0) {
+            bondEl.textContent = `縁: ${bKind} #${pid} (${pAge}歳${pSex}) ↗`;
+            bondEl.dataset.partnerId = String(pid);
+            bondEl.disabled = false;
+          } else {
+            bondEl.textContent = `縁: 旧${bKind} #${pid}`;
+            bondEl.dataset.partnerId = '';
+            bondEl.disabled = true;
+          }
         } else {
           bondEl.textContent = '縁: なし';
+          bondEl.dataset.partnerId = '';
+          bondEl.disabled = true;
         }
       }
     }
@@ -987,8 +1254,12 @@ async function boot() {
       sHtml += `<div class="bar-row"><span class="bar-name">${srpNames[i]}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${srp[i]>=0?'#7cc4b5':'#e09160'};"></div></div><span class="bar-num">${srp[i]>=0?'+':''}${srp[i].toFixed(2)}</span></div>`;
     }
     document.getElementById('srpBars').innerHTML = sHtml;
-    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[T.GUARD_VERDICT])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[T.GUARD_BLOCKED])} · STRATA v2.6`;
+    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[T.GUARD_VERDICT])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[T.GUARD_BLOCKED])} · STRATA v2.7`;
     if (selectedTile) updateInspector();
+    const rosterPanel = document.getElementById('panelRoster');
+    if (rosterPanel && rosterPanel.classList.contains('active')) {
+      refreshRoster(false);
+    }
   }
 
   setInterval(() => { if (!jumping) doAutosave(); }, 25000);
@@ -1033,8 +1304,12 @@ async function boot() {
 
     const t = getTelemetry();
     const f = getFocus();
+    const canListen = focusActive && !jumping && timeGear !== 'year10s';
+    const allowOverhear = canListen && overhearEnabled;
+    const overheardBubble = overhear.update(nowMs, getOverheard(), overhearEnabled, allowOverhear, wasm, worldPtr);
+    updateOverhearTicker(overheardBubble, canListen);
     renderer.updateCameraMatrices(cam, focusActive, f);
-    renderer.render({ cam, lens, lightMode, sliceMax, focusActive, selectedTile, showDrama }, t, f, nowMs, dtSec);
+    renderer.render({ cam, lens, lightMode, sliceMax, focusActive, selectedTile, showDrama, overheardBubble }, t, f, nowMs, dtSec);
     renderer.recordFrameCost(rawDtMs);
 
     frames++; uiTick++;

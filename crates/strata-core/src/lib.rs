@@ -357,7 +357,7 @@ mod tests {
         let bonded = orig.telemetry_packed[37] as usize;
         assert!(bonded > 0, "Expected social bonds to form within 5 years, got {bonded}");
         assert!(orig.drama_count <= crate::world::MAX_DRAMA_MARKERS);
-        assert!(orig.focus_packed[63] >= 0.0 && orig.focus_packed[63] <= 5.0);
+        assert!(orig.focus_packed[63] >= 0.0 && orig.focus_packed[63] < crate::world::ROLE_COUNT as f64);
 
         let snap = orig.save_snapshot();
         let mut restored = StrataWorld::load_snapshot(&snap).expect("v3 snapshot load must succeed");
@@ -698,5 +698,84 @@ mod tests {
         assert_eq!(restored.ooparts_lost_total, w.ooparts_lost_total);
         assert_eq!(restored.srp.state_matrix, w.srp.state_matrix);
         assert!(restored.matter_error < 1e-8);
+    }
+
+    #[test]
+    fn test_emergent_11_roles_roster_query_and_overheard_pairs() {
+        use crate::world::{OVERHEARD_LEN, ROLE_COUNT, ROSTER_STRIDE};
+        let mut w = StrataWorld::new(4201, 128);
+        w.step_n(15 * 4 * 60);
+
+        let total_roles: u32 = w.role_counts.iter().sum();
+        assert_eq!(total_roles as usize, w.agents.len());
+        let populated = w.role_counts.iter().filter(|&&c| c > 0).count();
+        assert!(
+            populated >= 6,
+            "Expected >= 6 distinct lived roles at Y15, got {} ({:?})",
+            populated,
+            w.role_counts
+        );
+        let max_share = *w.role_counts.iter().max().unwrap() as f64 / (w.agents.len().max(1) as f64);
+        assert!(
+            max_share <= 0.55,
+            "No single role should monopolize population: max_share={:.3} ({:?})",
+            max_share,
+            w.role_counts
+        );
+        assert!(w.agents.iter().all(|a| (a.role_tag as usize) < ROLE_COUNT));
+
+        // Roster filter & pagination checks
+        let all_rows = w.query_roster(-1, -1, -1, 0, 0, 0);
+        assert_eq!(all_rows, 80);
+        assert_eq!(w.roster_total_matched as usize, w.agents.len());
+        let page2 = w.query_roster(-1, -1, -1, 0, 0, 80);
+        assert!(page2 > 0);
+        assert_ne!(w.roster_packed[0], 0.0);
+
+        // Pick a populated role, filter by it, then verify every packed row matches
+        let target_role = w.role_counts.iter().enumerate().find(|(_, &c)| c > 0).unwrap().0 as i32;
+        let r_rows = w.query_roster(target_role, -1, -1, 0, 0, 0) as usize;
+        assert!(r_rows > 0 && r_rows <= 80);
+        for i in 0..r_rows {
+            let o = i * ROSTER_STRIDE;
+            assert_eq!(w.roster_packed[o + 3] as i32, target_role);
+        }
+
+        // Substring ID lookup
+        let probe_id = w.agents[0].id;
+        let id_rows = w.query_roster(-1, -1, -1, 0, probe_id, 0) as usize;
+        assert!(id_rows >= 1);
+        assert!((0..id_rows).any(|i| w.roster_packed[i * ROSTER_STRIDE] as u32 == probe_id));
+
+        // Sex & age cohort filter
+        let m_elder = w.query_roster(-1, 3, 1, 0, 0, 0) as usize;
+        for i in 0..m_elder {
+            let o = i * ROSTER_STRIDE;
+            assert_eq!(w.roster_packed[o + 2] as i32, 1);
+            assert!(w.roster_packed[o + 1] >= 55.0);
+        }
+
+        // focus_by_id + lookup_agent_pos + overheard_packed
+        let focused = w.focus_by_id(probe_id);
+        assert_eq!(focused, probe_id);
+        let pos_ptr = w.lookup_agent_pos(probe_id);
+        let pos = unsafe { core::slice::from_raw_parts(pos_ptr, 4) };
+        assert_eq!(pos[0], 1.0);
+
+        // Ensure overheard pair detection works near a crowded resident
+        let crowded = w.agents.iter().max_by_key(|a| {
+            let ci = a.y * w.n + a.x;
+            w.occ_scratch[ci]
+        }).unwrap().id;
+        assert_eq!(w.focus_by_id(crowded), crowded);
+        assert_eq!(w.overheard_packed.len(), OVERHEARD_LEN);
+        if w.overheard_packed[0] > 0.5 {
+            let topic = w.overheard_packed[1] as u32;
+            let a_id = w.overheard_packed[3] as u32;
+            let b_id = w.overheard_packed[12] as u32;
+            assert!((1..=9).contains(&topic));
+            assert_ne!(a_id, b_id);
+        }
+        assert!(w.matter_error < 1e-8);
     }
 }

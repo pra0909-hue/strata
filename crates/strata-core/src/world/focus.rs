@@ -107,6 +107,41 @@ impl StrataWorld {
         self.bind_focus_index(best_i)
     }
 
+    pub fn focus_by_id(&mut self, agent_id: u32) -> u32 {
+        if agent_id == 0 {
+            return 0;
+        }
+        if let Some(idx) = self.agents.iter().position(|a| a.id == agent_id) {
+            self.bind_focus_index(idx)
+        } else {
+            0
+        }
+    }
+
+    pub fn lookup_agent_pos(&mut self, agent_id: u32) -> *const f32 {
+        self.agent_pos_scratch.fill(0.0);
+        if agent_id != 0 {
+            if let Some(ag) = self.agents.iter().find(|a| a.id == agent_id) {
+                let ci = ag.y * self.n + ag.x;
+                let water = self.water[ci];
+                let strata_lift = if water <= 0.68 {
+                    (self.strata_matter[ci] as f32 * 0.55).min(1.8)
+                } else {
+                    0.0
+                };
+                let world_y = self.elevation[ci] * 5.2
+                    + strata_lift
+                    + if self.struct_alive[ci] == 2 {
+                        if self.bridge_closed[ci] == 1 { 1.04 } else { 0.80 }
+                    } else {
+                        0.10
+                    };
+                self.agent_pos_scratch = [1.0, ag.fx, ag.fy, world_y];
+            }
+        }
+        self.agent_pos_scratch.as_ptr()
+    }
+
     /// Selects a vivid resident standing near emergent topology (bridges, courtyards, megastructures).
     /// Encourages sampling across distinct age cohorts and genders on repeated clicks.
     pub fn focus_pick_interesting(&mut self) -> u32 {
@@ -169,11 +204,16 @@ impl StrataWorld {
         self.focused_agent_id = 0;
         self.focused_lineage_id = 0;
         self.focus_generation_hops = 0;
+        self.focus_last_ancestor_cause = 0;
+        self.focus_last_ancestor_age = 0.0;
+        self.focus_last_ancestor_builds = 0;
+        self.focus_last_ancestor_death_year = 0;
         self.focus_vortex_ttl = 0.0;
         self.focus_bias_scent = 0.0;
         self.focus_bias_fear = 0.0;
         self.focus_recent_events = 0;
         self.focus_packed.fill(0.0);
+        self.overheard_packed.fill(0.0);
     }
 
     /// Matches WebGL2 computeAtmosphere() nightMix exactly (0.0 = midday, 1.0 = deep night).

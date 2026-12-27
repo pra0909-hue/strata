@@ -273,3 +273,75 @@ pub unsafe extern "C" fn world_drama_count(ptr: *const StrataWorld) -> u32 {
 pub extern "C" fn world_drama_stride() -> u32 {
     DRAMA_STRIDE as u32
 }
+
+#[no_mangle]
+pub unsafe extern "C" fn world_focus_by_id(ptr: *mut StrataWorld, agent_id: u32) -> u32 {
+    if let Some(w) = ptr.as_mut() {
+        let id = w.focus_by_id(agent_id);
+        w.sync_render_buffers();
+        id
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_agent_pos_by_id(ptr: *mut StrataWorld, agent_id: u32) -> *const f32 {
+    if let Some(w) = ptr.as_mut() {
+        w.lookup_agent_pos(agent_id)
+    } else {
+        core::ptr::null()
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_role_counts_ptr(ptr: *const StrataWorld) -> *const u32 {
+    ptr.as_ref().map(|w| w.role_counts.as_ptr()).unwrap_or(core::ptr::null())
+}
+
+#[no_mangle]
+pub extern "C" fn world_role_count() -> u32 {
+    crate::world::ROLE_COUNT as u32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_query_roster(
+    ptr: *mut StrataWorld,
+    role_filter: i32,
+    age_filter: i32,
+    sex_filter: i32,
+    cond_filter: i32,
+    id_query: u32,
+    offset: u32,
+) -> u32 {
+    if let Some(w) = ptr.as_mut() {
+        w.query_roster(role_filter, age_filter, sex_filter, cond_filter, id_query, offset)
+    } else {
+        0
+    }
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_roster_ptr(ptr: *const StrataWorld) -> *const f32 {
+    ptr.as_ref().map(|w| w.roster_packed.as_ptr()).unwrap_or(core::ptr::null())
+}
+
+#[no_mangle]
+pub extern "C" fn world_roster_stride() -> u32 {
+    crate::world::ROSTER_STRIDE as u32
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_roster_total(ptr: *const StrataWorld) -> u32 {
+    ptr.as_ref().map(|w| w.roster_total_matched).unwrap_or(0)
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_overheard_ptr(ptr: *const StrataWorld) -> *const f64 {
+    ptr.as_ref().map(|w| w.overheard_packed.as_ptr()).unwrap_or(core::ptr::null())
+}
+
+#[no_mangle]
+pub extern "C" fn world_overheard_len() -> u32 {
+    crate::world::OVERHEARD_LEN as u32
+}

@@ -26,6 +26,10 @@ pub const MAX_DRAMA_MARKERS: usize = 24;
 pub const AGENT_STRIDE: usize = 8;
 pub const TELEMETRY_LEN: usize = 50;
 pub const FOCUS_LEN: usize = 76;
+pub const ROLE_COUNT: usize = 11;
+pub const ROSTER_STRIDE: usize = 12;
+pub const MAX_ROSTER_ROWS: usize = 80;
+pub const OVERHEARD_LEN: usize = 24;
 pub const EMBED_DIM: usize = 24;
 pub const SIM_SECONDS_PER_YEAR: f64 = 365.0 * 86_400.0;
 
@@ -37,23 +41,61 @@ pub fn derive_agent_sex(seed: u32, id: u32) -> u8 {
     (((h >> 16) ^ (h >> 8)) & 1) as u8
 }
 
-/// Computes an emergent social/occupational role tag from lived traits and history.
-/// `0=wanderer, 1=mason, 2=bridge_walker, 3=ruin_scavenger, 4=hearth_keeper, 5=visionary_artisan`
+/// Computes an emergent lived role tag (`0..=10`) purely from agent traits/history
+/// (used at spawn / snapshot fallback when local tile context is not yet queried).
+/// `0=wanderer, 1=mason, 2=wayfarer, 3=ruin_keeper, 4=hearth_keeper, 5=river_fisher,`
+/// `6=forester, 7=granary_keeper, 8=bridge_warden, 9=healer, 10=storyteller`.
+/// Visionaries blend seamlessly into their lived role — no dedicated visionary tag is exposed.
 #[inline]
 pub fn compute_role_tag(ag: &Agent) -> u8 {
-    if ag.effective_cognition() >= 150.0 && ag.age_years >= 16.0 {
-        5
-    } else if ag.dna.g_scar < -0.10 {
-        3
-    } else if ag.structures_built >= 12 {
-        1
-    } else if ag.dna.arch[4] > 0.60 {
-        2
-    } else if ag.rumor_strength > 0.22 || ag.age_years >= 55.0 {
-        4
+    let mut scores = [0.0_f32; ROLE_COUNT];
+    scores[0] = 0.38 + if ag.age_years < 12.0 && ag.structures_built == 0 { 0.25 } else { 0.0 };
+    scores[1] = if ag.state == 1 { 0.48 } else { 0.0 }
+        + ((ag.structures_built as f32).min(40.0) / 40.0) * 0.62
+        + (ag.dna.arch[0] as f32) * 0.25;
+    scores[2] = (ag.dna.arch[4] as f32) * 0.62 + (ag.dna.niche[2] as f32) * 0.55;
+    scores[3] = if ag.dna.g_scar < -0.10 {
+        0.65 + (-ag.dna.g_scar as f32).min(0.5) * 0.50
     } else {
-        0
+        0.0
+    } + (ag.dna.niche[1] as f32) * 0.68;
+    scores[4] = if ag.age_years >= 52.0 {
+        0.62
+    } else if ag.age_years >= 38.0 {
+        0.25
+    } else {
+        0.0
+    } + if ag.state == 4 { 0.48 } else { 0.0 }
+        + if ag.last_meal_kind == 3 { 0.30 } else { 0.0 };
+    scores[5] = if ag.last_meal_kind == 1 { 0.90 } else { 0.0 } + (ag.dna.niche[0] as f32) * 0.42;
+    scores[6] = if ag.last_meal_kind == 2 { 0.95 } else { 0.0 } + (ag.dna.niche[0] as f32) * 0.32;
+    scores[7] = if ag.last_meal_kind == 4 { 0.98 } else { 0.0 } + (ag.dna.arch[2] as f32) * 0.45;
+    scores[8] = (ag.dna.arch[4] as f32) * 0.30 + if ag.structures_built >= 6 { 0.18 } else { 0.0 };
+    scores[9] = if ag.health_state != 2 && (ag.acquired_immunity >= 0.28 || ag.health_state == 3) {
+        0.66 + ag.acquired_immunity * 0.48
+    } else {
+        0.0
+    };
+    scores[10] = if ag.rumor_strength > 0.10 {
+        0.82 + ag.rumor_strength * 0.65
+    } else {
+        0.0
+    } + if ag.dna.crowd_pref > 0.08 { 0.48 } else { 0.0 }
+        + if ag.bond_strength > 0.35 { 0.32 } else { 0.0 };
+
+    let mut best_r = 0u8;
+    let mut best_s = -1.0_f32;
+    for (r, &base) in scores.iter().enumerate() {
+        let tie = ((ag.id.wrapping_mul(2_654_435_761) ^ ((r as u32).wrapping_mul(2_246_822_519)))
+            & 0xFF) as f32
+            / 2550.0;
+        let s = base + tie;
+        if s > best_s {
+            best_s = s;
+            best_r = r as u8;
+        }
     }
+    best_r
 }
 
 #[derive(Clone, Debug)]
@@ -335,6 +377,12 @@ pub struct StrataWorld {
     pub telemetry_packed: [f64; TELEMETRY_LEN],
     pub inspect_packed: [f64; 16],
     pub focus_packed: [f64; FOCUS_LEN],
+    pub(crate) cell_sick_scratch: Vec<u8>,
+    pub role_counts: [u32; ROLE_COUNT],
+    pub roster_packed: Vec<f32>,
+    pub roster_total_matched: u32,
+    pub overheard_packed: [f64; OVERHEARD_LEN],
+    pub agent_pos_scratch: [f32; 4],
 }
 
 impl StrataWorld {
@@ -502,6 +550,12 @@ impl StrataWorld {
             telemetry_packed: [0.0; TELEMETRY_LEN],
             inspect_packed: [0.0; 16],
             focus_packed: [0.0; FOCUS_LEN],
+            cell_sick_scratch: vec![0; cells],
+            role_counts: [0; ROLE_COUNT],
+            roster_packed: vec![0.0; MAX_ROSTER_ROWS * ROSTER_STRIDE],
+            roster_total_matched: 0,
+            overheard_packed: [0.0; OVERHEARD_LEN],
+            agent_pos_scratch: [0.0; 4],
         };
 
         w.generate_basin();
@@ -515,6 +569,108 @@ impl StrataWorld {
     #[inline]
     pub fn idx(&self, x: usize, y: usize) -> usize {
         y * self.n + x
+    }
+
+    /// Context-aware 11-role emergent lived score (`0..=10`). Zero RNG consumption.
+    /// Visionaries blend seamlessly into their lived role — no dedicated visionary tag.
+    pub fn compute_agent_role(&self, ag: &Agent) -> u8 {
+        let n = self.n;
+        let ci = ag.y * n + ag.x;
+        let mut near_bridge_2 = self.struct_alive[ci] == 2;
+        let mut near_sick_4 = self.cell_sick_scratch[ci] != 0;
+        let mut near_forest_1 = self.forest[ci] >= 0.15;
+        let mut near_granary_1 = self.granary_food[ci] > 0.20;
+        let y0 = (ag.y as isize - 2).max(0) as usize;
+        let y1 = (ag.y as isize + 2).min(n as isize - 1) as usize;
+        let x0 = (ag.x as isize - 2).max(0) as usize;
+        let x1 = (ag.x as isize + 2).min(n as isize - 1) as usize;
+        for ty in y0..=y1 {
+            for tx in x0..=x1 {
+                let d = tx.abs_diff(ag.x) + ty.abs_diff(ag.y);
+                let ni = ty * n + tx;
+                if d <= 2 && self.struct_alive[ni] == 2 {
+                    near_bridge_2 = true;
+                }
+                if d <= 1 {
+                    if self.cell_sick_scratch[ni] != 0 {
+                        near_sick_4 = true;
+                    }
+                    if self.forest[ni] >= 0.15 {
+                        near_forest_1 = true;
+                    }
+                    if self.granary_food[ni] > 0.20 {
+                        near_granary_1 = true;
+                    }
+                }
+            }
+        }
+
+        let mut scores = [0.0_f32; ROLE_COUNT];
+        scores[0] = 0.38 + if ag.age_years < 12.0 && ag.structures_built == 0 { 0.25 } else { 0.0 };
+        scores[1] = if ag.state == 1 { 0.48 } else { 0.0 }
+            + ((ag.structures_built as f32).min(40.0) / 40.0) * 0.62
+            + (ag.dna.arch[0] as f32) * 0.25;
+        scores[2] = (ag.dna.arch[4] as f32) * 0.62
+            + (ag.dna.niche[2] as f32) * 0.55
+            + if self.struct_topo[ci] == 2 { 0.40 } else { 0.0 };
+        scores[3] = if ag.dna.g_scar < -0.10 {
+            0.65 + (-ag.dna.g_scar as f32).min(0.5) * 0.50
+        } else {
+            0.0
+        } + (ag.dna.niche[1] as f32) * 0.68
+            + if self.strata_matter[ci] > 0.40 { 0.35 } else { 0.0 };
+        scores[4] = if ag.age_years >= 52.0 {
+            0.62
+        } else if ag.age_years >= 38.0 {
+            0.25
+        } else {
+            0.0
+        } + if ag.state == 4 { 0.48 } else { 0.0 }
+            + if self.struct_topo[ci] == 1 { 0.40 } else { 0.0 }
+            + if ag.last_meal_kind == 3 { 0.30 } else { 0.0 };
+        scores[5] = if ag.last_meal_kind == 1 { 0.90 } else { 0.0 }
+            + if self.near_river_land[ci] == 1 { 0.52 } else { 0.0 }
+            + (ag.dna.niche[0] as f32) * 0.42;
+        scores[6] = if ag.last_meal_kind == 2 { 0.95 } else { 0.0 }
+            + if near_forest_1 { 0.60 } else { 0.0 }
+            + (ag.dna.niche[0] as f32) * 0.32;
+        scores[7] = if ag.last_meal_kind == 4 { 0.98 } else { 0.0 }
+            + if near_granary_1 { 0.72 } else { 0.0 }
+            + (ag.dna.arch[2] as f32) * 0.45;
+        scores[8] = if self.struct_alive[ci] == 2 {
+            1.15
+        } else if near_bridge_2 {
+            0.85
+        } else {
+            0.0
+        } + (ag.dna.arch[4] as f32) * 0.30
+            + if ag.structures_built >= 6 { 0.18 } else { 0.0 };
+        scores[9] = if ag.health_state != 2 && (ag.acquired_immunity >= 0.28 || ag.health_state == 3) {
+            0.66 + ag.acquired_immunity * 0.48
+        } else {
+            0.0
+        } + if ag.health_state != 2 && near_sick_4 { 0.48 } else { 0.0 };
+        scores[10] = if ag.rumor_strength > 0.10 {
+            0.82 + ag.rumor_strength * 0.65
+        } else {
+            0.0
+        } + if ag.dna.crowd_pref > 0.08 { 0.48 } else { 0.0 }
+            + if ag.bond_strength > 0.35 { 0.32 } else { 0.0 };
+
+        let mut best_r = 0u8;
+        let mut best_s = -1.0_f32;
+        for (r, &base) in scores.iter().enumerate() {
+            let tie = ((ag.id.wrapping_mul(2_654_435_761)
+                ^ ((r as u32).wrapping_mul(2_246_822_519)))
+                & 0xFF) as f32
+                / 2550.0;
+            let s = base + tie;
+            if s > best_s {
+                best_s = s;
+                best_r = r as u8;
+            }
+        }
+        best_r
     }
 
     pub fn compute_total_matter(&self) -> f64 {
@@ -730,7 +886,7 @@ impl StrataWorld {
             bond_partner_id: 0,
             bond_kind: 0,
             bond_strength: 0.0,
-            role_tag: 5,
+            role_tag: 0,
             social_icon: 0,
             satiety: 0.90,
             last_meal_kind: 3,

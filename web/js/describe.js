@@ -1,4 +1,4 @@
-import { F, EV } from "./protocol.js?v=260";
+import { F, EV } from "./protocol.js?v=270";
 export function escHtml(s) {
   return String(s || '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 }
@@ -30,7 +30,7 @@ export function weatherEmoji(kind) {
 }
 
 export function describeRole(roleTag) {
-  return ['路地歩み', '石工', '渡河人', '廃墟守', '炉端守', '異才の匠'][Math.floor(roleTag || 0)] || '路地歩み';
+  return ['路地歩み', '石工', '渡河人', '廃墟守', '炉端守', '川漁師', '森番', '倉番', '橋守', '看病役', '語り部'][Math.floor(roleTag || 0)] || '路地歩み';
 }
 
 export function describeBondKind(bondKind) {

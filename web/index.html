@@ -4,13 +4,13 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <link rel="icon" href="data:," />
-<title>STRATA v2.6 — 連続地形・旧市街建築・希少遺構 3D世界箱庭</title>
-<link rel="stylesheet" href="./css/strata.css?v=260" />
+<title>STRATA v2.7 — 11役割創発・住民名簿・立ち聞き会話 3D世界箱庭</title>
+<link rel="stylesheet" href="./css/strata.css?v=270" />
 </head>
 <body>
 
 <div id="bootOverlay">
-  <div style="letter-spacing:0.16em;font-weight:700;font-size:15px;">STRATA v2.6 · SMOOTH TERRAIN × OLD-TOWN</div>
+  <div style="letter-spacing:0.16em;font-weight:700;font-size:15px;">STRATA v2.7 · ROSTER × OVERHEAR</div>
   <div id="bootStatus" style="color:#8a95a6;font-size:11px;">Initializing 128×128 Living World Core...</div>
 </div>
 
@@ -20,8 +20,8 @@
 <div class="topbar">
   <div class="glass brand">
     <div class="brand-title">
-      STRATA v2.6
-      <span class="wasm-tag" id="engineBadge">10-PASS 3D · SMOOTH · OLDTOWN</span>
+      STRATA v2.7
+      <span class="wasm-tag" id="engineBadge">10-PASS 3D · ROSTER · OVERHEAR</span>
     </div>
     <div class="brand-meta">
       <span class="era-pill" id="clockLabel">YEAR 001 · D001 · 09:30:00</span>
@@ -121,20 +121,21 @@
 
 <aside id="drawer" class="glass">
   <div class="drawer-head">
-    <span>STRATA v2.6 · LIVING ARCHIVE</span>
+    <span>STRATA v2.7 · LIVING ARCHIVE</span>
     <span id="seedTag" style="font-family:monospace; color:var(--muted);">SEED 4201</span>
   </div>
   <div class="drawer-tabs">
     <button class="tab-btn" data-tab="resident" id="tabBtnResident">👤 対話</button>
+    <button class="tab-btn" data-tab="roster" id="tabBtnRoster">📋 名簿</button>
     <button class="tab-btn active" data-tab="arch" id="tabBtnArch">🏛 考古</button>
-    <button class="tab-btn" data-tab="archive" id="tabBtnArchive">📜 記録・保存</button>
+    <button class="tab-btn" data-tab="archive" id="tabBtnArchive">📜 記録</button>
   </div>
 
   <!-- TAB 1: FOCUSED RESIDENT UZU DIALOGUE -->
   <div class="tab-panel" id="panelResident">
     <div id="focusEmptyBox" class="focus-empty">
       <div style="font-weight:600;color:#ffe6b5;">1人の住民にフォーカスして「風の声」として会話</div>
-      <div>2,048人の中から1人を選ぶと、自動的に<strong>実世界1×（1秒＝1秒）</strong>へ切り替わり、年齢・性別・役割・縁のある相手・天候まで織り交ぜた非迎合な対話ができます。</div>
+      <div>2,048人の中から1人を選ぶと、自動的に<strong>実世界1×（1秒＝1秒）</strong>へ切り替わり、年齢・性別・11の役割・縁のある相手・天候まで織り交ぜた非迎合な対話ができます。</div>
       <div class="hint">吹き込んだ言葉は物理的な「噂」として周囲の住民へ伝染し、中庭の焚き火や世代継承を越えて考古学年代記に刻まれます。</div>
       <button id="btnFocusFromPanel" class="focus-btn" style="padding:7px 10px;font-weight:600;">👤 街の1人にフォーカスする</button>
     </div>
@@ -157,15 +158,18 @@
           <span id="focusDialectMeta">様式: 混成地区</span>
           <span id="focusRumorMeta">噂保持: なし</span>
         </div>
-        <div class="focus-sub" style="color:#93c5fd;">
+        <div class="focus-sub" style="color:#93c5fd;align-items:center;">
           <span id="focusRoleMeta">役割: 路地歩み</span>
-          <span id="focusBondMeta">縁: なし</span>
+          <button type="button" id="focusBondMeta" class="bond-jump-btn" disabled title="クリックで縁のある相手へフォーカス移動">縁: なし</button>
         </div>
       </div>
 
       <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;">
-        <span class="hint" id="chatEngineLabel">応答: UZU L3（非言語→五感翻訳）</span>
-        <button id="btnToggleKey" style="padding:2px 7px;font-size:10px;">🔑 Gemini鍵</button>
+        <span class="hint" id="chatEngineLabel" style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">応答: UZU L3（非言語→五感翻訳）</span>
+        <span style="display:flex;gap:4px;flex-shrink:0;">
+          <button id="btnOverhearToggle" class="active" style="padding:2px 7px;font-size:10px;" title="フォーカス住民の近くで交わされるその場限りの会話（履歴非保存・1×/1日/分のみ）">👂 立ち聞き</button>
+          <button id="btnToggleKey" style="padding:2px 7px;font-size:10px;">🔑 Gemini鍵</button>
+        </span>
       </div>
 
       <div class="key-box" id="keyBox">
@@ -181,6 +185,7 @@
         </div>
       </div>
 
+      <div id="overhearTicker" class="overhear-ticker">👂 周囲の路地は静か…</div>
       <div class="chat-log" id="chatLog"></div>
 
       <div class="chat-chips">
@@ -202,7 +207,63 @@
     </div>
   </div>
 
-  <!-- TAB 2: ARCHAEOLOGY & MACRO TELEMETRY -->
+  <!-- TAB 2: RESIDENT ROSTER (11 EMERGENT ROLES) -->
+  <div class="tab-panel" id="panelRoster">
+    <div class="sec-title">
+      <span>住民名簿（11役割・創発分布）</span>
+      <span id="rosterCountBadge" style="font-family:monospace;color:var(--accent);">0 / 0人</span>
+    </div>
+    <div id="rosterRoleBars" class="roster-bars"></div>
+    <div class="roster-filters-top">
+      <input id="rosterSearchInput" class="cloud-input" type="text" inputmode="numeric" maxlength="10" placeholder="#ID検索（例: 120）" />
+      <button id="btnRosterReset" style="padding:3px 8px;font-size:10px;flex-shrink:0;">解除</button>
+    </div>
+    <div class="roster-filters">
+      <select id="rosterRoleSelect" class="cloud-select">
+        <option value="-1">全役割</option>
+        <option value="0">路地歩み</option>
+        <option value="1">石工</option>
+        <option value="2">渡河人</option>
+        <option value="3">廃墟守</option>
+        <option value="4">炉端守</option>
+        <option value="5">川漁師</option>
+        <option value="6">森番</option>
+        <option value="7">倉番</option>
+        <option value="8">橋守</option>
+        <option value="9">看病役</option>
+        <option value="10">語り部</option>
+      </select>
+      <select id="rosterAgeSelect" class="cloud-select">
+        <option value="-1">全年代</option>
+        <option value="0">子ども (〜14歳)</option>
+        <option value="1">若者 (15〜29歳)</option>
+        <option value="2">壮年 (30〜54歳)</option>
+        <option value="3">高齢 (55歳〜)</option>
+      </select>
+      <select id="rosterSexSelect" class="cloud-select">
+        <option value="-1">全性別</option>
+        <option value="0">女性</option>
+        <option value="1">男性</option>
+      </select>
+      <select id="rosterCondSelect" class="cloud-select">
+        <option value="0">全状態</option>
+        <option value="1">熱病・不調</option>
+        <option value="2">空腹</option>
+        <option value="3">縁あり</option>
+        <option value="4">噂保持</option>
+      </select>
+    </div>
+    <div id="rosterList" class="roster-list">
+      <div class="hint">読み込み中...</div>
+    </div>
+    <div class="roster-pager">
+      <button id="btnRosterPrev" style="padding:2px 8px;font-size:10px;">← 前へ</button>
+      <span id="rosterPageLabel">1 / 1</span>
+      <button id="btnRosterNext" style="padding:2px 8px;font-size:10px;">次へ →</button>
+    </div>
+  </div>
+
+  <!-- TAB 3: ARCHAEOLOGY & MACRO TELEMETRY -->
   <div class="tab-panel active" id="panelArch">
     <div>
       <div class="sec-title">
@@ -275,11 +336,11 @@
     </div>
 
     <div class="hint" id="guardStats">
-      Markspace Guard: NORMAL · 遮断介入: 0 · STRATA v2.6
+      Markspace Guard: NORMAL · 遮断介入: 0 · STRATA v2.7
     </div>
   </div>
 
-  <!-- TAB 3: PERSISTENCE VAULT, CLOUD SHARED WORLDS, LINEAGE TREE & ERA TIMELINE -->
+  <!-- TAB 4: PERSISTENCE VAULT, CLOUD SHARED WORLDS, LINEAGE TREE & ERA TIMELINE -->
   <div class="tab-panel" id="panelArchive">
     <div>
       <div class="sec-title">
@@ -355,6 +416,6 @@
 </aside>
 
 <script>window.__STRATA_WASM_BASE64__ = "__STRATA_WASM_BASE64__";</script>
-<script type="module" src="./js/main.js?v=260"></script>
+<script type="module" src="./js/main.js?v=270"></script>
 </body>
 </html>

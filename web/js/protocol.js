@@ -2,6 +2,9 @@
 
 export const TELEMETRY_LEN = 50;
 export const FOCUS_LEN = 76;
+export const ROLE_COUNT = 11;
+export const ROSTER_STRIDE = 12;
+export const OVERHEARD_LEN = 24;
 
 export const T = Object.freeze({
   YEAR: 0,
@@ -158,3 +161,45 @@ export const EV = Object.freeze({
 });
 
 export const CAUSE_LABELS = Object.freeze(['', '老衰', '飢え', '大崩落', '疫病']);
+
+export const R = Object.freeze({
+  ID: 0,
+  AGE: 1,
+  SEX: 2,
+  ROLE: 3,
+  STATE: 4,
+  HEALTH: 5,
+  SATIETY: 6,
+  GUT: 7,
+  BUILDS: 8,
+  PARTNER_ID: 9,
+  BOND_KIND: 10,
+  DIALECT: 11,
+});
+
+export const OH = Object.freeze({
+  VALID: 0,
+  TOPIC: 1,
+  URGENT: 2,
+  A_ID: 3,
+  A_FX: 4,
+  A_FY: 5,
+  A_WY: 6,
+  A_AGE: 7,
+  A_SEX: 8,
+  A_ROLE: 9,
+  A_HEALTH: 10,
+  A_SATIETY: 11,
+  B_ID: 12,
+  B_FX: 13,
+  B_FY: 14,
+  B_WY: 15,
+  B_AGE: 16,
+  B_SEX: 17,
+  B_ROLE: 18,
+  B_HEALTH: 19,
+  B_SATIETY: 20,
+  BOND_KIND: 21,
+  WEATHER: 22,
+  DIALECT: 23,
+});
