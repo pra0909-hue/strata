@@ -1,5 +1,5 @@
 /**
- * STRATA v2.5.0 Cloudflare Worker
+ * STRATA v2.6.0 Cloudflare Worker
  * - Serves modular zero-dependency WebGL2 + Rust/WASM assets (env.ASSETS or edge-cached GitHub fallback)
  * - Per-IP sliding-window rate limiting (chat, chronicle, cloud publish, cloud report)
  * - POST /api/chronicle       : Ultra-low-frequency L3 Archaeological Excavation Note (rare granaries + epidemics + OOPArts + bridges + floods + weather + rumors)
@@ -1348,12 +1348,12 @@ export default {
       return Response.json({
         status: "ok",
         service: "strata-city",
-        version: "2.5.0",
+        version: "2.6.0",
         default_model: resolveGeminiModel(env, null),
         asset_ref: env.ASSET_GIT_REF || "main",
         llm_configured: Boolean(env.GEMINI_API_KEY),
         cloud_worlds: Boolean(env.WORLDS_KV),
-        features: ["shadow_map", "somatic_homeostasis", "cloud_gallery_moderation", "arch_bridges_and_floods", "organic_food_granaries", "epidemic_immunity", "visionary_ooparts"]
+        features: ["shadow_map", "somatic_homeostasis", "cloud_gallery_moderation", "arch_bridges_and_floods", "organic_food_granaries", "epidemic_immunity", "visionary_ooparts", "smooth_terrain_oldtown"]
       });
     }
 

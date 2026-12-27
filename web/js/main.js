@@ -1,4 +1,4 @@
-import { T, F } from "./protocol.js?v=251";
+import { T, F } from "./protocol.js?v=260";
 import {
   escHtml,
   formatDayClock,
@@ -12,13 +12,13 @@ import {
   describePlace,
   describeMoodTag,
   describeMealKind
-} from "./describe.js?v=251";
-import { StrataVault, base64ToBytes } from "./vault.js?v=251";
-import { StrataArchiveTracker } from "./archive.js?v=251";
-import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=251";
-import { ResidentDialogueUZU } from "./dialogue.js?v=251";
-import { StrataSoundscape } from "./audio.js?v=251";
-import { StrataRenderer } from "./renderer.js?v=251";
+} from "./describe.js?v=260";
+import { StrataVault, base64ToBytes } from "./vault.js?v=260";
+import { StrataArchiveTracker } from "./archive.js?v=260";
+import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=260";
+import { ResidentDialogueUZU } from "./dialogue.js?v=260";
+import { StrataSoundscape } from "./audio.js?v=260";
+import { StrataRenderer } from "./renderer.js?v=260";
 
 async function loadStrataWasm() {
   const inline = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '') : '';
@@ -26,7 +26,7 @@ async function loadStrataWasm() {
   if (inline && !inline.startsWith('__STRATA')) {
     bytes = base64ToBytes(inline);
   } else {
-    const resp = await fetch('./strata_core.wasm?v=251');
+    const resp = await fetch('./strata_core.wasm?v=260');
     if (!resp.ok) throw new Error(`strata_core.wasm HTTP ${resp.status}`);
     bytes = new Uint8Array(await resp.arrayBuffer());
   }
@@ -987,7 +987,7 @@ async function boot() {
       sHtml += `<div class="bar-row"><span class="bar-name">${srpNames[i]}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${srp[i]>=0?'#7cc4b5':'#e09160'};"></div></div><span class="bar-num">${srp[i]>=0?'+':''}${srp[i].toFixed(2)}</span></div>`;
     }
     document.getElementById('srpBars').innerHTML = sHtml;
-    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[T.GUARD_VERDICT])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[T.GUARD_BLOCKED])} · STRATA v2.5`;
+    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[T.GUARD_VERDICT])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[T.GUARD_BLOCKED])} · STRATA v2.6`;
     if (selectedTile) updateInspector();
   }
 

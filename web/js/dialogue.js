@@ -1,4 +1,4 @@
-import { T, F, EV, CAUSE_LABELS } from "./protocol.js?v=251";
+import { T, F, EV, CAUSE_LABELS } from "./protocol.js?v=260";
 import {
   escHtml,
   formatDayClock,
@@ -17,7 +17,7 @@ import {
   describeMealKind,
   describeSatiety,
   decodeRecentSensations
-} from "./describe.js?v=251";
+} from "./describe.js?v=260";
 
 function isHostedWorkerEnv() {
   const b64 = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '__STRATA') : '__STRATA';

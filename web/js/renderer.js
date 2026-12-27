@@ -1,22 +1,24 @@
-import { T, F } from "./protocol.js?v=251";
-import { mat4Perspective, mat4Ortho, mat4LookAt, mat4Mul, mat4Invert, vec4Transform } from "./math.js?v=251";
-import { getFocusSex, describeBondKind } from "./describe.js?v=251";
+import { T, F } from "./protocol.js?v=260";
+import { mat4Perspective, mat4Ortho, mat4LookAt, mat4Mul, mat4Invert, vec4Transform } from "./math.js?v=260";
+import { getFocusSex, describeBondKind } from "./describe.js?v=260";
 import {
   linkProgram,
-  create3DBoxGeometry,
+  createTerrainGridIndices,
   createArchitecturalMesh,
   createTreeMesh,
   createCitizenMesh,
   createGroundQuadGeometry,
   SKY_VS, SKY_FS,
   TERRAIN_3D_VS, TERRAIN_3D_FS,
+  SKIRT_3D_VS, SKIRT_3D_FS,
+  WATER_3D_VS, WATER_3D_FS,
   SHADOW_3D_VS, SHADOW_FS,
   SHADOW_DEPTH_STRUCT_VS, SHADOW_DEPTH_TREE_VS, SHADOW_DEPTH_FS,
   STRUCT_3D_VS, STRUCT_3D_FS,
   TREE_3D_VS, TREE_3D_FS,
   AGENT_3D_VS, AGENT_3D_FS,
   PARTICLE_VS, PARTICLE_FS
-} from "./shaders.js?v=251";
+} from "./shaders.js?v=260";
 
 const DRAMA_ICONS = ['', '💬', '⚠', '🔥', '⚒', '☂', '🌾'];
 const DRAMA_COLORS = ['', 'rgba(183,152,255,0.85)', 'rgba(248,113,113,0.9)', 'rgba(251,146,60,0.88)', 'rgba(124,196,181,0.85)', 'rgba(96,165,250,0.9)', 'rgba(251,191,36,0.90)'];
@@ -27,7 +29,7 @@ export class StrataRenderer {
     this.hudCanvas = hudCanvas;
     this.hudCtx = hudCanvas.getContext('2d');
     this.gl = glCanvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
-    if (!this.gl) throw new Error('WebGL2 is required for STRATA v2.5 3D rendering.');
+    if (!this.gl) throw new Error('WebGL2 is required for STRATA v2.6 3D rendering.');
 
     this.gridN = gridN;
     this.cells = gridN * gridN;
@@ -67,6 +69,8 @@ export class StrataRenderer {
     const gl = this.gl;
     this.progSky = linkProgram(gl, SKY_VS, SKY_FS);
     this.progTerrain = linkProgram(gl, TERRAIN_3D_VS, TERRAIN_3D_FS);
+    this.progSkirt = linkProgram(gl, SKIRT_3D_VS, SKIRT_3D_FS);
+    this.progWater = linkProgram(gl, WATER_3D_VS, WATER_3D_FS);
     this.progShadow = linkProgram(gl, SHADOW_3D_VS, SHADOW_FS);
     this.progShadowStruct = linkProgram(gl, SHADOW_DEPTH_STRUCT_VS, SHADOW_DEPTH_FS);
     this.progShadowTree = linkProgram(gl, SHADOW_DEPTH_TREE_VS, SHADOW_DEPTH_FS);
@@ -95,14 +99,42 @@ export class StrataRenderer {
       uSunColor: gl.getUniformLocation(this.progTerrain, 'uSunColor'),
       uSunDir: gl.getUniformLocation(this.progTerrain, 'uSunDir'),
       uFogColor: gl.getUniformLocation(this.progTerrain, 'uFogColor'),
-      uSkyZenith: gl.getUniformLocation(this.progTerrain, 'uSkyZenith'),
-      uSkyHorizon: gl.getUniformLocation(this.progTerrain, 'uSkyHorizon'),
       uShadowMap: gl.getUniformLocation(this.progTerrain, 'uShadowMap'),
       uShadowStrength: gl.getUniformLocation(this.progTerrain, 'uShadowStrength'),
       uNightMix: gl.getUniformLocation(this.progTerrain, 'uNightMix'),
       uFogDensity: gl.getUniformLocation(this.progTerrain, 'uFogDensity'),
       uSnowMix: gl.getUniformLocation(this.progTerrain, 'uSnowMix'),
       uRainMix: gl.getUniformLocation(this.progTerrain, 'uRainMix'),
+    };
+    this.uSkirt = {
+      uViewProj: gl.getUniformLocation(this.progSkirt, 'uViewProj'),
+      uCamPos: gl.getUniformLocation(this.progSkirt, 'uCamPos'),
+      uFogDensity: gl.getUniformLocation(this.progSkirt, 'uFogDensity'),
+      uSunDir: gl.getUniformLocation(this.progSkirt, 'uSunDir'),
+      uSunColor: gl.getUniformLocation(this.progSkirt, 'uSunColor'),
+      uFogColor: gl.getUniformLocation(this.progSkirt, 'uFogColor'),
+      uNightMix: gl.getUniformLocation(this.progSkirt, 'uNightMix'),
+      uTime: gl.getUniformLocation(this.progSkirt, 'uTime'),
+      uLens: gl.getUniformLocation(this.progSkirt, 'uLens'),
+    };
+    this.uW = {
+      uViewProj: gl.getUniformLocation(this.progWater, 'uViewProj'),
+      uLightViewProj: gl.getUniformLocation(this.progWater, 'uLightViewProj'),
+      uCamPos: gl.getUniformLocation(this.progWater, 'uCamPos'),
+      uN: gl.getUniformLocation(this.progWater, 'uN'),
+      uTime: gl.getUniformLocation(this.progWater, 'uTime'),
+      uFogDensity: gl.getUniformLocation(this.progWater, 'uFogDensity'),
+      uRainMix: gl.getUniformLocation(this.progWater, 'uRainMix'),
+      uSunDir: gl.getUniformLocation(this.progWater, 'uSunDir'),
+      uSunColor: gl.getUniformLocation(this.progWater, 'uSunColor'),
+      uFogColor: gl.getUniformLocation(this.progWater, 'uFogColor'),
+      uSkyZenith: gl.getUniformLocation(this.progWater, 'uSkyZenith'),
+      uSkyHorizon: gl.getUniformLocation(this.progWater, 'uSkyHorizon'),
+      uShadowMap: gl.getUniformLocation(this.progWater, 'uShadowMap'),
+      uShadowStrength: gl.getUniformLocation(this.progWater, 'uShadowStrength'),
+      uNightMix: gl.getUniformLocation(this.progWater, 'uNightMix'),
+      uLens: gl.getUniformLocation(this.progWater, 'uLens'),
+      uSliceMax: gl.getUniformLocation(this.progWater, 'uSliceMax'),
     };
     this.uSh = {
       uViewProj: gl.getUniformLocation(this.progShadow, 'uViewProj'),
@@ -176,10 +208,36 @@ export class StrataRenderer {
 
   _initBuffers() {
     const gl = this.gl;
-    const boxData = create3DBoxGeometry();
-    const boxBuf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, boxBuf);
-    gl.bufferData(gl.ARRAY_BUFFER, boxData, gl.STATIC_DRAW);
+    this.terrainGeoArray = new Float32Array(this.cells * 6);
+    this.bedYScratch = new Float32Array(this.cells);
+    this.waterYScratch = new Float32Array(this.cells);
+    this.waterYScratch2 = new Float32Array(this.cells);
+    this.waterMaskScratch = new Uint8Array(this.cells);
+    this.waterIdxArray = new Uint32Array((this.gridN - 1) * (this.gridN - 1) * 6);
+    this.waterIdxCount = 0;
+    this.maxSkirtVerts = (this.gridN - 1) * 4 * 6 + 6;
+    this.skirtArray = new Float32Array(this.maxSkirtVerts * 12);
+    this.skirtVertCount = 0;
+    this.lastSkirtSliceMax = this.gridN;
+    this.terrainGeoReady = false;
+
+    const terrainIndices = createTerrainGridIndices(this.gridN);
+    this.terrainIdxCount = terrainIndices.length;
+    this.terrainIdxBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.terrainIdxBuf);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, terrainIndices, gl.STATIC_DRAW);
+
+    this.terrainGeoBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.terrainGeoBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, this.terrainGeoArray.byteLength, gl.DYNAMIC_DRAW);
+
+    this.waterIdxBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.waterIdxBuf);
+    gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, this.waterIdxArray.byteLength, gl.DYNAMIC_DRAW);
+
+    this.skirtBuf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.skirtBuf);
+    gl.bufferData(gl.ARRAY_BUFFER, this.skirtArray.byteLength, gl.DYNAMIC_DRAW);
 
     const archData = createArchitecturalMesh();
     this.archVertCount = archData.length / 8;
@@ -239,15 +297,33 @@ export class StrataRenderer {
 
     this.vaoTerrain = gl.createVertexArray();
     gl.bindVertexArray(this.vaoTerrain);
-    gl.bindBuffer(gl.ARRAY_BUFFER, boxBuf);
-    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 24, 0);
-    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 24, 12);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.terrainIdxBuf);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.terrainGeoBuf);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 24, 16);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.tileBuf);
-    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 0); gl.vertexAttribDivisor(2, 1);
-    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 32, 16); gl.vertexAttribDivisor(3, 1);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 0);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 4, gl.FLOAT, false, 32, 16);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.structBuf);
-    gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, this.structStride * 4, 32); gl.vertexAttribDivisor(4, 1);
-    gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, this.structStride * 4, 48); gl.vertexAttribDivisor(5, 1);
+    gl.enableVertexAttribArray(4); gl.vertexAttribPointer(4, 4, gl.FLOAT, false, this.structStride * 4, 32);
+    gl.enableVertexAttribArray(5); gl.vertexAttribPointer(5, 4, gl.FLOAT, false, this.structStride * 4, 48);
+
+    this.vaoSkirt = gl.createVertexArray();
+    gl.bindVertexArray(this.vaoSkirt);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.skirtBuf);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 3, gl.FLOAT, false, 48, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 48, 12);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 48, 24);
+    gl.enableVertexAttribArray(3); gl.vertexAttribPointer(3, 2, gl.FLOAT, false, 48, 40);
+
+    this.vaoWater = gl.createVertexArray();
+    gl.bindVertexArray(this.vaoWater);
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.waterIdxBuf);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.terrainGeoBuf);
+    gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 24, 0);
+    gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 2, gl.FLOAT, false, 24, 16);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.tileBuf);
+    gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 0);
 
     const scBytes = this.structCompactStride * 4;
     this.vaoShadow = gl.createVertexArray();
@@ -417,6 +493,223 @@ export class StrataRenderer {
       gl.bindBuffer(gl.ARRAY_BUFFER, this.treeCompactBuf);
       gl.bufferSubData(gl.ARRAY_BUFFER, 0, treeCompact);
     }
+    this._rebuildTerrainGeometry(tiles, structs);
+  }
+
+  _rebuildTerrainGeometry(tiles, _structs) {
+    const gl = this.gl;
+    const n = this.gridN;
+    const cells = this.cells;
+    const bedY = this.bedYScratch;
+    const waterY = this.waterYScratch;
+    const waterY2 = this.waterYScratch2;
+    const waterMask = this.waterMaskScratch;
+
+    // Pass 1: Raw elevation/strata heights and river surface seeds
+    for (let i = 0; i < cells; i++) {
+      const o = i * 8;
+      const elev = tiles[o];
+      const water = tiles[o + 1];
+      const strata = tiles[o + 5];
+      const isRiv = water > 0.68 ? 1 : 0;
+      const rawY = elev * 5.2 + (isRiv ? 0.0 : Math.min(1.8, strata * 0.55));
+      bedY[i] = rawY;
+      waterMask[i] = isRiv;
+      waterY[i] = isRiv ? (elev * 5.2 + 0.02) : -999.0;
+    }
+
+    // Pass 2: 1 Jacobi smoothing pass over river cells
+    for (let z = 0; z < n; z++) {
+      const z0 = z > 0 ? z - 1 : 0;
+      const z1 = z < n - 1 ? z + 1 : n - 1;
+      for (let x = 0; x < n; x++) {
+        const i = z * n + x;
+        if (waterMask[i] === 0) continue;
+        const x0 = x > 0 ? x - 1 : 0;
+        const x1 = x < n - 1 ? x + 1 : n - 1;
+        let sum = waterY[i] * 2.0;
+        let w = 2.0;
+        for (let nz = z0; nz <= z1; nz++) {
+          const row = nz * n;
+          for (let nx = x0; nx <= x1; nx++) {
+            const ni = row + nx;
+            if (ni !== i && waterMask[ni] === 1) {
+              sum += waterY[ni];
+              w += 1.0;
+            }
+          }
+        }
+        waterY2[i] = sum / w;
+      }
+    }
+    for (let i = 0; i < cells; i++) {
+      if (waterMask[i] === 1) waterY[i] = waterY2[i];
+    }
+
+    // Pass 3: Carve riverbed smoothly beneath water level on river cells only
+    for (let i = 0; i < cells; i++) {
+      if (waterMask[i] === 1) {
+        const water = tiles[i * 8 + 1];
+        const tDepth = Math.max(0.0, Math.min(1.0, (water - 0.68) / 0.32));
+        bedY[i] = Math.min(bedY[i], waterY[i]) - (0.24 + 0.62 * tDepth);
+      }
+    }
+
+    // Pass 4: 2 rings outward propagation onto dry shore cells (strictly below dry bank bedY)
+    for (let ring = 0; ring < 2; ring++) {
+      waterY2.set(waterY);
+      for (let z = 0; z < n; z++) {
+        const z0 = z > 0 ? z - 1 : 0;
+        const z1 = z < n - 1 ? z + 1 : n - 1;
+        for (let x = 0; x < n; x++) {
+          const i = z * n + x;
+          if (waterY[i] > -500.0) continue;
+          const x0 = x > 0 ? x - 1 : 0;
+          const x1 = x < n - 1 ? x + 1 : n - 1;
+          let sum = 0.0;
+          let cnt = 0;
+          for (let nz = z0; nz <= z1; nz++) {
+            const row = nz * n;
+            for (let nx = x0; nx <= x1; nx++) {
+              const wy = waterY[row + nx];
+              if (wy > -500.0) {
+                sum += wy;
+                cnt++;
+              }
+            }
+          }
+          if (cnt > 0) {
+            waterY2[i] = Math.min(sum / cnt, bedY[i] - 0.06);
+          }
+        }
+      }
+      waterY.set(waterY2);
+    }
+    for (let i = 0; i < cells; i++) {
+      if (waterY[i] < -500.0) waterY[i] = bedY[i] - 1.0;
+    }
+
+    // Pass 5: Central-difference smooth normals & pack terrainGeoArray
+    const geo = this.terrainGeoArray;
+    for (let z = 0; z < n; z++) {
+      const zm = z > 0 ? z - 1 : 0;
+      const zp = z < n - 1 ? z + 1 : n - 1;
+      const zSpan = zp - zm || 1;
+      for (let x = 0; x < n; x++) {
+        const xm = x > 0 ? x - 1 : 0;
+        const xp = x < n - 1 ? x + 1 : n - 1;
+        const xSpan = xp - xm || 1;
+        const i = z * n + x;
+        const dx = (bedY[z * n + xp] - bedY[z * n + xm]) / xSpan;
+        const dz = (bedY[zp * n + x] - bedY[zm * n + x]) / zSpan;
+        const nx = -dx, ny = 1.0, nz = -dz;
+        const inv = 1.0 / (Math.hypot(nx, ny, nz) || 1.0);
+        const by = bedY[i];
+        const wy = waterY[i];
+        const g = i * 6;
+        geo[g] = by;
+        geo[g + 1] = nx * inv;
+        geo[g + 2] = ny * inv;
+        geo[g + 3] = nz * inv;
+        geo[g + 4] = wy;
+        geo[g + 5] = wy - by;
+      }
+    }
+
+    gl.bindVertexArray(null);
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.terrainGeoBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, geo);
+
+    // Pass 6: Compact water index buffer (quads touching at least one river vertex)
+    const wIdx = this.waterIdxArray;
+    let wp = 0;
+    for (let z = 0; z < n - 1; z++) {
+      const row0 = z * n;
+      const row1 = row0 + n;
+      for (let x = 0; x < n - 1; x++) {
+        const i00 = row0 + x;
+        const i10 = i00 + 1;
+        const i01 = row1 + x;
+        const i11 = i01 + 1;
+        if ((waterMask[i00] | waterMask[i10] | waterMask[i01] | waterMask[i11]) === 0) continue;
+        if (((x + z) & 1) === 0) {
+          wIdx[wp++] = i00; wIdx[wp++] = i01; wIdx[wp++] = i11;
+          wIdx[wp++] = i00; wIdx[wp++] = i11; wIdx[wp++] = i10;
+        } else {
+          wIdx[wp++] = i00; wIdx[wp++] = i01; wIdx[wp++] = i10;
+          wIdx[wp++] = i10; wIdx[wp++] = i01; wIdx[wp++] = i11;
+        }
+      }
+    }
+    this.waterIdxCount = wp;
+    if (wp > 0) {
+      gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, this.waterIdxBuf);
+      gl.bufferSubData(gl.ELEMENT_ARRAY_BUFFER, 0, wIdx.subarray(0, wp));
+    }
+
+    this.terrainGeoReady = true;
+    this._updateSkirtBuffer(this.lastSkirtSliceMax);
+  }
+
+  _updateSkirtBuffer(sliceMax) {
+    const gl = this.gl;
+    const n = this.gridN;
+    const maxIdx = Math.max(1, Math.min(n - 1, Math.floor(sliceMax) - 1));
+    this.lastSkirtSliceMax = sliceMax;
+    const tiles = this.lastTilesView;
+    if (!tiles || !this.terrainGeoReady) {
+      this.skirtVertCount = 0;
+      return;
+    }
+    const bedY = this.bedYScratch;
+    const waterY = this.waterYScratch;
+    const out = this.skirtArray;
+    const halfN = n * 0.5;
+    const botY = -5.8;
+    let p = 0;
+
+    const pushVert = (x, y, z, nx, ny, nz, vf, strata, water, by, gx, gz) => {
+      out[p++] = x; out[p++] = y; out[p++] = z;
+      out[p++] = nx; out[p++] = ny; out[p++] = nz;
+      out[p++] = vf; out[p++] = strata; out[p++] = water; out[p++] = by;
+      out[p++] = gx; out[p++] = gz;
+    };
+
+    const pushWallSeg = (g0x, g0z, g1x, g1z, nx, ny, nz) => {
+      const i0 = g0z * n + g0x;
+      const i1 = g1z * n + g1x;
+      const b0 = bedY[i0], b1 = bedY[i1];
+      const t0 = Math.max(b0, waterY[i0]), t1 = Math.max(b1, waterY[i1]);
+      const s0 = tiles[i0 * 8 + 5], w0 = tiles[i0 * 8 + 1];
+      const s1 = tiles[i1 * 8 + 5], w1 = tiles[i1 * 8 + 1];
+      const x0 = g0x - halfN, z0 = g0z - halfN;
+      const x1 = g1x - halfN, z1 = g1z - halfN;
+      pushVert(x0, t0, z0, nx, ny, nz, 1.0, s0, w0, b0, g0x, g0z);
+      pushVert(x0, botY, z0, nx, ny, nz, 0.0, s0, w0, b0, g0x, g0z);
+      pushVert(x1, botY, z1, nx, ny, nz, 0.0, s1, w1, b1, g1x, g1z);
+      pushVert(x0, t0, z0, nx, ny, nz, 1.0, s0, w0, b0, g0x, g0z);
+      pushVert(x1, botY, z1, nx, ny, nz, 0.0, s1, w1, b1, g1x, g1z);
+      pushVert(x1, t1, z1, nx, ny, nz, 1.0, s1, w1, b1, g1x, g1z);
+    };
+
+    // Outward CCW walls matching [0..maxIdx] x [0..maxIdx]
+    for (let x = 0; x < maxIdx; x++) pushWallSeg(x, maxIdx, x + 1, maxIdx, 0, 0, 1);       // South (+Z)
+    for (let z = maxIdx; z > 0; z--) pushWallSeg(maxIdx, z, maxIdx, z - 1, 1, 0, 0);       // East (+X)
+    for (let x = maxIdx; x > 0; x--) pushWallSeg(x, 0, x - 1, 0, 0, 0, -1);                // North (-Z)
+    for (let z = 0; z < maxIdx; z++) pushWallSeg(0, z, 0, z + 1, -1, 0, 0);                // West (-X)
+
+    // Bottom bedrock cap (outward normal 0, -1, 0)
+    const xMin = -halfN, xMax = maxIdx - halfN, zMin = -halfN, zMax = maxIdx - halfN;
+    pushVert(xMin, botY, zMin, 0, -1, 0, 0, 0, 0, botY, 0, 0);
+    pushVert(xMax, botY, zMin, 0, -1, 0, 0, 0, 0, botY, maxIdx, 0);
+    pushVert(xMax, botY, zMax, 0, -1, 0, 0, 0, 0, botY, maxIdx, maxIdx);
+    pushVert(xMin, botY, zMin, 0, -1, 0, 0, 0, 0, botY, 0, 0);
+    pushVert(xMax, botY, zMax, 0, -1, 0, 0, 0, 0, botY, maxIdx, maxIdx);
+    pushVert(xMin, botY, zMax, 0, -1, 0, 0, 0, 0, botY, 0, maxIdx);
+
+    this.skirtVertCount = p / 12;
+    gl.bindBuffer(gl.ARRAY_BUFFER, this.skirtBuf);
+    gl.bufferSubData(gl.ARRAY_BUFFER, 0, out.subarray(0, p));
   }
 
   updateCameraMatrices(cam, focusActive, focusVec) {
@@ -798,33 +1091,55 @@ export class StrataRenderer {
       gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
     }
 
-    // Pass 1: Terrain (with 3x3 PCF shadow map & sky-gradient Fresnel water)
-    gl.useProgram(this.progTerrain);
-    gl.uniformMatrix4fv(this.uT.uViewProj, false, cam.viewProj);
-    gl.uniformMatrix4fv(this.uT.uLightViewProj, false, this.lightViewProj);
-    gl.uniform3fv(this.uT.uCamPos, cam.eye);
-    gl.uniform1f(this.uT.uN, this.gridN);
-    gl.uniform1f(this.uT.uSliceMax, sliceMax);
-    gl.uniform1i(this.uT.uLens, lens);
-    gl.uniform1f(this.uT.uTime, tSec);
-    gl.uniform3fv(this.uT.uSunColor, atm.sunCol);
-    gl.uniform3fv(this.uT.uSunDir, atm.sunDir);
-    gl.uniform3fv(this.uT.uFogColor, atm.fogCol);
-    gl.uniform3fv(this.uT.uSkyZenith, atm.skyZenith);
-    gl.uniform3fv(this.uT.uSkyHorizon, atm.skyHorizon);
-    gl.uniform1i(this.uT.uShadowMap, 0);
-    gl.uniform1f(this.uT.uShadowStrength, shadowStrength);
-    gl.uniform1f(this.uT.uNightMix, atm.nightMix);
-    gl.uniform1f(this.uT.uFogDensity, atm.fogDensity);
-    gl.uniform1f(this.uT.uSnowMix, atm.snowMix);
-    gl.uniform1f(this.uT.uRainMix, atm.rainMix);
-    gl.bindVertexArray(this.vaoTerrain);
-    gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, this.cells);
+    if (this.terrainGeoReady && sliceMax !== this.lastSkirtSliceMax) {
+      this._updateSkirtBuffer(sliceMax);
+    }
+
+    // Pass 1: Continuous Heightmap Terrain (with 3x3 PCF shadow map, slope rock, curved cobblestone alleys)
+    if (this.terrainGeoReady) {
+      gl.useProgram(this.progTerrain);
+      gl.uniformMatrix4fv(this.uT.uViewProj, false, cam.viewProj);
+      gl.uniformMatrix4fv(this.uT.uLightViewProj, false, this.lightViewProj);
+      gl.uniform3fv(this.uT.uCamPos, cam.eye);
+      gl.uniform1f(this.uT.uN, this.gridN);
+      gl.uniform1f(this.uT.uSliceMax, sliceMax);
+      gl.uniform1i(this.uT.uLens, lens);
+      gl.uniform1f(this.uT.uTime, tSec);
+      gl.uniform3fv(this.uT.uSunColor, atm.sunCol);
+      gl.uniform3fv(this.uT.uSunDir, atm.sunDir);
+      gl.uniform3fv(this.uT.uFogColor, atm.fogCol);
+      gl.uniform1i(this.uT.uShadowMap, 0);
+      gl.uniform1f(this.uT.uShadowStrength, shadowStrength);
+      gl.uniform1f(this.uT.uNightMix, atm.nightMix);
+      gl.uniform1f(this.uT.uFogDensity, atm.fogDensity);
+      gl.uniform1f(this.uT.uSnowMix, atm.snowMix);
+      gl.uniform1f(this.uT.uRainMix, atm.rainMix);
+      gl.bindVertexArray(this.vaoTerrain);
+      gl.drawElements(gl.TRIANGLES, this.terrainIdxCount, gl.UNSIGNED_INT, 0);
+    }
+
+    // Pass 1b: Continuous Geological Cutaway Strata Skirt & Bottom Bedrock Cap
+    if (this.skirtVertCount > 0) {
+      gl.useProgram(this.progSkirt);
+      gl.uniformMatrix4fv(this.uSkirt.uViewProj, false, cam.viewProj);
+      gl.uniform3fv(this.uSkirt.uCamPos, cam.eye);
+      gl.uniform1f(this.uSkirt.uFogDensity, atm.fogDensity);
+      gl.uniform3fv(this.uSkirt.uSunDir, atm.sunDir);
+      gl.uniform3fv(this.uSkirt.uSunColor, atm.sunCol);
+      gl.uniform3fv(this.uSkirt.uFogColor, atm.fogCol);
+      gl.uniform1f(this.uSkirt.uNightMix, atm.nightMix);
+      gl.uniform1f(this.uSkirt.uTime, tSec);
+      gl.uniform1i(this.uSkirt.uLens, lens);
+      gl.bindVertexArray(this.vaoSkirt);
+      gl.drawArrays(gl.TRIANGLES, 0, this.skirtVertCount);
+    }
 
     // Pass 2: Fallback Soft Ground Shadows (only when depth shadow map is disabled or unsupported)
     if (!useShadows && this.structCompactCount > 0) {
       gl.disable(gl.CULL_FACE);
       gl.depthMask(false);
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(-1.0, -1.0);
       gl.useProgram(this.progShadow);
       gl.uniformMatrix4fv(this.uSh.uViewProj, false, cam.viewProj);
       gl.uniform1f(this.uSh.uN, this.gridN);
@@ -833,11 +1148,12 @@ export class StrataRenderer {
       gl.uniform1f(this.uSh.uShadowAlpha, atm.shadowAlpha);
       gl.bindVertexArray(this.vaoShadow);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, this.structCompactCount);
+      gl.disable(gl.POLYGON_OFFSET_FILL);
       gl.depthMask(true);
       gl.enable(gl.CULL_FACE);
     }
 
-    // Pass 3: Compact Multi-Part Procedural Architecture
+    // Pass 3: Compact Multi-Part European Old-Town Procedural Architecture
     if (this.structCompactCount > 0) {
       gl.useProgram(this.progStruct);
       gl.uniformMatrix4fv(this.uS.uViewProj, false, cam.viewProj);
@@ -895,6 +1211,33 @@ export class StrataRenderer {
       gl.uniform3fv(this.uA.uSunDir, atm.sunDir);
       gl.bindVertexArray(this.vaoAgent);
       gl.drawArraysInstanced(gl.TRIANGLES, 0, this.citizenVertCount, this.agentCount);
+    }
+
+    // Pass 5.5: Translucent Curved River Water Surface (with Fresnel, Foam & Bridge Shadows)
+    if (this.terrainGeoReady && this.waterIdxCount > 0) {
+      gl.depthMask(false);
+      gl.enable(gl.BLEND);
+      gl.useProgram(this.progWater);
+      gl.uniformMatrix4fv(this.uW.uViewProj, false, cam.viewProj);
+      gl.uniformMatrix4fv(this.uW.uLightViewProj, false, this.lightViewProj);
+      gl.uniform3fv(this.uW.uCamPos, cam.eye);
+      gl.uniform1f(this.uW.uN, this.gridN);
+      gl.uniform1f(this.uW.uTime, tSec);
+      gl.uniform1f(this.uW.uFogDensity, atm.fogDensity);
+      gl.uniform1f(this.uW.uRainMix, atm.rainMix);
+      gl.uniform3fv(this.uW.uSunDir, atm.sunDir);
+      gl.uniform3fv(this.uW.uSunColor, atm.sunCol);
+      gl.uniform3fv(this.uW.uFogColor, atm.fogCol);
+      gl.uniform3fv(this.uW.uSkyZenith, atm.skyZenith);
+      gl.uniform3fv(this.uW.uSkyHorizon, atm.skyHorizon);
+      gl.uniform1i(this.uW.uShadowMap, 0);
+      gl.uniform1f(this.uW.uShadowStrength, shadowStrength);
+      gl.uniform1f(this.uW.uNightMix, atm.nightMix);
+      gl.uniform1i(this.uW.uLens, lens);
+      gl.uniform1f(this.uW.uSliceMax, sliceMax);
+      gl.bindVertexArray(this.vaoWater);
+      gl.drawElements(gl.TRIANGLES, this.waterIdxCount, gl.UNSIGNED_INT, 0);
+      gl.depthMask(true);
     }
 
     // Pass 6: Particles

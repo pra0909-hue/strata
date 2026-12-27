@@ -66,12 +66,12 @@ function makeReq(path, { method = "GET", headers = {}, body = null } = {}) {
 const VALID_SNAP_B64 = Buffer.from("STRATA01\x03\x00\x00\x00\x00\x00\x00\x00mockpayload", "binary").toString("base64");
 
 async function run() {
-  // 1. Health check v2.5.0
+  // 1. Health check v2.6.0
   {
     const res = await worker.fetch(makeReq("/api/health"), env, ctx);
     assert.equal(res.status, 200);
     const json = await res.json();
-    assert.equal(json.version, "2.5.0");
+    assert.equal(json.version, "2.6.0");
     assert.equal(json.cloud_worlds, true);
     assert.ok(Array.isArray(json.features));
     assert.ok(json.features.includes("shadow_map"));
@@ -81,6 +81,7 @@ async function run() {
     assert.ok(json.features.includes("organic_food_granaries"));
     assert.ok(json.features.includes("epidemic_immunity"));
     assert.ok(json.features.includes("visionary_ooparts"));
+    assert.ok(json.features.includes("smooth_terrain_oldtown"));
   }
 
   // 2. Publish 2 worlds (different titles & weather)
@@ -536,7 +537,7 @@ async function run() {
     }
   }
 
-  console.log("Worker v2.5.0 contract tests PASSED (12/12 groups)");
+  console.log("Worker v2.6.0 contract tests PASSED (12/12 groups)");
 }
 
 run().catch((err) => {

@@ -1,6 +1,6 @@
-# STRATA — Autonomous 128×128 Morphogenetic Riverbed City (v2.5.0)
+# STRATA — Autonomous 128×128 Morphogenetic Riverbed City (v2.6.0)
 
-STRATA is a zero-dependency, self-evolving urban morphogenesis simulator grounded in **Riverbed Theory (L0–L3, UZU, SRP v6.0)** with **zero mayor, zero zoning, and zero hardcoded building types**. It combines a deterministic pure Rust/WASM simulation core, an 8-pass WebGL2 3D diorama renderer, a 1-citizen real-time focus dialogue system, and Cloudflare Workers/KV cloud sharing.
+STRATA is a zero-dependency, self-evolving urban morphogenesis simulator grounded in **Riverbed Theory (L0–L3, UZU, SRP v6.0)** with **zero mayor, zero zoning, and zero hardcoded building types**. It combines a deterministic pure Rust/WASM simulation core, a 10-pass WebGL2 3D diorama renderer, a 1-citizen real-time focus dialogue system, and Cloudflare Workers/KV cloud sharing.
 
 ## Architecture
 
@@ -22,7 +22,7 @@ STRATA is a zero-dependency, self-evolving urban morphogenesis simulator grounde
     - `pack.rs`: GPU buffer packing (`sync_render_buffers`), `sync_focus_packed`, `inspect_tile`.
 - **Modular Zero-Dependency WebGL2 Frontend** (`web/`):
   - `js/protocol.js`: Single source of truth for WASM buffer indices (`T`, `F`, `EV`, `CAUSE_LABELS`).
-  - `js/shaders.js` / `js/renderer.js`: 8-pass WebGL2 renderer with 1024×1024 3×3 PCF depth shadows, cutaway strata skirt, circadian lighting, dialect roofs (terracotta vs. slate), harvest-ochre granaries, luminous ivory-gold OOPArts, bond arcs, and non-verbal drama icons.
+  - `js/shaders.js` / `js/renderer.js`: 10-pass WebGL2 renderer with smooth continuous heightmap terrain, geological cutaway strata skirt with cross-section water wedge, translucent curved river water surface (depth gradient, Fresnel sky reflection, animated shoreline foam, bridge shadow reception), European old-town terraced compounds & cobblestone alleys (`bondMask`-symmetric stretching + deep ashlar retaining plinths), arched bridges, hipped harvest-ochre granaries, luminous ivory-gold OOPArt crown spires, synchronized 1024×1024 3×3 PCF depth shadows, bond arcs, and non-verbal drama icons.
   - `js/describe.js` / `js/dialogue.js` / `js/chronicle.js` / `js/archive.js`: Zero-jargon L3 post-hoc confabulation across 4 age cohorts × 2 genders, covering weather, food/granaries, bridges/floods, illness/immunity, and visionary vs. ordinary masterwork gaps (strictly zero numeric IQ labels anywhere in UI/prompts).
   - `js/audio.js` / `js/vault.js` / `js/main.js`: Procedural WebAudio soundscape, IndexedDB autosave/slots, `.strata` import/export, and KV cloud gallery integration.
 - **Cloudflare Worker Edge APIs** (`worker/index.js`, `wrangler.jsonc`):
@@ -32,7 +32,8 @@ STRATA is a zero-dependency, self-evolving urban morphogenesis simulator grounde
   - `GET/POST /api/worlds`, `GET/DELETE /api/worlds/:id`, `POST /api/worlds/:id/report`: KV-backed cloud shared worlds (90-day TTL, owner delete token, deduplicated moderation).
   - Static asset serving with ETag / `If-None-Match` (`304`) caching.
 
-## Key Systems (v2.5.0)
+## Key Systems (v2.6.0)
+- **Smooth Terrain, Curved River & Old-Town Visuals (v2.6.0)**: Rendering-only overhaul (zero Rust core behavior changes) upgrading the 8-pass voxel renderer to a 10-pass continuous `128×128` heightmap mesh, geological cutaway skirt, translucent curved river plane with animated foam & Fresnel reflections, alternating European terraced compounds with cobblestone alleys, deep ashlar slope plinths, arched stone bridges, distinctive granary/OOPArt silhouettes, and shared-transform 1024×1024 PCF shadows.
 - **Autonomous Arch Bridges & Great Flood**: 2–5 straight bank-to-bank arch bridges on `128×128`, cascading collapse during floods, and reconstruction on new crossings.
 - **Organic Food & Rare Granaries**: Seasonal foraging (fish, berries, courtyard crops) and spaced landmark granaries (`granary_r = 10` on `128×128`) with true annual famine counting.
 - **Episodic Epidemics & Immunity**: Physical outbreaks sparked by crowding/hunger/dampness/disasters, burning out via strong same-strain immunity while leaving weak cross-strain susceptibility for future mutated waves.
