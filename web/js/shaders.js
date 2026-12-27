@@ -613,6 +613,8 @@ void main() {
   bool isDamagedBridge = isBridge && topoCode >= 1.12;
   bool isCorridor = topoCode > 1.5 && topoCode < 2.5;
   bool isMega = topoCode > 2.5;
+  bool isGranary = topoCode > 0.18 && topoCode < 0.40;
+  bool isOopart = (topoCode > 0.34 && topoCode < 0.46) || (topoCode > 1.04 && topoCode < 1.12) || (topoCode > 3.15);
   float partId = aPart.x;
 
   if (isBridge && partId > 2.5 && partId < 3.5) {
@@ -623,7 +625,7 @@ void main() {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
-  if (!isMega && !isBridge && partId > 3.5 && m < 0.44) {
+  if (!isMega && !isBridge && !isOopart && partId > 3.5 && m < 0.44) {
     gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
     return;
   }
@@ -726,11 +728,18 @@ void main() {
     } else {
       baseCol = mossVault;
     }
+    if (isGranary) {
+      baseCol = mix(baseCol, vec3(0.78, 0.63, 0.28), 0.54);
+    }
+    if (isOopart) {
+      baseCol = mix(baseCol, vec3(0.90, 0.85, 0.66), 0.42);
+      lumType = 3.0;
+    }
   } else if (partId > 1.5 && partId < 2.5) {
     baseCol = isBridge ? (isClosedBridge ? vec3(0.70, 0.73, 0.74) : vec3(0.44, 0.47, 0.52)) : vec3(0.72, 0.68, 0.62);
   } else if (partId > 3.5) {
-    baseCol = (isClosedBridge || isMega) ? vec3(1.0, 0.84, 0.50) : vec3(0.34, 0.30, 0.30);
-    if (isClosedBridge || isMega) lumType = 3.0;
+    baseCol = (isClosedBridge || isMega || isOopart) ? vec3(1.0, 0.84, 0.50) : vec3(0.34, 0.30, 0.30);
+    if (isClosedBridge || isMega || isOopart) lumType = 3.0;
   } else {
     if (isClosedBridge) {
       baseCol = vec3(0.68, 0.71, 0.72);
@@ -750,6 +759,9 @@ void main() {
       if (r > 0.56) lumType = 2.0;
       else if (m > 0.44 || v > 0.46) lumType = 1.0;
     }
+  }
+  if (uLens == 0 && isOopart && partId >= 0.5 && partId <= 2.5) {
+    baseCol = mix(baseCol, vec3(0.88, 0.84, 0.68), 0.28);
   }
   baseCol *= mix(vec3(1.0), vec3(0.84, 0.80, 0.76), patina * 0.45);
   if (uLens == 0) baseCol *= mix(uSunColor, vec3(0.56, 0.64, 0.84), uNightMix * 0.62);

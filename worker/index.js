@@ -1,9 +1,9 @@
 /**
- * STRATA v2.3.0 Cloudflare Worker
+ * STRATA v2.5.0 Cloudflare Worker
  * - Serves modular zero-dependency WebGL2 + Rust/WASM assets (env.ASSETS or edge-cached GitHub fallback)
  * - Per-IP sliding-window rate limiting (chat, chronicle, cloud publish, cloud report)
- * - POST /api/chronicle       : Ultra-low-frequency L3 Archaeological Excavation Note (food + granaries + bridges + floods + weather + rumors)
- * - POST /api/chat            : UZU L3 Focused Resident Dialogue (4 age x 2 gender voices + food/meals + bridges + floods + bonds)
+ * - POST /api/chronicle       : Ultra-low-frequency L3 Archaeological Excavation Note (rare granaries + epidemics + OOPArts + bridges + floods + weather + rumors)
+ * - POST /api/chat            : UZU L3 Focused Resident Dialogue (4 age x 2 gender voices + illness/immunity + OOPArts dilemma + food/meals + bridges + floods + bonds)
  * - GET/POST /api/worlds      : Cloud Shared Worlds gallery search/filter & publish backed by WORLDS_KV (90-day TTL)
  * - GET/DELETE /api/worlds/:id: Fetch sanitized snapshot or owner-delete with X-Strata-Delete-Token
  * - POST /api/worlds/:id/report: Deduplicated abuse report (auto-hides world at >= 3 unique reporters)
@@ -27,7 +27,12 @@ const FORBIDDEN_TERMS = [
   "エージェント",
   "NPC",
   "プロンプト",
-  "システム"
+  "システム",
+  "IQ",
+  "知能指数",
+  "ギフテッド",
+  "6シグマ",
+  "偏差値"
 ];
 
 function sanitizeJargon(text) {
@@ -200,7 +205,13 @@ function validateDigest(raw) {
     food_supply: clampFloat(raw.food_supply, 0, 100000, 0),
     granary_count: clampInt(raw.granary_count, 0, 20000, 0),
     hungry_citizens: clampInt(raw.hungry_citizens, 0, 20000, 0),
-    famine_years_total: clampInt(raw.famine_years_total, 0, 100000, 0)
+    famine_years_total: clampInt(raw.famine_years_total, 0, 100000, 0),
+    infected_count: clampInt(raw.infected_count, 0, 20000, 0),
+    epidemic_waves_total: clampInt(raw.epidemic_waves_total, 0, 10000, 0),
+    plague_deaths_total: clampInt(raw.plague_deaths_total, 0, 1000000, 0),
+    active_ooparts: clampInt(raw.active_ooparts, 0, 20000, 0),
+    ooparts_created_total: clampInt(raw.ooparts_created_total, 0, 100000, 0),
+    ooparts_lost_total: clampInt(raw.ooparts_lost_total, 0, 100000, 0)
   };
 }
 
@@ -294,8 +305,14 @@ function synthesizeDeterministicChronicle(d) {
   }
   if (d.famine_years_total > 0) {
     excavationNote += ` 過去の飢饉（累計${d.famine_years_total}年）を経た層には、冬の欠乏に備えて中庭の畑と石倉（現在${d.granary_count}か所）へ穀物を蓄えた痕跡が残る。`;
-  } else if (d.granary_count >= 8) {
-    excavationNote += ` 街の随所に${d.granary_count}か所の石倉が自然発生し、中庭の収穫や川魚・森の木の実を冬越し用に蓄えていた。`;
+  } else if (d.granary_count >= 3) {
+    excavationNote += ` 街の要所に${d.granary_count}か所の石倉が自然発生し、中庭の収穫や川魚・森の木の実を冬越し用に蓄えていた。`;
+  }
+  if (d.epidemic_waves_total > 0 || d.plague_deaths_total >= 15) {
+    excavationNote += ` 密集した湿潤層には流行り病の波（累計${d.epidemic_waves_total || 1}波）が通過した痕跡が残り、回復した住民はわずかに耐性を得たが世代や季節を越えて再燃を繰り返した。`;
+  }
+  if (d.ooparts_created_total > 0 || d.active_ooparts > 0 || d.ooparts_lost_total > 0) {
+    excavationNote += ` 地層からは周囲の建築水準を遥かに超える精巧な石組み・傑作遺構（現存${d.active_ooparts}基／散逸${d.ooparts_lost_total}基）が掘り出されたが、後世の住民はその構造を再現・補修できず、やがて風化とともに失われた技法として記録される。`;
   }
   if (hasRumorWave) {
     const spanTxt = d.rumor_gen_span >= 1 ? `約${d.rumor_gen_span + 1}世代にわたり` : "路地や中庭の焚き火づてに";
@@ -383,11 +400,13 @@ async function generateWithGemini(digest, env) {
   const prompt = [
     "あなたは数百年後の都市考古学者です。以下の発掘データ（JSON）のみを根拠に、この時代の地層から読み取れる都市の変遷を日本語で記録してください。",
     "絶対制約:",
-    "- 専門理論用語・システム用語（川底、L0〜L3、SRP、DeltaNet、WASM、OU過程、シミュレーション、エージェント、パラメータ等）は一切禁止。",
+    "- 専門理論用語・システム用語（川底、L0〜L3、SRP、DeltaNet、WASM、OU過程、シミュレーション、エージェント、パラメータ、IQ、知能指数、ギフテッド、6シグマ、偏差値等）は一切禁止。",
     "- 物理的・感覚的な考古学フィールドノートとして簡潔に描写する。",
     "- weather_label や forest_tiles（残存森林量）から季節・植生・気候の手触りを織り込む。",
     "- closed_bridges（両岸を繋ぐ石橋の本数）・bridges_collapsed_total（過去の落橋数）・catastrophe_kind===5（大洪水）がある場合は、増水と落橋・別の瀬での架け直しを物理的痕跡として織り込む。",
     "- granary_count（石倉数）・famine_years_total（過去の飢饉年数）・food_supply がある場合は、中庭の畑・川魚・木の実・冬越し石倉への備蓄痕を自然に織り込む。",
+    "- epidemic_waves_total > 0 または plague_deaths_total >= 15 の場合は、湿潤層や密集帯を通過した流行り病の痕跡と回復後の微弱な耐性を自然に織り込む。",
+    "- ooparts_created_total > 0 または active_ooparts > 0 または ooparts_lost_total > 0 の場合は、周囲の建築水準を遥かに超える精巧な石組み・傑作遺構と、後世が再現・補修できず風化した「失われた技法」の痕跡を自然に織り込む。",
     "- dialect_divergence > 0.28 の場合は東西や地区ごとの屋根様式（赤土瓦・藍石板）の文化分化に言及する。",
     "- rumor_peak_carriers >= 6 または rumor_gen_span >= 1 の場合は、rumor_echo_hint と世代を跨いだ噂・言い伝えの痕跡を織り込む。",
     "",
@@ -603,7 +622,18 @@ function validateChatRequest(raw) {
       last_meal_label: sanitizeJargon(String(p.last_meal_label || "まだ口にしていない").slice(0, 40)),
       near_food: clampFloat(p.near_food, 0, 100, 0),
       granary_count: clampInt(p.granary_count, 0, 20000, 0),
-      hungry_citizens: clampInt(p.hungry_citizens, 0, 20000, 0)
+      hungry_citizens: clampInt(p.hungry_citizens, 0, 20000, 0),
+      stress_cause: clampInt(p.stress_cause, 0, 4, 0),
+      health_state: clampInt(p.health_state, 0, 3, 0),
+      health_label: sanitizeJargon(String(p.health_label || "健やか").slice(0, 40)),
+      near_sick: clampInt(p.near_sick, 0, 500, 0),
+      infected_count: clampInt(p.infected_count, 0, 20000, 0),
+      epidemic_waves_total: clampInt(p.epidemic_waves_total, 0, 10000, 0),
+      mind_tier: clampInt(p.mind_tier, 0, 2, 0),
+      near_ooparts: clampInt(p.near_ooparts, 0, 50, 0),
+      near_lost_ooparts: clampInt(p.near_lost_ooparts, 0, 50, 0),
+      active_ooparts: clampInt(p.active_ooparts, 0, 20000, 0),
+      ooparts_lost_total: clampInt(p.ooparts_lost_total, 0, 20000, 0)
     }
   };
 }
@@ -725,6 +755,8 @@ function synthesizeLocalResidentReply(req) {
     };
   }
 
+  const askIllness = /病|熱|咳|風邪|疫|流行り|感染|うつる|悪寒/.test(msg);
+  const askCraft = /不思議|技|工夫|精巧|傑作|失われ|直せ|直ら|仕組み|匠|変わった.*石|昔の.*石/.test(msg);
   const askFood = /食べ|飯|めし|ご飯|ごはん|食事|腹|おなか|お腹|空腹|飢|魚|木の実|畑|収穫|倉|食料/.test(msg);
   const askBond = /友達|仲間|家族|隣人|一緒|知り合い|相棒|子ども|子供|親子|親しい|両親|わが子|誰と|人間関係|縁|仲良し|仲が|仲良/.test(msg);
   const askBridge = /橋|渡河|対岸|洪水|増水|落橋|決壊|川/.test(msg);
@@ -776,7 +808,87 @@ function synthesizeLocalResidentReply(req) {
         : `足元の石畳の下に、もっと古い時代の崩れた壁が何層も埋まってるのが感触でわかる${v.nda}`
       : `踏み固められた石と湿った土の匂いがする${v.yo}`;
 
-  if (askBridge) {
+  if (askIllness) {
+    const hs = p.health_state || 0;
+    const inf = p.infected_count || 0;
+    const nearSick = p.near_sick || 0;
+    const waves = p.epidemic_waves_total || 0;
+    const healthBit = hs === 2
+      ? "今は高熱と咳がつらくて、まともに石も積めない"
+      : hs === 1
+      ? "少し悪寒がして体が重だるい"
+      : hs === 3
+      ? "熱はやっと引いたけど、まだ病み上がりで本調子じゃない"
+      : "今のところ自分の体は健やか";
+    const cityBit = inf >= 12
+      ? `街全体でも${inf}人ほど熱を出してて、${nearSick > 0 ? `すぐそばにも${nearSick}人くらい具合が悪そうな人がいる` : "湿った路地や人混みは避けてる"}${v.nda}。`
+      : waves > 0
+      ? `今は落ち着いてるけど、前にも流行り病が街を巡ったことがあるから油断できない${v.neV}。`
+      : `今のところ周囲で熱病が流行ってる様子はない${v.neV}。`;
+    if (v.group === "child") {
+      reply = isMale ? `${healthBit}${v.nda}。${cityBit}` : `${healthBit}${v.yo}。${cityBit}`;
+    } else if (v.group === "elder") {
+      reply = isMale
+        ? `${healthBit}わい。湿気の多い年ほど熱が巡るものじゃ。${cityBit}`
+        : `${healthBit}よ。雨季の冷えと空き腹が重なると危ないねぇ。${cityBit}`;
+    } else {
+      reply = `${healthBit}${v.d}。${cityBit}`;
+    }
+    innerDelusion = hs > 0 ? "熱で頭がぼんやりする日に限って奇妙な声が響く" : "街の病の気配を探っている声に感じた";
+    valence = hs > 0 || inf >= 12 ? -0.14 : 0.04;
+    arousal = inf >= 12 ? 0.40 : 0.25;
+    scentDelta = 0.0;
+    fearDelta = hs > 0 || inf >= 12 ? 0.09 : 0.02;
+  } else if (askCraft) {
+    const mind = p.mind_tier || 0;
+    const nearOop = p.near_ooparts || 0;
+    const nearLost = p.near_lost_ooparts || 0;
+    const activeOop = p.active_ooparts || 0;
+    const lostOop = p.ooparts_lost_total || 0;
+    if (mind >= 2) {
+      if (v.group === "child") {
+        reply = `石の噛み合わせって、ちょっと斜めに逃がすだけで重さが半分になるんだ。でも周りに話しても、みんな首をかしげるだけ${v.d}。`;
+      } else if (v.group === "elder") {
+        reply = isMale
+          ? `わしが組んだ石の力の逃がし方を、誰にも伝えきれぬのがもどかしいわい。${activeOop > 0 ? `まだ${activeOop}基は生きておるが、` : ""}先人の手の癖はすぐ失われるのう。`
+          : `あたしには石の継ぎ目がどう力を逃がしてるか見えるんだけどね、周りに教えても誰も真似できやしないんだよ。`;
+      } else {
+        reply = `力のかかり方を少し逃がすだけで、崩れにくく湿気も避けられる石組みになる${v.nda}。けど周りに話しても伝わらない。${lostOop > 0 ? `前に作った${lostOop}基の細工も、もう誰も直せなくて傷んじまった${v.neV}。` : `${activeOop > 0 ? `まだ${activeOop}基ほど残ってるけど、` : ""}いつまで保つか分からない${v.yo}。`}`;
+      }
+      innerDelusion = "自分の見えていた石の組み方を誰かが理解してくれたのかもしれない";
+      valence = 0.18;
+    } else if (nearOop > 0 || activeOop > 0) {
+      if (v.group === "child") {
+        reply = `あっちの古い石組み、すごくきれいに光ってる${v.nda}！ でもどうやって積んだのか、大人たちも「わからない」って言ってた${v.yo}。`;
+      } else if (v.group === "elder") {
+        reply = isMale
+          ? `昔からあるあの精巧な石組みじゃな。${nearOop > 0 ? "すぐそこにもあるが、" : ""}今の連中が真似して直そうとすると、かえって隙間を傷めてしまうのじゃ。`
+          : `街のどこかに、やけに精密に組まれた石造りがあるのさ。あたしたちには仕組みが分からなくて、手を入れるほど崩れちまうんだよ。`;
+      } else {
+        reply = `街に${activeOop || nearOop}基ほど、どうやって組んだか見当もつかない精巧な石組みがある${v.nda}。真似して補修しようとしても、かえってガタついてしまう${v.neV}。`;
+      }
+      innerDelusion = "失われた古い石組みの話を誰かが掘り起こしている気がした";
+      valence = 0.04;
+    } else if (nearLost > 0 || lostOop > 0) {
+      if (v.group === "child") {
+        reply = "昔すごいきれいな石組みがあったらしいけど、みんな直し方がわからなくてボロボロになっちゃったんだって。";
+      } else if (v.group === "elder") {
+        reply = isMale
+          ? `かつて${lostOop || nearLost}基ばかり、常人では思いつかぬ石組みがあったがのう。作り手がいなくなってから誰も保てず、今はただの古い跡じゃよ。`
+          : `昔は不思議なほど丈夫な細工が${lostOop || nearLost}基もあったらしいけどね、今じゃもう誰も作り方を知らないのさ。`;
+      } else {
+        reply = `昔この街に${lostOop || nearLost}基ほど変わった工夫の石組みがあったらしいけど、今は誰も直し方を知らなくて失われちまった${v.yo}。`;
+      }
+      innerDelusion = "失われた古い石組みの話を誰かが掘り起こしている気がした";
+      valence = 0.04;
+    } else {
+      reply = `${v.pronoun}の周りには、まだ特別な細工の石組みは見当たらない${v.neV}。いつもの石積みばかり${v.d}。`;
+      innerDelusion = "誰かが珍しい細工の話をしている気がした";
+      valence = 0.02;
+    }
+    arousal = 0.34;
+    scentDelta = 0.05;
+  } else if (askBridge) {
     const closed = p.closed_bridges || 0;
     const fell = p.bridges_collapsed_total || 0;
     const heardSnap = Array.isArray(p.recent_sensations) && p.recent_sensations.some((s) => s.includes("石橋が川へ崩れ落ちる"));
@@ -1069,16 +1181,22 @@ async function generateResidentChatWithGemini(req, env) {
     "話しかけてくる相手は、姿は見えず風の隙間からふいに聞こえてくる奇妙な声（観測者）として知覚しています。",
     "",
     "【厳守ルール（人格創発・事後作話・年齢/性別/社会関係/天候の自然な語り分け）】",
-    "1. 専門理論用語・システム用語（川底、L0〜L3、SRP、WASM、シミュレーション、パラメータ、エージェント、NPC、AI等）は絶対に使わない。",
+    "1. 専門理論用語・システム用語（川底、L0〜L3、SRP、WASM、シミュレーション、パラメータ、エージェント、NPC、AI、IQ、知能指数、ギフテッド、6シグマ、偏差値等）は絶対に使わない。",
     "2. 親切なAIアシスタント口調・迎合・優等生的なまとめ（「お手伝いします」「素晴らしいですね」等）を厳禁とする。",
     "3. 性別（sex_label）・年齢（age_years）・年代区分（age_group_label）・口調指針（speech_style_hint）を必ず反映し、生身の人間らしい自然な口語で演じ分ける。",
-    "4. 天候（weather_label）・近くの森（near_forest）・食事や満腹感（food_and_meal）・自分の役割（role_label）・縁のある相手（bond_partner_id / bond_kind_label / bond_partner_age / bond_partner_alive）が話題や状況に関わる場合は自然に織り込む。",
-    "5. 体調が不調・疲労なら、相手の優しい言葉さえ少し疑ったりそっけなく曲解してよい。",
+    "4. 天候（weather_label）・近くの森（near_forest）・食事や満腹感（food_and_meal）・健康や流行り病（health_and_epidemic）・不思議な石組みや技の伝承（craft_and_relics）・自分の役割（role_label）・縁のある相手（bond_partner_id / bond_kind_label / bond_partner_age / bond_partner_alive）が話題や状況に関わる場合は自然に織り込む。",
+    "5. 体調が不調・疲労・発熱なら、相手の優しい言葉さえ少し疑ったりそっけなく曲解してよい。",
     "6. in_catastrophe が true のときは崩壊・逃走の切迫感を最優先し、相手の言葉で落ち着かない。",
     "7. time_gap_years >= 2 なら経過した年月と自分の年齢・成長や老い・周囲の街並みの変化に必ず触れる。",
     "8. just_inherited が true なら、先代から聞いた『風の声』の噂を受け継いだ子孫として反応する。",
     "9. replyは55〜145文字の自然な日本語の台詞、inner_delusionは45文字以内の胸の内の勝手な思い込み、scent_deltaとfear_deltaは-0.18〜0.18の範囲で返す。"
   ].join("\n");
+
+  const craftDisposition = p.mind_tier >= 2
+    ? "石の力の逃がし方や構造の仕組みが直感的に見える稀な職人気質だが、周囲に説明しても理解・再現してもらえないもどかしさを抱えている"
+    : p.mind_tier === 1
+    ? "手先と観察眼が少し冴えていて、古い細工の跡を気にかけて守ろうとする"
+    : "普通の感覚で暮らしており、昔作られた精巧な石組みは仕組みが分からず、無理に直すと傷めてしまう";
 
   const userPayload = {
     current_world_and_body: {
@@ -1096,6 +1214,19 @@ async function generateResidentChatWithGemini(req, env) {
         last_meal_label: p.last_meal_label,
         granary_count: p.granary_count,
         hungry_citizens: p.hungry_citizens
+      },
+      health_and_epidemic: {
+        health_label: p.health_label,
+        near_sick: p.near_sick,
+        infected_count: p.infected_count,
+        epidemic_waves_total: p.epidemic_waves_total
+      },
+      craft_and_relics: {
+        perspective: craftDisposition,
+        near_intact_masterworks: p.near_ooparts,
+        near_lost_masterworks: p.near_lost_ooparts,
+        city_intact_masterworks: p.active_ooparts,
+        city_lost_masterworks: p.ooparts_lost_total
       },
       social_bond: p.bond_partner_id
         ? {
@@ -1216,12 +1347,12 @@ export default {
       return Response.json({
         status: "ok",
         service: "strata-city",
-        version: "2.3.0",
+        version: "2.5.0",
         default_model: resolveGeminiModel(env, null),
         asset_ref: env.ASSET_GIT_REF || "main",
         llm_configured: Boolean(env.GEMINI_API_KEY),
         cloud_worlds: Boolean(env.WORLDS_KV),
-        features: ["shadow_map", "somatic_homeostasis", "cloud_gallery_moderation", "arch_bridges_and_floods", "organic_food_granaries"]
+        features: ["shadow_map", "somatic_homeostasis", "cloud_gallery_moderation", "arch_bridges_and_floods", "organic_food_granaries", "epidemic_immunity", "visionary_ooparts"]
       });
     }
 

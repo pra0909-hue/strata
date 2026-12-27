@@ -29,7 +29,7 @@ export function weatherEmoji(kind) {
 }
 
 export function describeRole(roleTag) {
-  return ['路地歩み', '石工', '渡河人', '廃墟守', '炉端守'][Math.floor(roleTag || 0)] || '路地歩み';
+  return ['路地歩み', '石工', '渡河人', '廃墟守', '炉端守', '異才の匠'][Math.floor(roleTag || 0)] || '路地歩み';
 }
 
 export function describeBondKind(bondKind) {
@@ -90,7 +90,16 @@ export function describePlace(f) {
   return '踏み固められた自然街路の途中';
 }
 
-export function describeSomatic(gutTone, energy) {
+export function describeHealth(healthState) {
+  return ['健やか', '悪寒がして少しだるい', '高熱と咳でつらい', '病み上がりでまだ本調子ではない'][Math.floor(healthState || 0)] || '健やか';
+}
+
+export function describeSomatic(gutTone, energy, healthState = 0, stressCause = 0, satiety = 0.7) {
+  const hs = Math.floor(healthState || 0);
+  if (hs === 2) return '高熱と咳で息が荒く、立っているだけでもつらい';
+  if (hs === 1) return '悪寒がして体が重く、熱が出かけている気がする';
+  if (hs === 3) return '熱は引いたばかりだが病み上がりでまだ本調子ではない';
+  if ((satiety ?? 0.7) < 0.30 || Math.floor(stressCause || 0) === 2) return '腹が減って力が入らず、食べ物のことばかり気になる';
   if (energy < 0.30) return '空腹と疲労で足元がふらつき、余裕がない';
   if (gutTone < -0.60) return '胸の奥がざわつき、周囲の物音に神経が尖っている';
   if (gutTone < -0.35) return '腹の底に疲れが澱んで、少し気むずかしい気分';
@@ -100,7 +109,12 @@ export function describeSomatic(gutTone, energy) {
   return '良くも悪くも平常で、淡々と過ごしている';
 }
 
-export function describeMoodTag(gutTone, energy) {
+export function describeMoodTag(gutTone, energy, healthState = 0, satiety = 0.7) {
+  const hs = Math.floor(healthState || 0);
+  if (hs === 2) return { label: '発熱', cls: 'bad' };
+  if (hs === 1) return { label: '悪寒', cls: 'warn' };
+  if (hs === 3) return { label: '病み上がり', cls: 'warn' };
+  if ((satiety ?? 0.7) < 0.30) return { label: '空腹', cls: 'warn' };
   if (energy < 0.30) return { label: '疲労', cls: 'warn' };
   if (gutTone < -0.58) return { label: '緊迫', cls: 'bad' };
   if (gutTone < -0.25) return { label: '不機嫌', cls: 'warn' };
@@ -133,6 +147,11 @@ export function decodeRecentSensations(mask) {
   const out = [];
   if (m & (1 << 6)) out.push('激しい崩壊の揺れと煙から逃れた');
   if (m & (1 << 14)) out.push('増水や揺れで石橋が川へ崩れ落ちる轟音を聞いた');
+  if (m & (1 << 17)) out.push('急な高熱と咳に襲われて寝込みかけた');
+  if (m & (1 << 18)) out.push('長引いた熱がようやく引き始めた');
+  if (m & (1 << 19)) out.push('近所で熱にうなされる住民を見かけた');
+  if (m & (1 << 20)) out.push('誰も思いつかない精巧な石組みの工夫を形にした');
+  if (m & (1 << 21)) out.push('昔の不思議な石組みを直そうとしたが仕組みが分からず傷めてしまった');
   if (m & (1 << 16)) out.push('食べ物が乏しく空腹をこらえていた');
   if (m & (1 << 15)) out.push('採れたての食事で腹を満たした');
   if (m & (1 << 8)) out.push('さっきまで気にしていた気配がふっと頭から抜けて立ち止まった');

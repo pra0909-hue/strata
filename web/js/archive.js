@@ -1,4 +1,4 @@
-import { escHtml, describeDialect, getFocusSex, describeSex, describeRole } from "./describe.js?v=230";
+import { escHtml, describeDialect, getFocusSex, describeSex, describeRole } from "./describe.js?v=250";
 
 export class StrataArchiveTracker {
   constructor() {
@@ -53,7 +53,7 @@ export class StrataArchiveTracker {
   }
 
   recordLineageHop(f, t, prevDelusion) {
-    const causeWord = ['', '老衰', '飢え', '大崩落'][Math.floor(f[41])] || '寿命';
+    const causeWord = ['', '老衰', '飢え', '大崩落', '疫病'][Math.floor(f[41])] || '寿命';
     if (this.lineageTree.length > 0) {
       const prev = this.lineageTree[this.lineageTree.length - 1];
       prev.current = false;

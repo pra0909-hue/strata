@@ -357,7 +357,7 @@ mod tests {
         let bonded = orig.telemetry_packed[37] as usize;
         assert!(bonded > 0, "Expected social bonds to form within 5 years, got {bonded}");
         assert!(orig.drama_count <= crate::world::MAX_DRAMA_MARKERS);
-        assert!(orig.focus_packed[63] >= 0.0 && orig.focus_packed[63] <= 4.0);
+        assert!(orig.focus_packed[63] >= 0.0 && orig.focus_packed[63] <= 5.0);
 
         let snap = orig.save_snapshot();
         let mut restored = StrataWorld::load_snapshot(&snap).expect("v3 snapshot load must succeed");
@@ -490,7 +490,17 @@ mod tests {
         w.fast_forward_years(8);
 
         assert!(w.food_total_supply > 50.0, "Expected organic food supply > 50, got {}", w.food_total_supply);
-        assert!(w.granary_count > 0, "Expected emergent granaries > 0, got {}", w.granary_count);
+        assert!(
+            (1..=40).contains(&w.granary_count),
+            "Expected rare emergent granaries in 1..=40 on 64x64, got {}",
+            w.granary_count
+        );
+        assert!(
+            w.famine_years_total <= w.year,
+            "famine_years_total ({}) must not exceed calendar years ({})",
+            w.famine_years_total,
+            w.year
+        );
         let meal_kinds: std::collections::HashSet<u8> = w
             .agents
             .iter()
@@ -504,8 +514,8 @@ mod tests {
         );
         let mean_sat: f64 = w.agents.iter().map(|a| a.satiety as f64).sum::<f64>() / (w.agents.len() as f64);
         assert!(
-            (0.30..=0.95).contains(&mean_sat),
-            "Expected balanced mean satiety in [0.30, 0.95], got {mean_sat:.3}"
+            (0.45..=0.98).contains(&mean_sat),
+            "Expected balanced mean satiety in [0.45, 0.98], got {mean_sat:.3}"
         );
         assert!(w.matter_error < 1e-8, "Organic food must not perturb mineral matter error: {}", w.matter_error);
         assert!((w.telemetry_packed[40] - w.food_total_supply as f64).abs() < 1e-4);
@@ -530,9 +540,9 @@ mod tests {
             "Expected seasonal cycle autumn_food ({autumn_food:.1}) > winter_food ({winter_food:.1})"
         );
 
-        // v5 snapshot round-trip & bit-exact continuation
+        // v6 snapshot round-trip & bit-exact continuation
         let snap = w.save_snapshot();
-        let mut restored = StrataWorld::load_snapshot(&snap).expect("v5 snapshot load must succeed");
+        let mut restored = StrataWorld::load_snapshot(&snap).expect("v6 snapshot load must succeed");
         assert_eq!(restored.granary_count, w.granary_count);
         assert_eq!(restored.famine_years_total, w.famine_years_total);
         assert_eq!(restored.food_total_supply.to_bits(), w.food_total_supply.to_bits());
@@ -540,11 +550,152 @@ mod tests {
             assert_eq!(a.satiety.to_bits(), b.satiety.to_bits());
             assert_eq!(a.last_meal_kind, b.last_meal_kind);
             assert_eq!(a.hunger_ticks, b.hunger_ticks);
+            assert_eq!(a.dna.immunity_base.to_bits(), b.dna.immunity_base.to_bits());
+            assert_eq!(a.dna.cog_potential.to_bits(), b.dna.cog_potential.to_bits());
         }
         w.step_n(60);
         restored.step_n(60);
         assert_eq!(restored.food_total_supply.to_bits(), w.food_total_supply.to_bits());
         assert_eq!(restored.granary_count, w.granary_count);
+        assert_eq!(restored.srp.state_matrix, w.srp.state_matrix);
+        assert!(restored.matter_error < 1e-8);
+    }
+
+    #[test]
+    fn test_epidemic_contagion_nutrition_link_weak_immunity_and_extinction_guard() {
+        let mut w = StrataWorld::new(5150, 64);
+        assert_eq!(w.infected_count, 0);
+        w.fast_forward_years(6);
+        assert_eq!(w.infected_count, 0, "Expected calm baseline before epidemic spark");
+
+        // Spark a controlled outbreak in a dense cluster (half well-fed, half hungry)
+        let cx = w.n / 2;
+        let cy = w.n / 2;
+        w.active_strain_id = w.active_strain_id.wrapping_add(1).max(1);
+        for (idx, ag) in w.agents.iter_mut().take(48).enumerate() {
+            ag.x = cx + (idx % 3);
+            ag.y = cy + ((idx / 3) % 3);
+            ag.target_x = ag.x;
+            ag.target_y = ag.y;
+            ag.fx = ag.x as f32;
+            ag.fy = ag.y as f32;
+            ag.acquired_immunity = 0.0;
+            ag.satiety = if idx < 24 { 0.20 } else { 0.88 };
+            if idx < 4 {
+                ag.health_state = 1;
+                ag.disease_ticks = 0;
+            } else {
+                ag.health_state = 0;
+            }
+        }
+
+        let mut peak_infected = 0u32;
+        for _ in 0..8 {
+            w.step_n(5);
+            peak_infected = peak_infected.max(w.infected_count);
+        }
+        let recovered_imm = w.agents.iter().filter(|a| a.acquired_immunity > 0.2).count();
+        assert!(
+            peak_infected > 4 || recovered_imm > 0,
+            "Expected epidemic spread or recovery immunity: peak={peak_infected}, recovered={recovered_imm}"
+        );
+        assert!(
+            w.agents.len() >= w.min_pop,
+            "Extinction guard violated: len={} < min_pop={}",
+            w.agents.len(),
+            w.min_pop
+        );
+        assert!(w.matter_error < 1e-8);
+        assert_eq!(w.telemetry_packed[44] as u32, w.infected_count);
+        assert_eq!(w.telemetry_packed[45] as u32, w.epidemic_waves_total);
+        assert_eq!(w.telemetry_packed[46] as u32, w.plague_deaths_total);
+
+        // v6 snapshot bit-exact continuation during active epidemic
+        let snap = w.save_snapshot();
+        let mut restored = StrataWorld::load_snapshot(&snap).expect("v6 epidemic snapshot load failed");
+        assert_eq!(restored.active_strain_id, w.active_strain_id);
+        assert_eq!(restored.infected_count, w.infected_count);
+        w.step_n(40);
+        restored.step_n(40);
+        assert_eq!(restored.infected_count, w.infected_count);
+        assert_eq!(restored.plague_deaths_total, w.plague_deaths_total);
+        assert_eq!(restored.epidemic_waves_total, w.epidemic_waves_total);
+        assert_eq!(restored.srp.state_matrix, w.srp.state_matrix);
+        assert!(restored.matter_error < 1e-8);
+    }
+
+    #[test]
+    fn test_cognitive_distribution_mu95_gifted_ooparts_and_maintenance_dilemma() {
+        let mut w = StrataWorld::new(4201, 128);
+        w.fast_forward_years(15);
+
+        let (mean_cog, std_cog, live_gifted, _born_total) = w.cognitive_stats_for_test();
+        assert!(
+            (90.0..=100.0).contains(&mean_cog),
+            "Expected latent cognition mean near 95 (90..=100), got {mean_cog:.2}"
+        );
+        assert!(
+            (8.0..=18.0).contains(&std_cog),
+            "Expected realistic cognitive spread (8..=18), got {std_cog:.2}"
+        );
+        assert!(
+            live_gifted <= ((w.agents.len() / 100).max(2) as u32),
+            "Expected ultra-rare gifted fraction, got {live_gifted} out of {}",
+            w.agents.len()
+        );
+
+        // Deterministic OOPArts lifecycle: spawn a visionary on an existing building
+        let target_idx = (0..w.cells)
+            .find(|&i| w.struct_alive[i] == 1 && w.struct_topo[i] != 1)
+            .expect("Expected at least one alive land structure");
+        let tx = target_idx % w.n;
+        let ty = target_idx / w.n;
+        let vis_id = w.spawn_gifted_for_test(tx, ty);
+        w.step_n(35);
+        let oop_idx = (0..w.cells)
+            .find(|&i| w.struct_craft[i] >= 0.25 && (w.struct_oopart_kind[i] & 0x7F) != 0 && (w.struct_oopart_kind[i] & 0x80) == 0)
+            .expect("Expected visionary to craft at least one intact OOPArt");
+        assert!(
+            w.ooparts_created_total >= 1 && w.active_ooparts >= 1,
+            "Expected visionary to craft an OOPArt: created={}, active={}, craft={:.2}",
+            w.ooparts_created_total,
+            w.active_ooparts,
+            w.struct_craft[oop_idx]
+        );
+        assert_eq!(w.active_ooparts + w.ooparts_lost_total, w.ooparts_created_total);
+        assert_eq!(w.telemetry_packed[47] as u32, w.active_ooparts);
+        assert_eq!(w.telemetry_packed[48] as u32, w.ooparts_created_total);
+
+        // Remove visionary & any high-cog caretakers nearby (post-mortem maintenance dilemma)
+        for _ in 0..4 {
+            for ag in &mut w.agents {
+                if ag.id == vis_id || ag.effective_cognition() >= 120.0 {
+                    ag.dna.cog_potential = 95.0;
+                    ag.cog_dev = 0.0;
+                    ag.role_tag = 0;
+                }
+            }
+            w.step_n(85);
+        }
+        assert!(
+            w.struct_craft[oop_idx] < 0.25 && w.ooparts_lost_total >= 1,
+            "Expected untended OOPArt to degrade into lost relic under average population: craft={:.3}, lost={}",
+            w.struct_craft[oop_idx],
+            w.ooparts_lost_total
+        );
+        assert_eq!(w.active_ooparts + w.ooparts_lost_total, w.ooparts_created_total);
+        assert_eq!(w.telemetry_packed[49] as u32, w.ooparts_lost_total);
+        assert!(w.matter_error < 1e-8);
+
+        // v6 snapshot bit-exact continuation
+        let snap = w.save_snapshot();
+        let mut restored = StrataWorld::load_snapshot(&snap).expect("v6 OOPArt snapshot load failed");
+        assert_eq!(restored.ooparts_created_total, w.ooparts_created_total);
+        assert_eq!(restored.ooparts_lost_total, w.ooparts_lost_total);
+        assert_eq!(restored.struct_craft[oop_idx].to_bits(), w.struct_craft[oop_idx].to_bits());
+        w.step_n(30);
+        restored.step_n(30);
+        assert_eq!(restored.ooparts_lost_total, w.ooparts_lost_total);
         assert_eq!(restored.srp.state_matrix, w.srp.state_matrix);
         assert!(restored.matter_error < 1e-8);
     }

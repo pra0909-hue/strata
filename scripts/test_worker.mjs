@@ -65,12 +65,12 @@ function makeReq(path, { method = "GET", headers = {}, body = null } = {}) {
 const VALID_SNAP_B64 = Buffer.from("STRATA01\x03\x00\x00\x00\x00\x00\x00\x00mockpayload", "binary").toString("base64");
 
 async function run() {
-  // 1. Health check v2.3.0
+  // 1. Health check v2.5.0
   {
     const res = await worker.fetch(makeReq("/api/health"), env, ctx);
     assert.equal(res.status, 200);
     const json = await res.json();
-    assert.equal(json.version, "2.3.0");
+    assert.equal(json.version, "2.5.0");
     assert.equal(json.cloud_worlds, true);
     assert.ok(Array.isArray(json.features));
     assert.ok(json.features.includes("shadow_map"));
@@ -78,6 +78,8 @@ async function run() {
     assert.ok(json.features.includes("cloud_gallery_moderation"));
     assert.ok(json.features.includes("arch_bridges_and_floods"));
     assert.ok(json.features.includes("organic_food_granaries"));
+    assert.ok(json.features.includes("epidemic_immunity"));
+    assert.ok(json.features.includes("visionary_ooparts"));
   }
 
   // 2. Publish 2 worlds (different titles & weather)
@@ -373,7 +375,156 @@ async function run() {
     assert.ok(cbj.reply.includes("4本"), `Expected 4本 in bridge reply: ${cbj.reply}`);
   }
 
-  console.log("Worker v2.3.0 contract tests PASSED (10/10 groups)");
+  // 11. Epidemic wave chronicle & illness/fever chat
+  {
+    const cRes = await worker.fetch(makeReq("/api/chronicle", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.60" },
+      body: {
+        seed: 4201,
+        year: 24,
+        season: 2,
+        reason: "era",
+        population: 2048,
+        structures: 4000,
+        bonds: 4900,
+        river_bridges: 34,
+        closed_bridges: 5,
+        bridges_collapsed_total: 1,
+        courtyards: 1200,
+        express_corridors: 180,
+        megastructures: 220,
+        weather_label: "雨",
+        forest_tiles: 480,
+        food_supply: 620.0,
+        granary_count: 32,
+        hungry_citizens: 140,
+        famine_years_total: 2,
+        infected_count: 42,
+        epidemic_waves_total: 2,
+        plague_deaths_total: 180
+      }
+    }), env, ctx);
+    assert.equal(cRes.status, 200);
+    const cj = await cRes.json();
+    assert.ok(cj.excavation_note.includes("流行り病") || cj.excavation_note.includes("耐性"), `Unexpected epidemic note: ${cj.excavation_note}`);
+    assert.ok(!cj.excavation_note.includes("WASM") && !cj.excavation_note.includes("IQ"));
+
+    const chIll = await worker.fetch(makeReq("/api/chat", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.61" },
+      body: {
+        user_message: "街で流行り病や体調を崩してる人はいる？",
+        perception: {
+          citizen_id: 301,
+          age_years: 64,
+          sex: "male",
+          year: 24,
+          season_label: "濃霧の夏",
+          weather_label: "雨",
+          place_desc: "川岸の踏み分け道",
+          health_state: 2,
+          health_label: "高熱と咳でつらい",
+          near_sick: 3,
+          infected_count: 58,
+          epidemic_waves_total: 2
+        }
+      }
+    }), env, ctx);
+    assert.equal(chIll.status, 200);
+    const cij = await chIll.json();
+    assert.ok(cij.reply.includes("高熱") || cij.reply.includes("熱") || cij.reply.includes("58人"), `Unexpected illness reply: ${cij.reply}`);
+    assert.ok(!cij.reply.includes("IQ") && !cij.reply.includes("ギフテッド"));
+  }
+
+  // 12. Visionary OOPArts chronicle, visionary vs ordinary chat, and zero-IQ sanitization
+  {
+    const cRes = await worker.fetch(makeReq("/api/chronicle", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.62" },
+      body: {
+        seed: 4201,
+        year: 60,
+        season: 3,
+        reason: "era",
+        population: 2048,
+        structures: 4200,
+        bonds: 5100,
+        river_bridges: 34,
+        closed_bridges: 5,
+        bridges_collapsed_total: 3,
+        courtyards: 1300,
+        express_corridors: 200,
+        megastructures: 260,
+        weather_label: "快晴",
+        forest_tiles: 450,
+        food_supply: 880.0,
+        granary_count: 35,
+        hungry_citizens: 110,
+        famine_years_total: 3,
+        active_ooparts: 4,
+        ooparts_created_total: 22,
+        ooparts_lost_total: 18,
+        rumor_echo_hint: "IQ170のギフテッドが知能指数と6シグマで偏差値の高い塔を建てた"
+      }
+    }), env, ctx);
+    assert.equal(cRes.status, 200);
+    const cj = await cRes.json();
+    assert.ok(cj.excavation_note.includes("精巧") || cj.excavation_note.includes("遺構") || cj.excavation_note.includes("技法"), `Unexpected OOPArt note: ${cj.excavation_note}`);
+    const combined = `${cj.era_title} ${cj.excavation_note} ${cj.mythic_rumor}`;
+    for (const bad of ["IQ", "知能指数", "ギフテッド", "6シグマ", "偏差値"]) {
+      assert.ok(!combined.includes(bad), `Forbidden term ${bad} leaked in chronicle: ${combined}`);
+    }
+
+    const chVis = await worker.fetch(makeReq("/api/chat", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.63" },
+      body: {
+        user_message: "街に昔の不思議な石組みや変わった工夫はある？",
+        perception: {
+          citizen_id: 401,
+          age_years: 32,
+          sex: "female",
+          year: 60,
+          mind_tier: 2,
+          active_ooparts: 3,
+          ooparts_lost_total: 12
+        }
+      }
+    }), env, ctx);
+    assert.equal(chVis.status, 200);
+    const cvj = await chVis.json();
+    assert.ok(cvj.reply.includes("逃がす") || cvj.reply.includes("伝わらない") || cvj.reply.includes("石組み"), `Unexpected visionary reply: ${cvj.reply}`);
+    for (const bad of ["IQ", "知能指数", "ギフテッド", "6シグマ", "偏差値"]) {
+      assert.ok(!cvj.reply.includes(bad), `Forbidden term ${bad} leaked in visionary reply: ${cvj.reply}`);
+    }
+
+    const chOrd = await worker.fetch(makeReq("/api/chat", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.64" },
+      body: {
+        user_message: "街に昔の不思議な石組みや変わった工夫はある？",
+        perception: {
+          citizen_id: 402,
+          age_years: 40,
+          sex: "male",
+          year: 60,
+          mind_tier: 0,
+          near_ooparts: 1,
+          active_ooparts: 3,
+          ooparts_lost_total: 12
+        }
+      }
+    }), env, ctx);
+    assert.equal(chOrd.status, 200);
+    const coj = await chOrd.json();
+    assert.ok(coj.reply.includes("精巧") || coj.reply.includes("見当もつかない") || coj.reply.includes("ガタついて"), `Unexpected ordinary OOPArt reply: ${coj.reply}`);
+    for (const bad of ["IQ", "知能指数", "ギフテッド", "6シグマ", "偏差値"]) {
+      assert.ok(!coj.reply.includes(bad), `Forbidden term ${bad} leaked in ordinary reply: ${coj.reply}`);
+    }
+  }
+
+  console.log("Worker v2.5.0 contract tests PASSED (12/12 groups)");
 }
 
 run().catch((err) => {

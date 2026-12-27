@@ -1,4 +1,4 @@
-import { escHtml, describeWeather } from "./describe.js?v=230";
+import { escHtml, describeWeather } from "./describe.js?v=250";
 
 function isHostedWorkerEnv() {
   const b64 = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '__STRATA') : '__STRATA';
@@ -44,7 +44,13 @@ export class ArchaeologicalChronicleL3 {
       food_supply: Number((t[40] || 0).toFixed(1)),
       granary_count: Math.floor(t[41] || 0),
       hungry_citizens: Math.floor(t[42] || 0),
-      famine_years_total: Math.floor(t[43] || 0)
+      famine_years_total: Math.floor(t[43] || 0),
+      infected_count: Math.floor(t[44] || 0),
+      epidemic_waves_total: Math.floor(t[45] || 0),
+      plague_deaths_total: Math.floor(t[46] || 0),
+      active_ooparts: Math.floor(t[47] || 0),
+      ooparts_created_total: Math.floor(t[48] || 0),
+      ooparts_lost_total: Math.floor(t[49] || 0)
     };
   }
 
@@ -109,8 +115,14 @@ export class ArchaeologicalChronicleL3 {
     }
     if ((d.famine_years_total || 0) > 0) {
       note += ` 過去の飢饉（累計${d.famine_years_total}年）を経た層には、冬の欠乏に備えて中庭の畑と石倉（現在${d.granary_count || 0}か所）へ穀物を蓄えた痕跡が残る。`;
-    } else if ((d.granary_count || 0) >= 8) {
-      note += ` 街の随所に${d.granary_count}か所の石倉が自然発生し、中庭の収穫や川魚・森の木の実を冬越し用に蓄えていた。`;
+    } else if ((d.granary_count || 0) >= 3) {
+      note += ` 街の要所に${d.granary_count}か所の石倉が自然発生し、中庭の収穫や川魚・森の木の実を冬越し用に蓄えていた。`;
+    }
+    if ((d.epidemic_waves_total || 0) > 0 || (d.plague_deaths_total || 0) >= 15) {
+      note += ` 密集した湿潤層には流行り病の波（累計${d.epidemic_waves_total || 1}波）が通過した痕跡が残り、回復した住民はわずかに耐性を得たが世代や季節を越えて再燃を繰り返した。`;
+    }
+    if ((d.ooparts_created_total || 0) > 0 || (d.active_ooparts || 0) > 0 || (d.ooparts_lost_total || 0) > 0) {
+      note += ` 地層からは周囲の建築水準を遥かに超える精巧な石組み・傑作遺構（現存${d.active_ooparts || 0}基／散逸${d.ooparts_lost_total || 0}基）が掘り出されたが、後世の住民はその構造を再現・補修できず、やがて風化とともに失われた技法として記録される。`;
     }
     if (d.rumor_peak_carriers >= 6 || d.rumor_gen_span >= 1) {
       note += ` 中庭の焚き火づてに最大${d.rumor_peak_carriers}名へ広がった噂の残響が、石積みの向きに微かな痕跡として残る。`;

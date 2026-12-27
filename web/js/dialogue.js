@@ -11,11 +11,12 @@ import {
   describeAgeCohort,
   describePlace,
   describeSomatic,
+  describeHealth,
   describeTemperament,
   describeMealKind,
   describeSatiety,
   decodeRecentSensations
-} from "./describe.js?v=230";
+} from "./describe.js?v=250";
 
 function isHostedWorkerEnv() {
   const b64 = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '__STRATA') : '__STRATA';
@@ -132,7 +133,7 @@ export class ResidentDialogueUZU {
     const evMask = Math.floor(f[47] || 0);
 
     if (this.currentCitizenId !== 0 && id !== this.currentCitizenId && hops > this.currentHops) {
-      const causeWord = ['', '老衰', '飢え', '大崩落'][Math.floor(f[41])] || '寿命';
+      const causeWord = ['', '老衰', '飢え', '大崩落', '疫病'][Math.floor(f[41])] || '寿命';
       const sex = getFocusSex(f);
       this.currentCitizenId = id;
       this.currentHops = hops;
@@ -177,7 +178,7 @@ export class ResidentDialogueUZU {
 
     let ancestorLegacy = '';
     if (f[4] > 0.5 && f[42] > 0.5) {
-      const causeWord = ['', '老衰', '飢え', '大崩落'][Math.floor(f[41])] || '寿命';
+      const causeWord = ['', '老衰', '飢え', '大崩落', '疫病'][Math.floor(f[41])] || '寿命';
       ancestorLegacy = `先代（${Math.floor(f[42])}歳で${causeWord}により他界、生前に${Math.floor(f[43])}回石を積んだ）から風の声の噂を聞いた`;
     }
 
@@ -187,6 +188,9 @@ export class ResidentDialogueUZU {
     const ageGroup = ageNum < 15 ? 'child' : ageNum < 30 ? 'youth' : ageNum < 55 ? 'adult' : 'elder';
     const partnerAge = f.length > 60 ? Math.floor(f[60]) : -1;
     const partnerSexRaw = f.length > 61 ? Math.floor(f[61]) : -1;
+    const satietyVal = f.length > 67 ? f[67] : 0.65;
+    const stressCause = f.length > 70 ? Math.floor(f[70]) : 0;
+    const healthState = f.length > 71 ? Math.floor(f[71]) : 0;
 
     return {
       citizen_id: Math.floor(f[1]),
@@ -219,7 +223,7 @@ export class ResidentDialogueUZU {
       crowd_pref: Number(f[13].toFixed(2)),
       gut_tone: Number(f[10].toFixed(2)),
       energy: Number(f[9].toFixed(2)),
-      somatic_state: describeSomatic(f[10], f[9]),
+      somatic_state: describeSomatic(f[10], f[9], healthState, stressCause, satietyVal),
       temperament_hint: describeTemperament(f[12], f[13], [f[16], f[17], f[18]]),
       recent_sensations: decodeRecentSensations(f[47]),
       time_gap_years: Number(timeGapYears.toFixed(2)),
@@ -243,13 +247,24 @@ export class ResidentDialogueUZU {
       bond_partner_age: partnerAge,
       bond_partner_sex_label: partnerSexRaw === 1 ? '男性' : partnerSexRaw === 0 ? '女性' : '',
       bond_partner_alive: partnerAge >= 0,
-      satiety: Number((f.length > 67 ? f[67] : 0.65).toFixed(2)),
-      satiety_label: describeSatiety(f.length > 67 ? f[67] : 0.65),
+      satiety: Number(satietyVal.toFixed(2)),
+      satiety_label: describeSatiety(satietyVal),
       last_meal_kind: f.length > 68 ? Math.floor(f[68]) : 0,
       last_meal_label: describeMealKind(f.length > 68 ? f[68] : 0),
       near_food: Number((f.length > 69 ? f[69] : 0).toFixed(2)),
       granary_count: Math.floor(t[41] || 0),
-      hungry_citizens: Math.floor(t[42] || 0)
+      hungry_citizens: Math.floor(t[42] || 0),
+      stress_cause: stressCause,
+      health_state: healthState,
+      health_label: describeHealth(healthState),
+      near_sick: f.length > 72 ? Math.floor(f[72]) : 0,
+      infected_count: Math.floor(t[44] || 0),
+      epidemic_waves_total: Math.floor(t[45] || 0),
+      mind_tier: f.length > 73 ? Math.floor(f[73]) : 0,
+      near_ooparts: f.length > 74 ? Math.floor(f[74]) : 0,
+      near_lost_ooparts: f.length > 75 ? Math.floor(f[75]) : 0,
+      active_ooparts: Math.floor(t[47] || 0),
+      ooparts_lost_total: Math.floor(t[49] || 0)
     };
   }
 
@@ -311,6 +326,8 @@ export class ResidentDialogueUZU {
     }
 
     const msg = userMessage || '';
+    const askIllness = /病|熱|咳|風邪|疫|流行り|感染|うつる|悪寒/.test(msg);
+    const askCraft = /不思議|技|工夫|精巧|傑作|失われ|直せ|直ら|仕組み|匠|変わった.*石|昔の.*石/.test(msg);
     const askFood = /食べ|飯|めし|ご飯|ごはん|食事|腹|おなか|お腹|空腹|飢|魚|木の実|畑|収穫|倉|食料/.test(msg);
     const askBond = /友達|仲間|家族|隣人|一緒|知り合い|相棒|子ども|子供|親子|親しい|両親|わが子|誰と|人間関係|縁|仲良し|仲が|仲良/.test(msg);
     const askBridge = /橋|渡河|対岸|洪水|増水|落橋|決壊|川/.test(msg);
@@ -324,6 +341,72 @@ export class ResidentDialogueUZU {
         : `かつての${p.bond_kind_label}だった#${p.bond_partner_id}`)
       : '';
     const forestBit = p.near_forest >= 2 ? `すぐ脇に${p.near_forest}区画ほど雑木林が揺れてる${v.yo}。` : p.near_forest === 1 ? `近くに木立がある${v.neV}。` : '';
+
+    if (askIllness) {
+      const hs = Math.floor(p.health_state || 0);
+      const inf = Math.floor(p.infected_count || 0);
+      const nearSick = Math.floor(p.near_sick || 0);
+      const waves = Math.floor(p.epidemic_waves_total || 0);
+      const healthBit = hs === 2
+        ? '今は高熱と咳がつらくて、まともに石も積めない'
+        : hs === 1
+        ? '少し悪寒がして体が重だるい'
+        : hs === 3
+        ? '熱はやっと引いたけど、まだ病み上がりで本調子じゃない'
+        : '今のところ自分の体は健やか';
+      const cityBit = inf >= 12
+        ? `街全体でも${inf}人ほど熱を出してて、${nearSick > 0 ? `すぐそばにも${nearSick}人くらい具合が悪そうな人がいる` : '湿った路地や人混みは避けてる'}${v.nda}。`
+        : waves > 0
+        ? `今は落ち着いてるけど、前にも流行り病が街を巡ったことがあるから油断できない${v.neV}。`
+        : `今のところ周囲で熱病が流行ってる様子はない${v.neV}。`;
+      const reply = g === 'child'
+        ? (isMale ? `${healthBit}${v.nda}。${cityBit}` : `${healthBit}${v.yo}。${cityBit}`)
+        : g === 'elder'
+        ? (isMale ? `${healthBit}わい。湿気の多い年ほど熱が巡るものじゃ。${cityBit}` : `${healthBit}よ。雨季の冷えと空き腹が重なると危ないねぇ。${cityBit}`)
+        : `${healthBit}${v.d}。${cityBit}`;
+      return {
+        reply,
+        inner_delusion: hs > 0 ? '熱で頭がぼんやりする日に限って奇妙な声が響く' : '街の病の気配を探っている声に感じた',
+        writeback: { valence: hs > 0 || inf >= 12 ? -0.14 : 0.04, arousal: inf >= 12 ? 0.40 : 0.25, scent_delta: 0.0, fear_delta: hs > 0 || inf >= 12 ? 0.09 : 0.02 },
+        source: 'uzu-offline-L3'
+      };
+    }
+
+    if (askCraft) {
+      const mind = Math.floor(p.mind_tier || 0);
+      const nearOop = Math.floor(p.near_ooparts || 0);
+      const nearLost = Math.floor(p.near_lost_ooparts || 0);
+      const activeOop = Math.floor(p.active_ooparts || 0);
+      const lostOop = Math.floor(p.ooparts_lost_total || 0);
+      let reply;
+      if (mind >= 2) {
+        reply = g === 'child'
+          ? `石の噛み合わせって、ちょっと斜めに逃がすだけで重さが半分になるんだ。でも周りに話しても、みんな首をかしげるだけ${v.d}。`
+          : g === 'elder'
+          ? (isMale ? `わしが組んだ石の力の逃がし方を、誰にも伝えきれぬのがもどかしいわい。${activeOop > 0 ? `まだ${activeOop}基は生きておるが、` : ''}先人の手の癖はすぐ失われるのう。` : `あたしには石の継ぎ目がどう力を逃がしてるか見えるんだけどね、周りに教えても誰も真似できやしないんだよ。`)
+          : `力のかかり方を少し逃がすだけで、崩れにくく湿気も避けられる石組みになる${v.nda}。けど周りに話しても伝わらない。${lostOop > 0 ? `前に作った${lostOop}基の細工も、もう誰も直せなくて傷んじまった${v.neV}。` : `${activeOop > 0 ? `まだ${activeOop}基ほど残ってるけど、` : ''}いつまで保つか分からない${v.yo}。`}`;
+      } else if (nearOop > 0 || activeOop > 0) {
+        reply = g === 'child'
+          ? `あっちの古い石組み、すごくきれいに光ってる${v.nda}！ でもどうやって積んだのか、大人たちも「わからない」って言ってた${v.yo}。`
+          : g === 'elder'
+          ? (isMale ? `昔からあるあの精巧な石組みじゃな。${nearOop > 0 ? 'すぐそこにもあるが、' : ''}今の連中が真似して直そうとすると、かえって隙間を傷めてしまうのじゃ。` : `街のどこかに、やけに精密に組まれた石造りがあるのさ。あたしたちには仕組みが分からなくて、手を入れるほど崩れちまうんだよ。`)
+          : `街に${activeOop || nearOop}基ほど、どうやって組んだか見当もつかない精巧な石組みがある${v.nda}。真似して補修しようとしても、かえってガタついてしまう${v.neV}。`;
+      } else if (nearLost > 0 || lostOop > 0) {
+        reply = g === 'child'
+          ? `昔すごいきれいな石組みがあったらしいけど、みんな直し方がわからなくてボロボロになっちゃったんだって。`
+          : g === 'elder'
+          ? (isMale ? `かつて${lostOop || nearLost}基ばかり、常人では思いつかぬ石組みがあったがのう。作り手がいなくなってから誰も保てず、今はただの古い跡じゃよ。` : `昔は不思議なほど丈夫な細工が${lostOop || nearLost}基もあったらしいけどね、今じゃもう誰も作り方を知らないのさ。`)
+          : `昔この街に${lostOop || nearLost}基ほど変わった工夫の石組みがあったらしいけど、今は誰も直し方を知らなくて失われちまった${v.yo}。`;
+      } else {
+        reply = `${v.p}の周りには、まだ特別な細工の石組みは見当たらない${v.neV}。いつもの石積みばかり${v.d}。`;
+      }
+      return {
+        reply,
+        inner_delusion: mind >= 2 ? '自分の見えていた石の組み方を誰かが理解してくれたのかもしれない' : '失われた古い石組みの話を誰かが掘り起こしている気がした',
+        writeback: { valence: mind >= 2 ? 0.18 : 0.04, arousal: 0.34, scent_delta: 0.05, fear_delta: 0.0 },
+        source: 'uzu-offline-L3'
+      };
+    }
 
     if (askBridge) {
       const closed = Math.floor(p.closed_bridges || 0);

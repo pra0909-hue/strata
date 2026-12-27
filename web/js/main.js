@@ -11,13 +11,13 @@ import {
   describePlace,
   describeMoodTag,
   describeMealKind
-} from "./describe.js?v=230";
-import { StrataVault, base64ToBytes } from "./vault.js?v=230";
-import { StrataArchiveTracker } from "./archive.js?v=230";
-import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=230";
-import { ResidentDialogueUZU } from "./dialogue.js?v=230";
-import { StrataSoundscape } from "./audio.js?v=230";
-import { StrataRenderer } from "./renderer.js?v=230";
+} from "./describe.js?v=250";
+import { StrataVault, base64ToBytes } from "./vault.js?v=250";
+import { StrataArchiveTracker } from "./archive.js?v=250";
+import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=250";
+import { ResidentDialogueUZU } from "./dialogue.js?v=250";
+import { StrataSoundscape } from "./audio.js?v=250";
+import { StrataRenderer } from "./renderer.js?v=250";
 
 async function loadStrataWasm() {
   const inline = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '') : '';
@@ -25,7 +25,7 @@ async function loadStrataWasm() {
   if (inline && !inline.startsWith('__STRATA')) {
     bytes = base64ToBytes(inline);
   } else {
-    const resp = await fetch('./strata_core.wasm?v=230');
+    const resp = await fetch('./strata_core.wasm?v=250');
     if (!resp.ok) throw new Error(`strata_core.wasm HTTP ${resp.status}`);
     bytes = new Uint8Array(await resp.arrayBuffer());
   }
@@ -888,6 +888,16 @@ async function boot() {
     document.getElementById('bridgeLabel').textContent = `架橋 ${Math.floor(t[38] || 0)}本 (${Math.floor(t[5])}マス)`;
     const foodTopEl = document.getElementById('foodTopLabel');
     if (foodTopEl) foodTopEl.textContent = `🌾 倉 ${Math.floor(t[41] || 0)}`;
+    const plagueTopEl = document.getElementById('plagueTopLabel');
+    if (plagueTopEl) {
+      const inf = Math.floor(t[44] || 0);
+      if (inf >= 12) {
+        plagueTopEl.style.display = 'inline';
+        plagueTopEl.textContent = `熱病 ${inf}人`;
+      } else {
+        plagueTopEl.style.display = 'none';
+      }
+    }
     document.getElementById('rumorTopLabel').textContent = `噂 ${Math.floor(t[28] || 0)}`;
     document.getElementById('budgetLabel').textContent = `余力 ${Math.floor(t[15])}/3`;
 
@@ -912,7 +922,7 @@ async function boot() {
       pill.classList.toggle('flee', stIdx === 3 || locked);
       const moodEl = document.getElementById('focusMoodMeta');
       if (moodEl) {
-        const mood = describeMoodTag(f[10], f[9]);
+        const mood = describeMoodTag(f[10], f[9], f.length > 71 ? f[71] : 0, f.length > 67 ? f[67] : 0.7);
         moodEl.textContent = mood.label;
         moodEl.className = `mood-pill ${mood.cls}`;
       }
@@ -976,7 +986,7 @@ async function boot() {
       sHtml += `<div class="bar-row"><span class="bar-name">${srpNames[i]}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${srp[i]>=0?'#7cc4b5':'#e09160'};"></div></div><span class="bar-num">${srp[i]>=0?'+':''}${srp[i].toFixed(2)}</span></div>`;
     }
     document.getElementById('srpBars').innerHTML = sHtml;
-    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[22])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[23])} · STRATA v2.3`;
+    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[22])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[23])} · STRATA v2.5`;
     if (selectedTile) updateInspector();
   }
 

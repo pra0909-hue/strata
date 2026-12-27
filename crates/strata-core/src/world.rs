@@ -14,8 +14,8 @@ pub const COMPACT_TREE_STRIDE: usize = 8;
 pub const DRAMA_STRIDE: usize = 5;
 pub const MAX_DRAMA_MARKERS: usize = 24;
 pub const AGENT_STRIDE: usize = 8;
-pub const TELEMETRY_LEN: usize = 44;
-pub const FOCUS_LEN: usize = 70;
+pub const TELEMETRY_LEN: usize = 50;
+pub const FOCUS_LEN: usize = 76;
 pub const EMBED_DIM: usize = 24;
 pub const SIM_SECONDS_PER_YEAR: f64 = 365.0 * 86_400.0;
 
@@ -28,10 +28,12 @@ pub fn derive_agent_sex(seed: u32, id: u32) -> u8 {
 }
 
 /// Computes an emergent social/occupational role tag from lived traits and history.
-/// `0=wanderer, 1=mason, 2=bridge_walker, 3=ruin_scavenger, 4=hearth_keeper`
+/// `0=wanderer, 1=mason, 2=bridge_walker, 3=ruin_scavenger, 4=hearth_keeper, 5=visionary_artisan`
 #[inline]
 pub fn compute_role_tag(ag: &Agent) -> u8 {
-    if ag.dna.g_scar < -0.10 {
+    if ag.effective_cognition() >= 150.0 && ag.age_years >= 16.0 {
+        5
+    } else if ag.dna.g_scar < -0.10 {
         3
     } else if ag.structures_built >= 12 {
         1
@@ -55,6 +57,8 @@ pub struct Genome {
     pub arch: [f64; 6],  // [v, p, m, r, c, b]
     pub dialect: f32,    // Regional architectural/cultural dialect (-1.0..=1.0)
     pub gen: u32,
+    pub immunity_base: f32, // 0.15..=0.90 heritable baseline disease resistance (regresses toward 0.50)
+    pub cog_potential: f32, // Internal latent cognition centered at mu=95.0 (NEVER displayed numerically!)
 }
 
 #[derive(Clone, Debug)]
@@ -86,11 +90,26 @@ pub struct Agent {
     pub bond_partner_id: u32,
     pub bond_kind: u8, // 0=none, 1=kin, 2=craft_mate, 3=hearth_neighbor
     pub bond_strength: f32,
-    pub role_tag: u8,    // 0=wanderer, 1=mason, 2=bridge_walker, 3=ruin_scavenger, 4=hearth_keeper
+    pub role_tag: u8,    // 0=wanderer, 1=mason, 2=bridge_walker, 3=ruin_scavenger, 4=hearth_keeper, 5=visionary_artisan
     pub social_icon: u8, // ephemeral: 0=none, 1=rumor, 2=alert, 3=hearth, 4=co_build, 5=rain_shelter, 6=granary_share
     pub satiety: f32,    // 0.0..=1.0 organic food fullness (strictly decoupled from mineral f64 mass)
     pub last_meal_kind: u8, // 0=none, 1=river_fish, 2=forest_fruit, 3=courtyard_crop, 4=granary_grain
     pub hunger_ticks: u16,
+    pub cog_dev: f32,           // -6.0..=6.0 childhood plasticity from nutrition & health
+    pub health_state: u8,       // 0=healthy, 1=incubating, 2=symptomatic, 3=recovering
+    pub disease_ticks: u16,
+    pub acquired_immunity: f32, // 0.0..=0.95 decaying strain-biased immunity
+    pub strain_seen: u16,
+    pub stress_cause: u8,       // 0=none, 1=hunger, 2=illness, 3=catastrophe/scar, 4=crowd/weather
+}
+
+impl Agent {
+    /// Effective internal cognition combining latent potential and childhood plasticity.
+    /// Strictly internal — never serialized or displayed as a numeric IQ in the UI.
+    #[inline]
+    pub fn effective_cognition(&self) -> f32 {
+        (self.dna.cog_potential + self.cog_dev).clamp(55.0, 190.0)
+    }
 }
 
 #[derive(Clone, Debug)]
@@ -198,6 +217,26 @@ pub struct StrataWorld {
     pub granary_count: u32,
     pub hungry_citizens: u32,
     pub famine_years_total: u32,
+    pub(crate) year_hungry_peak_ratio: f32,
+
+    // v2.4 Disease, epidemic contagion & weak immunity (strictly decoupled from mineral f64 mass!)
+    pub tile_miasma_sick: Vec<f32>,
+    sick_cell_count: Vec<u8>,
+    pub active_strain_id: u16,
+    pub epidemic_cooldown: u32,
+    pub(crate) epidemic_wave_counted: bool,
+    pub infected_count: u32,
+    pub epidemic_waves_total: u32,
+    pub plague_deaths_total: u32,
+
+    // v2.5 Internal cognition (mu=95), rare gifted sparks & OOPArts maintenance dilemma
+    pub struct_craft: Vec<f32>,
+    pub struct_oopart_kind: Vec<u8>, // low bits: 0=none, 1=granary, 2=bridge, 3=spire_sanctuary; 0x80=lost relic
+    craft_tended_scratch: Vec<u8>,
+    pub active_ooparts: u32,
+    pub gifted_born_total: u32,
+    pub ooparts_created_total: u32,
+    pub ooparts_lost_total: u32,
 
     // Autonomous seasonal weather (0=clear, 1=mist, 2=rain, 3=storm, 4=snow)
     pub weather_kind: u8,
@@ -377,6 +416,22 @@ impl StrataWorld {
             granary_count: 0,
             hungry_citizens: 0,
             famine_years_total: 0,
+            year_hungry_peak_ratio: 0.0,
+            tile_miasma_sick: vec![0.0; cells],
+            sick_cell_count: vec![0; cells],
+            active_strain_id: 1,
+            epidemic_cooldown: 60 * 14,
+            epidemic_wave_counted: false,
+            infected_count: 0,
+            epidemic_waves_total: 0,
+            plague_deaths_total: 0,
+            struct_craft: vec![0.0; cells],
+            struct_oopart_kind: vec![0; cells],
+            craft_tended_scratch: vec![0; cells],
+            active_ooparts: 0,
+            gifted_born_total: 0,
+            ooparts_created_total: 0,
+            ooparts_lost_total: 0,
             weather_kind: 0,
             weather_intensity: 0.0,
             weather_timer: 26,
@@ -795,6 +850,17 @@ impl StrataWorld {
     fn create_genome(&mut self, parent: Option<&Genome>) -> Genome {
         if let Some(p) = parent {
             let leap = if self.evo_rng.next_f64() < 0.11 { 2.5 } else { 1.0 };
+            // Weak immunity inheritance regresses toward 0.50 so populations never become permanently invincible
+            let immunity_base = (0.45 * (p.immunity_base as f64) + 0.55 * 0.50 + self.evo_rng.gauss() * 0.10)
+                .clamp(0.15, 0.90) as f32;
+            // Internal latent cognition centered at mu=95.0 with ultra-rare gifted sparks (0.0006 ~= 1-3 per 100-200 yrs)
+            let cog_potential = if self.evo_rng.next_f64() < 0.0006 {
+                self.gifted_born_total = self.gifted_born_total.saturating_add(1);
+                (158.0 + self.evo_rng.range_f64(0.0, 26.0)) as f32
+            } else {
+                (0.42 * (p.cog_potential as f64) + 0.58 * 95.0 + self.evo_rng.gauss() * 11.8)
+                    .clamp(58.0, 138.0) as f32
+            };
             let mut m = |val: f64, sigma: f64, lo: f64, hi: f64| -> f64 {
                 (val + self.evo_rng.gauss() * sigma * leap).clamp(lo, hi)
             };
@@ -819,6 +885,8 @@ impl StrataWorld {
                 ],
                 dialect: (p.dialect + (self.evo_rng.gauss() * 0.035) as f32).clamp(-1.0, 1.0),
                 gen: p.gen + 1,
+                immunity_base,
+                cog_potential,
             }
         } else {
             let fb = self.planet_mineral_shift;
@@ -827,6 +895,9 @@ impl StrataWorld {
             let n1 = (0.18 + self.evo_rng.range_f64(-0.12, 0.18)).clamp(0.05, 0.90);
             let n2 = (0.32 + self.evo_rng.range_f64(-0.18, 0.22)).clamp(0.08, 0.90);
             let ns = n0 + n1 + n2;
+            let immunity_base = self.evo_rng.range_f64(0.34, 0.66) as f32;
+            // Base founding population centered at mu=95.0 with no pre-seeded gifted spam
+            let cog_potential = (95.0 + self.evo_rng.gauss() * 13.5).clamp(58.0, 134.0) as f32;
             Genome {
                 alpha_sens: self.evo_rng.range_f64(0.60, 1.35),
                 lambda_rec: self.evo_rng.range_f64(0.02, 0.06),
@@ -844,6 +915,8 @@ impl StrataWorld {
                 ],
                 dialect: self.evo_rng.range_f64(-0.6, 0.6) as f32,
                 gen: 1,
+                immunity_base,
+                cog_potential,
             }
         }
     }
@@ -906,11 +979,91 @@ impl StrataWorld {
                 satiety: self.agent_rng.range_f64(0.65, 0.90) as f32,
                 last_meal_kind: 0,
                 hunger_ticks: 0,
+                cog_dev: 0.0,
+                health_state: 0,
+                disease_ticks: 0,
+                acquired_immunity: 0.0,
+                strain_seen: 0,
+                stress_cause: 0,
             });
             if let Some(last) = self.agents.last_mut() {
                 last.role_tag = compute_role_tag(last);
             }
         }
+    }
+
+    /// Rust-only diagnostic for unit tests verifying latent cognition distribution (NEVER exported to WASM/UI).
+    pub fn cognitive_stats_for_test(&self) -> (f64, f64, u32, u32) {
+        let len = self.agents.len().max(1) as f64;
+        let mut sum = 0.0f64;
+        let mut sq = 0.0f64;
+        let mut live_gifted = 0u32;
+        for ag in &self.agents {
+            let c = ag.effective_cognition() as f64;
+            sum += c;
+            sq += c * c;
+            if c >= 150.0 {
+                live_gifted += 1;
+            }
+        }
+        let mean = sum / len;
+        let std = (sq / len - mean * mean).max(0.0).sqrt();
+        (mean, std, live_gifted, self.gifted_born_total)
+    }
+
+    /// Rust-only helper for deterministic OOPArts lifecycle verification (NEVER exported to WASM/UI).
+    pub fn spawn_gifted_for_test(&mut self, x: usize, y: usize) -> u32 {
+        let gx = x.min(self.n - 1);
+        let gy = y.min(self.n - 1);
+        let mut dna = self.create_genome(None);
+        dna.cog_potential = 172.0;
+        let id = self.next_agent_id;
+        self.next_agent_id += 1;
+        self.gifted_born_total = self.gifted_born_total.saturating_add(1);
+        let sex = derive_agent_sex(self.seed, id);
+        let mut ag = Agent {
+            id,
+            parent_id: 0,
+            lineage_id: id,
+            birth_year: self.year,
+            sex,
+            x: gx,
+            y: gy,
+            target_x: gx,
+            target_y: gy,
+            fx: gx as f32,
+            fy: gy as f32,
+            walk_phase: 0.0,
+            dna,
+            gut_tone: 0.1,
+            energy: 1.0,
+            age: 0,
+            age_years: 26.0,
+            structures_built: 0,
+            collapses_survived: 0,
+            state: 0,
+            hesitate_ticks: 0,
+            rumor_id: 0,
+            rumor_tone: 0.0,
+            rumor_strength: 0.0,
+            bond_partner_id: 0,
+            bond_kind: 0,
+            bond_strength: 0.0,
+            role_tag: 5,
+            social_icon: 0,
+            satiety: 0.90,
+            last_meal_kind: 3,
+            hunger_ticks: 0,
+            cog_dev: 0.0,
+            health_state: 0,
+            disease_ticks: 0,
+            acquired_immunity: 0.4,
+            strain_seen: 0,
+            stress_cause: 0,
+        };
+        ag.role_tag = compute_role_tag(&ag);
+        self.agents.push(ag);
+        id
     }
 
     /// Minimal User Intervention via Markspace BoundaryGuard (P40/P42 atomic).
@@ -1258,17 +1411,29 @@ impl StrataWorld {
                 let ag = &mut self.agents[a_idx];
                 let crowd_pref = ag.dna.crowd_pref;
                 let g_scar = ag.dna.g_scar;
-                let stress = (0.25 - crowd_pref).max(0.0) * local_crowd.min(6.0) * 0.028
+                let s_crowd_wx = (0.25 - crowd_pref).max(0.0) * local_crowd.min(6.0) * 0.028
                     + if crowd_pref > 0.20 && occ <= 1.0 { 0.008 } else { 0.0 }
-                    + g_scar.max(0.0) * local_scar * 0.052
-                    + (0.48 - ag.energy).max(0.0) * 0.095
-                    + (0.38 - ag.satiety as f64).max(0.0) * 0.055
-                    + if self.weather_kind == 3 && alive == 0 && topo != 1 { 0.026 * (self.weather_intensity as f64) } else if self.weather_kind == 2 && alive == 0 && topo != 1 { 0.007 * (self.weather_intensity as f64) } else { 0.0 }
-                    + if in_cat { 0.055 } else { 0.0 };
+                    + if self.weather_kind == 3 && alive == 0 && topo != 1 { 0.026 * (self.weather_intensity as f64) } else if self.weather_kind == 2 && alive == 0 && topo != 1 { 0.007 * (self.weather_intensity as f64) } else { 0.0 };
+                let s_cat_scar = g_scar.max(0.0) * local_scar * 0.052 + if in_cat { 0.055 } else { 0.0 };
+                let s_hunger = (0.32 - ag.satiety as f64).max(0.0) * 0.055;
+                let s_illness = if ag.health_state == 2 { 0.062 } else { 0.0 };
+                let stress = s_crowd_wx + s_cat_scar + (0.48 - ag.energy).max(0.0) * 0.095 + s_hunger + s_illness;
+                let max_s = s_illness.max(s_hunger).max(s_cat_scar).max(s_crowd_wx);
+                ag.stress_cause = if max_s < 0.015 {
+                    0
+                } else if s_illness >= max_s {
+                    2
+                } else if s_hunger >= max_s {
+                    1
+                } else if s_cat_scar >= max_s {
+                    3
+                } else {
+                    4
+                };
                 let comfort = (crowd_pref - 0.10).max(0.0) * local_crowd.min(4.0) * 0.011
                     + (-g_scar).max(0.0) * local_scar * 0.014
                     + (ag.energy - 0.85).clamp(0.0, 0.60) * 0.006
-                    + (ag.satiety as f64 - 0.72).max(0.0) * 0.012
+                    + (ag.satiety as f64 - 0.78).max(0.0) * 0.008
                     + if topo == 1 { 0.014 } else { 0.0 }
                     + if ag.state == 4 { 0.018 } else { 0.0 }
                     + if forest_v > 0.25 || (fert_v > 0.72 && local_scar < 0.15) { 0.005 } else { 0.0 }
@@ -1494,11 +1659,211 @@ impl StrataWorld {
         }
 
         self.step_agents();
+        self.step_disease();
         self.step_morphogenetic_cellular_layer();
 
         if self.tick % self.ticks_per_season == 0 {
             self.step_seasonal_layer3_and_evolution();
         }
+    }
+
+    #[inline]
+    fn is_intact_oopart(&self, ci: usize) -> bool {
+        self.struct_alive[ci] != 0
+            && self.struct_craft[ci] >= 0.25
+            && (self.struct_oopart_kind[ci] & 0x7F) != 0
+            && (self.struct_oopart_kind[ci] & 0x80) == 0
+    }
+
+    fn has_nearby_intact_oopart(&self, x: usize, y: usize, r: isize) -> bool {
+        let n = self.n;
+        let y0 = (y as isize - r).max(0) as usize;
+        let y1 = (y as isize + r).min(n as isize - 1) as usize;
+        let x0 = (x as isize - r).max(0) as usize;
+        let x1 = (x as isize + r).min(n as isize - 1) as usize;
+        for gy in y0..=y1 {
+            let row = gy * n;
+            for gx in x0..=x1 {
+                if self.is_intact_oopart(row + gx) {
+                    return true;
+                }
+            }
+        }
+        false
+    }
+
+    /// v2.4 Physical epidemic contagion, nutrition coupling, and weak strain-biased immunity.
+    /// Zero per-tick heap allocations; Pass 2 skips entirely when `cur_infected == 0`.
+    fn step_disease(&mut self) {
+        let n = self.n;
+        let focused_id = self.focused_agent_id;
+        for v in &mut self.tile_miasma_sick {
+            *v *= 0.90;
+            if *v < 0.01 {
+                *v = 0.0;
+            }
+        }
+        self.sick_cell_count.fill(0);
+
+        let mut cur_infected = 0u32;
+        let mut hungry_now = 0usize;
+        for ag in &mut self.agents {
+            if ag.satiety < 0.32 {
+                hungry_now += 1;
+            }
+            let ci = ag.y * n + ag.x;
+            match ag.health_state {
+                1 => {
+                    cur_infected += 1;
+                    self.sick_cell_count[ci] = self.sick_cell_count[ci].saturating_add(1);
+                    ag.disease_ticks = ag.disease_ticks.saturating_add(1);
+                    if ag.disease_ticks >= 5 {
+                        ag.health_state = 2;
+                        ag.disease_ticks = 0;
+                        if focused_id != 0 && ag.id == focused_id {
+                            self.focus_recent_events |= 1 << 17; // fever_onset
+                        }
+                    }
+                }
+                2 => {
+                    cur_infected += 1;
+                    self.sick_cell_count[ci] = self.sick_cell_count[ci].saturating_add(1);
+                    self.tile_miasma_sick[ci] = (self.tile_miasma_sick[ci] + 0.42).min(1.0);
+                    let e_drain = 0.012 + if ag.satiety < 0.35 { 0.008 } else { 0.0 };
+                    ag.energy = (ag.energy - e_drain).max(0.0);
+                    ag.disease_ticks = ag.disease_ticks.saturating_add(1);
+                    let dur = if ag.satiety > 0.65 { 15u16 } else { 22u16 };
+                    if ag.disease_ticks >= dur {
+                        ag.health_state = 3;
+                        ag.disease_ticks = 0;
+                        ag.acquired_immunity = (ag.acquired_immunity + 0.75).min(0.95);
+                        ag.strain_seen = self.active_strain_id;
+                        if focused_id != 0 && ag.id == focused_id {
+                            self.focus_recent_events |= 1 << 18; // recovered_fever
+                        }
+                    }
+                }
+                3 => {
+                    ag.disease_ticks = ag.disease_ticks.saturating_add(1);
+                    if ag.disease_ticks >= 8 {
+                        ag.health_state = 0;
+                        ag.disease_ticks = 0;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let pop_len = self.agents.len().max(1);
+        if cur_infected == 0 {
+            self.epidemic_wave_counted = false;
+            self.epidemic_cooldown = self.epidemic_cooldown.saturating_sub(1);
+            // Physical outbreak spark: crowded damp riverbank or hungry post-disaster district
+            if self.epidemic_cooldown == 0 && self.year >= 8 {
+                let hungry_frac = (hungry_now as f64) / (pop_len as f64);
+                let damp = self.l1_humidity > 0.58 || self.weather_kind == 2 || self.weather_kind == 3;
+                let recent_disaster = self.catastrophe.is_some()
+                    || self.collapse_cooldown > (30 * self.ticks_per_season) as u32;
+                let p_spark = 0.00055
+                    + hungry_frac * 0.0035
+                    + if damp { 0.0007 } else { 0.0 }
+                    + if recent_disaster { 0.0025 } else { 0.0 };
+                if self.l1_rng.next_f64() < p_spark {
+                    self.active_strain_id = self.active_strain_id.wrapping_add(1).max(1);
+                    let mut best_score = -1i32;
+                    let mut epic_x = n / 2;
+                    let mut epic_y = n / 2;
+                    for ag in &self.agents {
+                        let ci = ag.y * n + ag.x;
+                        let score = (self.occ_scratch[ci] as i32) * 3
+                            + if ag.satiety < 0.65 { 4 } else { 0 }
+                            + if self.near_river_land[ci] == 1 { 2 } else { 0 };
+                        if score > best_score {
+                            best_score = score;
+                            epic_x = ag.x;
+                            epic_y = ag.y;
+                        }
+                    }
+                    let mut seeded = 0u32;
+                    for ag in &mut self.agents {
+                        if seeded >= 8 {
+                            break;
+                        }
+                        if ag.health_state == 0 && ag.x.abs_diff(epic_x) + ag.y.abs_diff(epic_y) <= 4 {
+                            ag.health_state = 1;
+                            ag.disease_ticks = 0;
+                            seeded += 1;
+                        }
+                    }
+                    self.tile_miasma_sick[epic_y * n + epic_x] = 0.55;
+                    self.epidemic_cooldown = (self.ticks_per_season * 10) as u32;
+                    cur_infected = seeded;
+                }
+            }
+        }
+
+        // Pass 2: Spatial contagion across 3x3 neighborhood (skips entirely when no active carriers)
+        if cur_infected > 0 {
+            let strain_id = self.active_strain_id;
+            for a_idx in 0..self.agents.len() {
+                if self.agents[a_idx].health_state != 0 {
+                    continue;
+                }
+                let ax = self.agents[a_idx].x;
+                let ay = self.agents[a_idx].y;
+                let ci = ay * n + ax;
+                let mut local_sick = 0u32;
+                for dy in -1isize..=1 {
+                    let ny = ay as isize + dy;
+                    if ny < 0 || ny >= n as isize {
+                        continue;
+                    }
+                    let row = (ny as usize) * n;
+                    for dx in -1isize..=1 {
+                        let nx = ax as isize + dx;
+                        if nx >= 0 && nx < n as isize {
+                            local_sick += self.sick_cell_count[row + (nx as usize)] as u32;
+                        }
+                    }
+                }
+                let miasma = self.tile_miasma_sick[ci];
+                if local_sick == 0 && miasma < 0.05 {
+                    continue;
+                }
+                let is_focused = focused_id != 0 && self.agents[a_idx].id == focused_id;
+                if is_focused && local_sick > 0 {
+                    self.focus_recent_events |= 1 << 19; // saw_sick_neighbors
+                }
+                let ag = &self.agents[a_idx];
+                let strain_match = if ag.strain_seen == strain_id { 1.0_f32 } else { 0.45_f32 };
+                let eff_imm = (ag.dna.immunity_base * 0.55 + ag.acquired_immunity * strain_match * 0.55)
+                    .clamp(0.05, 0.90) as f64;
+                let nut_fac = if ag.satiety < 0.35 {
+                    1.65
+                } else if ag.satiety > 0.72 {
+                    0.78
+                } else {
+                    1.0
+                };
+                let age_fac = if ag.age_years < 10.0 || ag.age_years > 58.0 { 1.25 } else { 1.0 };
+                let p_inf = (((local_sick as f64) * 0.092 + (miasma as f64) * 0.068)
+                    * (1.0 - eff_imm)
+                    * nut_fac
+                    * age_fac)
+                    .min(0.45);
+                if self.l1_rng.next_f64() < p_inf {
+                    self.agents[a_idx].health_state = 1;
+                    self.agents[a_idx].disease_ticks = 0;
+                    cur_infected = cur_infected.saturating_add(1);
+                }
+            }
+        }
+        if !self.epidemic_wave_counted && (cur_infected as usize) * 100 >= pop_len * 3 {
+            self.epidemic_wave_counted = true;
+            self.epidemic_waves_total = self.epidemic_waves_total.saturating_add(1);
+            self.epidemic_cooldown = (self.ticks_per_season * 28) as u32;
+        }
+        self.infected_count = cur_infected;
     }
 
     /// Autonomous seasonal weather state machine (`0=clear, 1=mist, 2=rain, 3=storm, 4=snow`).
@@ -1621,7 +1986,7 @@ impl StrataWorld {
                 3 // hearth_gather
             } else if rain_active && self.struct_alive[ci] != 0 {
                 5 // rain_shelter
-            } else if ag.satiety > 0.76 && self.granary_food[ci] > 0.35 {
+            } else if ag.satiety > 0.76 && self.granary_food[ci] > 0.40 {
                 6 // granary_share
             } else {
                 0
@@ -1781,17 +2146,29 @@ impl StrataWorld {
                 let ag = &mut self.agents[a_idx];
                 let g_scar = ag.dna.g_scar;
                 let crowd_pref = ag.dna.crowd_pref;
-                let stress = (0.25 - crowd_pref).max(0.0) * local_crowd.min(6.0) * 0.028
+                let s_crowd_wx = (0.25 - crowd_pref).max(0.0) * local_crowd.min(6.0) * 0.028
                     + if crowd_pref > 0.20 && occ <= 1.0 { 0.008 } else { 0.0 }
-                    + g_scar.max(0.0) * local_scar * 0.052
-                    + (0.48 - ag.energy).max(0.0) * 0.095
-                    + (0.38 - ag.satiety as f64).max(0.0) * 0.055
-                    + if weather_kind == 3 && alive == 0 && topo != 1 { 0.026 * weather_int } else if weather_kind == 2 && alive == 0 && topo != 1 { 0.007 * weather_int } else { 0.0 }
-                    + if in_cat { 0.055 } else { 0.0 };
+                    + if weather_kind == 3 && alive == 0 && topo != 1 { 0.026 * weather_int } else if weather_kind == 2 && alive == 0 && topo != 1 { 0.007 * weather_int } else { 0.0 };
+                let s_cat_scar = g_scar.max(0.0) * local_scar * 0.052 + if in_cat { 0.055 } else { 0.0 };
+                let s_hunger = (0.32 - ag.satiety as f64).max(0.0) * 0.055;
+                let s_illness = if ag.health_state == 2 { 0.062 } else { 0.0 };
+                let stress = s_crowd_wx + s_cat_scar + (0.48 - ag.energy).max(0.0) * 0.095 + s_hunger + s_illness;
+                let max_s = s_illness.max(s_hunger).max(s_cat_scar).max(s_crowd_wx);
+                ag.stress_cause = if max_s < 0.015 {
+                    0
+                } else if s_illness >= max_s {
+                    2
+                } else if s_hunger >= max_s {
+                    1
+                } else if s_cat_scar >= max_s {
+                    3
+                } else {
+                    4
+                };
                 let comfort = (crowd_pref - 0.10).max(0.0) * local_crowd.min(4.0) * 0.011
                     + (-g_scar).max(0.0) * local_scar * 0.014
                     + (ag.energy - 0.85).clamp(0.0, 0.60) * 0.006
-                    + (ag.satiety as f64 - 0.72).max(0.0) * 0.012
+                    + (ag.satiety as f64 - 0.78).max(0.0) * 0.008
                     + if topo == 1 { 0.014 } else { 0.0 }
                     + if ag.state == 4 { 0.018 } else { 0.0 }
                     + if forest_v > 0.25 || (fert_v > 0.72 && local_scar < 0.15) { 0.005 } else { 0.0 }
@@ -2051,44 +2428,72 @@ impl StrataWorld {
                 0.0
             };
 
-            // v2.3 Organic meal foraging & granary storage (strictly decoupled from mineral f64 mass!)
-            let sat_drain = 0.022_f32
-                + if moved { 0.006 } else { 0.0 }
-                + if self.season == 4 { 0.004 } else { 0.0 };
+            // v2.3.1 Calibrated organic meal foraging & rare granary feeding (strictly decoupled from mineral f64 mass!)
+            let sat_drain = 0.012_f32
+                + if moved { 0.003 } else { 0.0 }
+                + if self.season == 4 { 0.006 } else { 0.0 }
+                + if self.agents[a_idx].health_state == 2 { 0.005 } else { 0.0 };
             let mut meal_energy = 0.0_f64;
             let mut ate_event = false;
             let mut hungry_event = false;
             let hunger_cost;
+            let is_symptomatic = self.agents[a_idx].health_state == 2;
+            let ag_cog = self.agents[a_idx].effective_cognition();
+            let ag_age_y = self.agents[a_idx].age_years;
+            let ag_health = self.agents[a_idx].health_state;
+            let mut granary_src: Option<usize> = None;
+            if self.granary_food[new_idx] >= 0.06 {
+                granary_src = Some(new_idx);
+            } else if self.agents[a_idx].satiety < 0.70 {
+                for &(dx, dy) in &[(1isize, 0isize), (-1, 0), (0, 1), (0, -1)] {
+                    let gxi = nx as isize + dx;
+                    let gyi = ny as isize + dy;
+                    if gxi >= 0 && gyi >= 0 && gxi < n as isize && gyi < n as isize {
+                        let gi = (gyi as usize) * n + (gxi as usize);
+                        if self.granary_food[gi] >= 0.06 {
+                            granary_src = Some(gi);
+                            break;
+                        }
+                    }
+                }
+            }
             {
                 let ag = &mut self.agents[a_idx];
                 ag.satiety = (ag.satiety - sat_drain).max(0.0);
                 let prev_sat = ag.satiety;
                 let mut ate_bite = 0.0_f32;
-                if ag.satiety < 0.76 && self.tile_food[new_idx] >= 0.05 {
-                    let bite = (0.86 - ag.satiety).min(0.28).min(self.tile_food[new_idx]);
+                if ag.satiety < 0.78 && self.tile_food[new_idx] >= 0.04 {
+                    let bite = (0.90 - ag.satiety).min(0.32).min(self.tile_food[new_idx]);
                     self.tile_food[new_idx] -= bite;
-                    ag.satiety = (ag.satiety + bite * 1.45).min(1.0);
+                    ag.satiety = (ag.satiety + bite * 1.50).min(1.0);
                     if self.tile_food_kind[new_idx] != 0 {
                         ag.last_meal_kind = self.tile_food_kind[new_idx];
                     }
                     ate_bite = bite;
                     meal_energy = (bite as f64) * 0.14;
-                } else if ag.satiety < 0.64 && self.granary_food[new_idx] >= 0.05 {
-                    let bite = (0.82 - ag.satiety).min(0.26).min(self.granary_food[new_idx]);
-                    self.granary_food[new_idx] -= bite;
-                    ag.satiety = (ag.satiety + bite * 1.50).min(1.0);
-                    ag.last_meal_kind = 4;
-                    ate_bite = bite;
-                    meal_energy = (bite as f64) * 0.15;
-                } else if ag.satiety > 0.78
+                } else if ag.satiety < 0.70 {
+                    if let Some(gi) = granary_src {
+                        let bite = (0.86 - ag.satiety).min(0.30).min(self.granary_food[gi]);
+                        self.granary_food[gi] -= bite;
+                        ag.satiety = (ag.satiety + bite * 1.55).min(1.0);
+                        ag.last_meal_kind = 4;
+                        ate_bite = bite;
+                        meal_energy = (bite as f64) * 0.15;
+                    }
+                } else if ag.satiety > 0.82
                     && self.season != 4
                     && alive == 1
-                    && self.struct_m[new_idx] > 0.44
-                    && self.struct_bonds[new_idx] >= 2
-                    && self.granary_food[new_idx] < 2.55
+                    && self.granary_food[new_idx] > 0.40
                 {
-                    let deposit = 0.06_f32.min(2.60 - self.granary_food[new_idx]);
-                    self.granary_food[new_idx] += deposit;
+                    let g_cap = if self.struct_craft[new_idx] >= 0.25 && (self.struct_oopart_kind[new_idx] & 0x7F) == 1 {
+                        14.0_f32
+                    } else {
+                        8.0_f32
+                    };
+                    if self.granary_food[new_idx] < g_cap {
+                        let deposit = 0.08_f32.min(g_cap - self.granary_food[new_idx]);
+                        self.granary_food[new_idx] += deposit;
+                    }
                 }
                 if ate_bite >= 0.08 {
                     ag.hunger_ticks = 0;
@@ -2096,7 +2501,7 @@ impl StrataWorld {
                         ate_event = true;
                     }
                 }
-                if ag.satiety < 0.30 {
+                if ag.satiety < 0.28 {
                     ag.hunger_ticks = ag.hunger_ticks.saturating_add(1);
                     if ag.hunger_ticks >= 4 {
                         hungry_event = true;
@@ -2107,6 +2512,32 @@ impl StrataWorld {
             if is_focused {
                 if ate_event { self.focus_recent_events |= 1 << 15; }
                 if hungry_event { self.focus_recent_events |= 1 << 16; }
+            }
+
+            // Gifted visionary passively refines existing structure/bridge/granary they walk onto
+            if alive != 0 && ag_cog >= 150.0 && ag_age_y >= 18.0 && self.agents[a_idx].satiety > 0.48 && ag_health == 0 {
+                if self.is_intact_oopart(new_idx) {
+                    self.struct_craft[new_idx] = 1.0;
+                } else {
+                    let oopart_r: isize = if alive == 2 { 2 } else if n >= 96 { 10 } else { 5 };
+                    if self.agent_rng.next_f64() < 0.22 && !self.has_nearby_intact_oopart(nx, ny, oopart_r) {
+                        let kind = if alive == 2 {
+                            2u8
+                        } else if self.granary_food[new_idx] > 0.40 {
+                            1u8
+                        } else {
+                            3u8
+                        };
+                        self.ooparts_created_total = self.ooparts_created_total.saturating_add(1);
+                        self.struct_craft[new_idx] = 1.0;
+                        self.struct_oopart_kind[new_idx] = kind;
+                        self.struct_b[new_idx] = (self.struct_b[new_idx] * 0.80).clamp(0.04, 0.98);
+                        self.struct_r[new_idx] = (self.struct_r[new_idx] + 0.14).min(0.96);
+                        if is_focused {
+                            self.focus_recent_events |= 1 << 20; // crafted_oopart
+                        }
+                    }
+                }
             }
 
             let friction = local_crowd * 0.12 + g_scar.max(0.0) * local_scar * 0.14;
@@ -2124,7 +2555,7 @@ impl StrataWorld {
                     .clamp(0.0, 1.45);
                 ag.state = if in_cat {
                     3
-                } else if resting_hearth {
+                } else if resting_hearth || (is_symptomatic && (alive == 1 || topo_here == 1)) {
                     4
                 } else {
                     0
@@ -2142,6 +2573,7 @@ impl StrataWorld {
                 * (1.0 + (zeit[0] as f64) * 0.18)
                 * build_night_mod;
             if !in_cat
+                && !is_symptomatic
                 && !is_preserved_open
                 && new_energy > 0.52
                 && self.water[new_idx] < 0.68
@@ -2152,6 +2584,40 @@ impl StrataWorld {
                     (ag.dna.arch, ag.dna.g_scar, ag.dna.gen, ag.gut_tone, ag.dna.dialect)
                 };
                 if self.deposit_conserved_morphogenesis(new_idx, arch, g_sc, gen_id, gt, dialect, zeit) {
+                    if ag_cog >= 150.0 && ag_age_y >= 18.0 && self.agents[a_idx].satiety > 0.48 && ag_health == 0 {
+                        if self.is_intact_oopart(new_idx) {
+                            self.struct_craft[new_idx] = 1.0;
+                        } else {
+                            let oopart_r: isize = if self.struct_alive[new_idx] == 2 { 2 } else if n >= 96 { 10 } else { 5 };
+                            if !self.has_nearby_intact_oopart(nx, ny, oopart_r) {
+                                let kind = if self.struct_alive[new_idx] == 2 {
+                                    2u8
+                                } else if self.granary_food[new_idx] > 0.40 {
+                                    1u8
+                                } else {
+                                    3u8
+                                };
+                                self.ooparts_created_total = self.ooparts_created_total.saturating_add(1);
+                                self.struct_craft[new_idx] = 1.0;
+                                self.struct_oopart_kind[new_idx] = kind;
+                                self.struct_b[new_idx] = (self.struct_b[new_idx] * 0.80).clamp(0.04, 0.98);
+                                self.struct_r[new_idx] = (self.struct_r[new_idx] + 0.14).min(0.96);
+                                if is_focused {
+                                    self.focus_recent_events |= 1 << 20;
+                                }
+                            }
+                        }
+                    } else if ag_cog < 118.0 && self.is_intact_oopart(new_idx) {
+                        // Comprehension gap: ordinary tinkering gradually degrades fine OOPArt tolerances
+                        self.struct_craft[new_idx] *= 0.78;
+                        if self.struct_craft[new_idx] < 0.25 {
+                            self.struct_oopart_kind[new_idx] |= 0x80;
+                            self.ooparts_lost_total = self.ooparts_lost_total.saturating_add(1);
+                        }
+                        if is_focused {
+                            self.focus_recent_events |= 1 << 21; // failed_oopart_repair
+                        }
+                    }
                     let ag = &mut self.agents[a_idx];
                     ag.energy -= 0.14;
                     ag.state = 1;
@@ -2263,6 +2729,27 @@ impl StrataWorld {
         let seed_f = (self.seed & 0xFFFF) as f32 * 0.013;
         let max_bridges: u32 = if n >= 96 { 5 } else { 3 };
         let spacing_r: isize = if n >= 96 { 15 } else { 7 };
+        let granary_r: isize = if n >= 96 { 10 } else { 6 };
+        let harsh_winter = self.season == 4 && (self.l1_humidity > 0.72 || self.l1_humidity < 0.28);
+        let harvest_mul: f32 = (if in_cat { 0.42 } else { 1.0 })
+            * (if w_kind == 3 { 0.62 } else { 1.0 })
+            * (if harsh_winter { 0.55 } else { 1.0 });
+
+        // Mark tiles tended by capable caretakers (visionaries or bright minds, cog >= 122)
+        self.craft_tended_scratch.fill(0);
+        for ag in &self.agents {
+            if ag.health_state != 2 && ag.effective_cognition() >= 122.0 {
+                let y0 = (ag.y as isize - 2).max(0) as usize;
+                let y1 = (ag.y as isize + 2).min(n as isize - 1) as usize;
+                let x0 = (ag.x as isize - 2).max(0) as usize;
+                let x1 = (ag.x as isize + 2).min(n as isize - 1) as usize;
+                for ty in y0..=y1 {
+                    for tx in x0..=x1 {
+                        self.craft_tended_scratch[ty * n + tx] = 1;
+                    }
+                }
+            }
+        }
 
         let mut total_stress = 0.0f64;
         let mut struct_count = 0usize;
@@ -2340,26 +2827,27 @@ impl StrataWorld {
                             self.forest[i] = 0.0;
                         }
 
-                        // v2.3 Seasonal organic food regrowth (strictly decoupled from mineral f64 mass)
+                        // v2.3.1 Calibrated seasonal organic food regrowth (strictly decoupled from mineral f64 mass)
                         let scar_pen = (1.0 - self.shared_scar[i] * 1.15).clamp(0.15, 1.0);
                         let (f_kind, f_cap, f_regen) = if self.struct_topo[i] == 1 {
-                            let s_mul = match self.season { 1 => 0.88, 2 => 1.05, 3 => 1.12, _ => 0.52 };
-                            (3u8, ((0.35 + self.fertility[i] * 0.72) * s_mul * scar_pen).clamp(0.0, 1.15), 0.032_f32)
+                            let s_mul = match self.season { 1 => 0.95, 2 => 1.15, 3 => 1.25, _ => 0.30 };
+                            (3u8, ((0.52 + self.fertility[i] * 0.78) * s_mul * harvest_mul * scar_pen).clamp(0.0, 1.38), 0.055_f32)
                         } else if self.forest[i] >= 0.24 {
-                            let s_mul = match self.season { 1 => 0.78, 2 => 0.98, 3 => 1.20, _ => 0.28 };
-                            (2u8, ((0.24 + self.forest[i] * 0.78) * s_mul * scar_pen).clamp(0.0, 1.15), 0.026_f32)
+                            let s_mul = match self.season { 1 => 0.85, 2 => 1.05, 3 => 1.28, _ => 0.20 };
+                            (2u8, ((0.40 + self.forest[i] * 0.82) * s_mul * harvest_mul * scar_pen).clamp(0.0, 1.28), 0.045_f32)
                         } else if self.near_river_land[i] == 1 {
-                            let s_mul = match self.season { 1 => 1.08, 2 => 1.02, 3 => 0.85, _ => 0.34 };
-                            (1u8, ((0.28 + self.fertility[i] * 0.64) * s_mul * scar_pen).clamp(0.0, 1.10), 0.030_f32)
+                            let s_mul = match self.season { 1 => 1.12, 2 => 1.08, 3 => 0.92, _ => 0.25 };
+                            (1u8, ((0.44 + self.fertility[i] * 0.72) * s_mul * harvest_mul * scar_pen).clamp(0.0, 1.24), 0.048_f32)
                         } else {
-                            let s_mul = if self.season == 4 { 0.42 } else { 1.0 };
-                            (0u8, (0.16 * self.fertility[i] * s_mul * scar_pen).clamp(0.0, 0.30), 0.012_f32)
+                            let s_mul = if self.season == 4 { 0.22 } else { 1.0 };
+                            (0u8, (0.38 * self.fertility[i] * s_mul * harvest_mul * scar_pen).clamp(0.0, 0.44), 0.024_f32)
                         };
                         self.tile_food_kind[i] = f_kind;
                         if self.tile_food[i] < f_cap {
                             self.tile_food[i] = (self.tile_food[i] + f_regen * (f_cap - self.tile_food[i])).min(f_cap);
                         } else {
-                            self.tile_food[i] = (self.tile_food[i] * 0.988).max(f_cap);
+                            let fall_rate = if self.season == 4 { 0.968 } else { 0.988 };
+                            self.tile_food[i] = (self.tile_food[i] * fall_rate).max(f_cap);
                         }
                     } else {
                         self.struct_topo[i] = 0;
@@ -2367,6 +2855,8 @@ impl StrataWorld {
                         self.tile_food[i] = 0.0;
                         self.tile_food_kind[i] = 0;
                         self.granary_food[i] = 0.0;
+                        self.struct_craft[i] = 0.0;
+                        self.struct_oopart_kind[i] = 0;
                     }
                     continue;
                 }
@@ -2458,35 +2948,78 @@ impl StrataWorld {
                     }
                 }
 
-                // v2.3 Occupied riverbank fishery refresh & emergent granary storage (struct_m > 0.44 && bonds >= 2)
+                // v2.3.1 Occupied riverbank fishery refresh & RARE emergent granary storage
                 if alive == 1 {
                     let scar_pen = (1.0 - self.shared_scar[i] * 1.15).clamp(0.15, 1.0);
                     let (f_kind, f_cap, f_regen) = if self.near_river_land[i] == 1 {
-                        let s_mul = match self.season { 1 => 1.08, 2 => 1.02, 3 => 0.85, _ => 0.34 };
-                        (1u8, ((0.28 + self.fertility[i] * 0.64) * s_mul * scar_pen).clamp(0.0, 1.10), 0.030_f32)
+                        let s_mul = match self.season { 1 => 1.12, 2 => 1.08, 3 => 0.92, _ => 0.25 };
+                        (1u8, ((0.44 + self.fertility[i] * 0.72) * s_mul * harvest_mul * scar_pen).clamp(0.0, 1.24), 0.048_f32)
                     } else {
-                        let s_mul = if self.season == 4 { 0.42 } else { 1.0 };
-                        (0u8, (0.14 * self.fertility[i] * s_mul * scar_pen).clamp(0.0, 0.26), 0.010_f32)
+                        let s_mul = if self.season == 4 { 0.22 } else { 1.0 };
+                        (0u8, (0.34 * self.fertility[i] * s_mul * harvest_mul * scar_pen).clamp(0.0, 0.40), 0.020_f32)
                     };
                     self.tile_food_kind[i] = f_kind;
                     if self.tile_food[i] < f_cap {
                         self.tile_food[i] = (self.tile_food[i] + f_regen * (f_cap - self.tile_food[i])).min(f_cap);
                     } else {
-                        self.tile_food[i] = (self.tile_food[i] * 0.988).max(f_cap);
+                        let fall_rate = if self.season == 4 { 0.968 } else { 0.988 };
+                        self.tile_food[i] = (self.tile_food[i] * fall_rate).max(f_cap);
                     }
 
-                    if sm > 0.44 && bonds >= 2 {
-                        self.granary_food[i] *= if self.season == 4 { 0.998 } else { 0.994 };
-                        if self.season != 4 && self.granary_food[i] < 2.60 {
-                            for &(dx, dy, _, _) in &n_dirs {
-                                let nx_i = x as isize + dx;
-                                let ny_i = y as isize + dy;
-                                if nx_i >= 0 && ny_i >= 0 && nx_i < n as isize && ny_i < n as isize {
-                                    let ni = (ny_i as usize) * n + (nx_i as usize);
-                                    if self.tile_food[ni] > 0.30 && self.granary_food[i] < 2.60 {
-                                        let draw = 0.014_f32
-                                            .min(self.tile_food[ni] - 0.30)
-                                            .min(2.60 - self.granary_food[i]);
+                    // Rare granary criteria: high metabolism, >=3 bonds, substantial mass, adjacent courtyard, spaced granary_r
+                    let mut adj_courtyard = false;
+                    for &(dx, dy, _, _) in &n_dirs {
+                        let nx_i = x as isize + dx;
+                        let ny_i = y as isize + dy;
+                        if nx_i >= 0 && ny_i >= 0 && nx_i < n as isize && ny_i < n as isize {
+                            let ni = (ny_i as usize) * n + (nx_i as usize);
+                            if self.struct_alive[ni] == 0 && self.struct_topo[ni] == 1 {
+                                adj_courtyard = true;
+                                break;
+                            }
+                        }
+                    }
+                    let m_thresh = (0.44 + (self.planet_arch_bias[2] as f32) * 0.25).clamp(0.32, 0.52);
+                    let mut eligible_granary = sm > m_thresh && bonds >= 2 && self.struct_mass[i] > 0.46 && adj_courtyard;
+                    if eligible_granary && self.granary_food[i] <= 0.12 {
+                        let gy0 = (y as isize - granary_r).max(0) as usize;
+                        let gy1 = (y as isize + granary_r).min(n as isize - 1) as usize;
+                        let gx0 = (x as isize - granary_r).max(0) as usize;
+                        let gx1 = (x as isize + granary_r).min(n as isize - 1) as usize;
+                        'g_space: for gy in gy0..=gy1 {
+                            for gx in gx0..=gx1 {
+                                let gi = gy * n + gx;
+                                if gi != i && self.struct_alive[gi] == 1 && self.granary_food[gi] > 0.12 {
+                                    eligible_granary = false;
+                                    break 'g_space;
+                                }
+                            }
+                        }
+                    }
+
+                    if eligible_granary {
+                        let is_oop_granary = self.struct_craft[i] >= 0.25 && (self.struct_oopart_kind[i] & 0x7F) == 1;
+                        let g_cap = if is_oop_granary { 14.0_f32 } else { 8.0_f32 };
+                        let keep = if is_oop_granary {
+                            0.9995_f32
+                        } else if self.season == 4 {
+                            0.9985_f32
+                        } else {
+                            0.9960_f32
+                        };
+                        self.granary_food[i] *= keep;
+                        if self.season != 4 && self.granary_food[i] < g_cap {
+                            let cy0 = (y as isize - 2).max(0) as usize;
+                            let cy1 = (y as isize + 2).min(n as isize - 1) as usize;
+                            let cx0 = (x as isize - 2).max(0) as usize;
+                            let cx1 = (x as isize + 2).min(n as isize - 1) as usize;
+                            for cy in cy0..=cy1 {
+                                for cx in cx0..=cx1 {
+                                    let ni = cy * n + cx;
+                                    if self.tile_food[ni] > 0.32 && self.granary_food[i] < g_cap {
+                                        let draw = 0.025_f32
+                                            .min(self.tile_food[ni] - 0.32)
+                                            .min(g_cap - self.granary_food[i]);
                                         if draw > 0.0 {
                                             self.tile_food[ni] -= draw;
                                             self.granary_food[i] += draw;
@@ -2496,12 +3029,48 @@ impl StrataWorld {
                             }
                         }
                     } else {
-                        self.granary_food[i] *= 0.96;
+                        self.granary_food[i] *= 0.84;
+                        if self.granary_food[i] < 0.05 {
+                            self.granary_food[i] = 0.0;
+                        }
                     }
                 } else {
                     self.tile_food[i] = 0.0;
                     self.tile_food_kind[i] = 0;
                     self.granary_food[i] = 0.0;
+                }
+
+                // v2.5 OOPArt maintenance dilemma & intact sanctuary/spire aura
+                if self.is_intact_oopart(i) {
+                    if self.craft_tended_scratch[i] == 1 {
+                        self.struct_craft[i] = (self.struct_craft[i] + 0.008).min(1.0);
+                    } else {
+                        let drop = if self.occ_scratch[i] > 0 { 0.0055_f32 } else { 0.0026_f32 };
+                        self.struct_craft[i] = (self.struct_craft[i] - drop).max(0.0);
+                        if self.struct_craft[i] < 0.25 {
+                            self.struct_oopart_kind[i] |= 0x80;
+                            self.ooparts_lost_total = self.ooparts_lost_total.saturating_add(1);
+                        }
+                    }
+                    if self.is_intact_oopart(i) && (self.struct_oopart_kind[i] & 0x7F) == 3 {
+                        // Intact masterwork sanctuary/spire cleanses local scar & sickness miasma
+                        self.shared_scar[i] *= 0.90;
+                        self.tile_miasma_sick[i] *= 0.90;
+                        for &(dx, dy, _, _) in &n_dirs {
+                            let nx_i = x as isize + dx;
+                            let ny_i = y as isize + dy;
+                            if nx_i >= 0 && ny_i >= 0 && nx_i < n as isize && ny_i < n as isize {
+                                let ni = (ny_i as usize) * n + (nx_i as usize);
+                                self.shared_scar[ni] *= 0.90;
+                                self.tile_miasma_sick[ni] *= 0.90;
+                                if self.struct_alive[ni] == 0 && self.struct_topo[ni] == 1 {
+                                    self.fertility[ni] = (self.fertility[ni] + 0.012).min(1.0);
+                                }
+                            }
+                        }
+                    }
+                } else if self.struct_craft[i] > 0.0 {
+                    self.struct_craft[i] = (self.struct_craft[i] - 0.004).max(0.0);
                 }
 
                 // v2.2 A: Straight Cantilever Extension of Active Arch Bridge Spans
@@ -2740,11 +3309,20 @@ impl StrataWorld {
                     1.0
                 };
                 let occ_factor = if self.occ_scratch[i] > 0 { 0.55 } else { 1.10 };
+                let oop_weather = if alive == 2
+                    && self.struct_craft[i] >= 0.25
+                    && (self.struct_oopart_kind[i] & 0x7F) == 2
+                {
+                    0.55
+                } else {
+                    1.0
+                };
                 let mass_drain = (0.0011 + (sb as f64) * 0.0010 + (sv as f64) * 0.0008)
                     * buttress
                     * (1.0 - (sr as f64) * 0.42)
                     * unanchored_pen
-                    * occ_factor;
+                    * occ_factor
+                    * oop_weather;
                 let lost = self.struct_mass[i].min(mass_drain);
                 self.struct_mass[i] -= lost;
                 self.strata_matter[i] += lost * 0.65;
@@ -2768,6 +3346,12 @@ impl StrataWorld {
                     self.strata_trait_r[i] = self.strata_trait_r[i] * 0.5 + sr * 0.5;
                     self.strata_trait_v[i] = self.strata_trait_v[i] * 0.5 + sv * 0.5;
                     self.shared_scar[i] = (self.shared_scar[i] + 0.10).min(1.0);
+                    if self.struct_craft[i] >= 0.25
+                        && (self.struct_oopart_kind[i] & 0x7F) != 0
+                        && (self.struct_oopart_kind[i] & 0x80) == 0
+                    {
+                        self.ooparts_lost_total = self.ooparts_lost_total.saturating_add(1);
+                    }
                     self.struct_alive[i] = 0;
                     self.struct_bonds[i] = 0;
                     self.struct_bond_mask[i] = 0;
@@ -2775,6 +3359,8 @@ impl StrataWorld {
                     self.bridge_was_closed[i] = 0;
                     self.bridge_dist[i] = 255;
                     self.granary_food[i] = 0.0;
+                    self.struct_craft[i] = 0.0;
+                    self.struct_oopart_kind[i] = 0;
                 }
             }
         }
@@ -2897,8 +3483,9 @@ impl StrataWorld {
                     self.granary_food[i] *= 0.35;
                     if self.struct_alive[i] != 0 {
                         let drop_m = if kind == 5 && self.struct_alive[i] == 2 {
-                            let shatter = intensity * (0.48 + (self.struct_b[i] as f64) * 0.45 - (self.struct_r[i] as f64) * 0.10);
-                            self.struct_mass[i].min(shatter.max(0.11))
+                            let oop_res = if self.struct_craft[i] >= 0.25 && (self.struct_oopart_kind[i] & 0x7F) == 2 { 0.45 } else { 1.0 };
+                            let shatter = intensity * (0.48 + (self.struct_b[i] as f64) * 0.45 - (self.struct_r[i] as f64) * 0.10) * oop_res;
+                            self.struct_mass[i].min(shatter.max(0.11 * oop_res))
                         } else {
                             let mut shatter = intensity * (0.20 + (self.struct_b[i] as f64) * 0.42 - (self.struct_r[i] as f64) * 0.16);
                             if kind == 5 {
@@ -2913,6 +3500,12 @@ impl StrataWorld {
                         if self.struct_mass[i] <= 0.08 {
                             self.strata_matter[i] += self.struct_mass[i];
                             self.struct_mass[i] = 0.0;
+                            if self.struct_craft[i] >= 0.25
+                                && (self.struct_oopart_kind[i] & 0x7F) != 0
+                                && (self.struct_oopart_kind[i] & 0x80) == 0
+                            {
+                                self.ooparts_lost_total = self.ooparts_lost_total.saturating_add(1);
+                            }
                             self.struct_alive[i] = 0;
                             self.struct_bonds[i] = 0;
                             self.struct_bond_mask[i] = 0;
@@ -2920,6 +3513,8 @@ impl StrataWorld {
                             self.bridge_was_closed[i] = 0;
                             self.bridge_dist[i] = 255;
                             self.granary_food[i] = 0.0;
+                            self.struct_craft[i] = 0.0;
+                            self.struct_oopart_kind[i] = 0;
                         }
                     }
                 }
@@ -2946,6 +3541,10 @@ impl StrataWorld {
         if self.season > 4 {
             self.season = 1;
             self.year += 1;
+            if self.year >= 3 && self.year_hungry_peak_ratio >= 0.22 {
+                self.famine_years_total = self.famine_years_total.saturating_add(1);
+            }
+            self.year_hungry_peak_ratio = 0.0;
         }
 
         // Layer 3 Low-Frequency Karma Update (3-layer safety brakes)
@@ -2990,16 +3589,31 @@ impl StrataWorld {
         // Generational Evolution (strict population cap max_pop, human-scale ~60-78yr lifespan)
         let focused_id = self.focused_agent_id;
         let in_cat = self.catastrophe.is_some();
-        let hungry_now = self.agents.iter().filter(|a| a.satiety < 0.35).count();
-        if self.year >= 2 && hungry_now * 4 > self.agents.len().max(1) {
-            self.famine_years_total = self.famine_years_total.saturating_add(1);
+        let hungry_now = self.agents.iter().filter(|a| a.satiety < 0.32).count();
+        let hungry_ratio = (hungry_now as f32) / (self.agents.len().max(1) as f32);
+        if hungry_ratio > self.year_hungry_peak_ratio {
+            self.year_hungry_peak_ratio = hungry_ratio;
         }
         let mut fallen_focus: Option<(u32, usize, usize, f32, u32, u8)> = None;
 
         self.agents.sort_by(|a, b| b.energy.total_cmp(&a.energy));
         let mut survivors = Vec::with_capacity(self.max_pop);
         let total_before = self.agents.len();
-        for (i, ag) in self.agents.drain(..).enumerate() {
+        for (i, mut ag) in self.agents.drain(..).enumerate() {
+            // Weak immunity slowly wanes each season (~4.5yr half-life)
+            ag.acquired_immunity *= 0.96;
+            // Childhood developmental plasticity driven by abundance vs deprivation (centered around baseline 0)
+            if ag.age_years < 16.0 {
+                if ag.satiety > 0.86 && ag.health_state == 0 && ag.energy > 0.85 {
+                    ag.cog_dev = (ag.cog_dev + 0.08).min(3.0);
+                } else if ag.satiety < 0.35 || ag.health_state == 2 {
+                    ag.cog_dev = (ag.cog_dev - 0.24).max(-5.0);
+                } else {
+                    ag.cog_dev *= 0.96;
+                }
+            }
+            ag.role_tag = compute_role_tag(&ag);
+
             let old_pen = if ag.age_years > 56.0 {
                 ((ag.age_years - 56.0) as f64) * 0.016
             } else {
@@ -3008,9 +3622,26 @@ impl StrataWorld {
             let rem = total_before - i - 1;
             let die_starve = ag.energy <= 0.10 || (ag.satiety <= 0.02 && ag.hunger_ticks >= 28);
             let die_age = self.evo_rng.next_f64() < old_pen;
-            if (die_starve || die_age) && (survivors.len() + rem >= self.min_pop) {
+            let die_plague = ag.health_state == 2
+                && self.evo_rng.next_f64()
+                    < (0.14
+                        * if ag.satiety < 0.35 { 1.55 } else { 1.0 }
+                        * if ag.age_years > 58.0 || ag.age_years < 8.0 { 1.4 } else { 1.0 }
+                        * (1.0 - (ag.dna.immunity_base as f64) * 0.45));
+            if (die_starve || die_age || die_plague) && (survivors.len() + rem >= self.min_pop) {
+                if die_plague {
+                    self.plague_deaths_total = self.plague_deaths_total.saturating_add(1);
+                }
                 if focused_id != 0 && ag.id == focused_id {
-                    let cause = if in_cat { 3 } else if die_starve { 2 } else { 1 };
+                    let cause = if in_cat {
+                        3
+                    } else if die_plague {
+                        4
+                    } else if die_starve {
+                        2
+                    } else {
+                        1
+                    };
                     fallen_focus = Some((ag.id, ag.x, ag.y, ag.age_years, ag.structures_built, cause));
                 }
                 continue;
@@ -3032,7 +3663,7 @@ impl StrataWorld {
                 && !focus_has_child
                 && ag.age_years > 38.0
                 && ag.energy > 0.55;
-            let can_reproduce = (ag.energy > 0.90 && ag.satiety > 0.42 && self.evo_rng.next_f64() < 0.46)
+            let can_reproduce = (ag.health_state == 0 && ag.energy > 0.90 && ag.satiety > 0.42 && self.evo_rng.next_f64() < 0.46)
                 || (focused_elder_heir && self.evo_rng.next_f64() < 0.35);
 
             if can_reproduce {
@@ -3081,6 +3712,12 @@ impl StrataWorld {
                     satiety: 0.72,
                     last_meal_kind: 0,
                     hunger_ticks: 0,
+                    cog_dev: 0.0,
+                    health_state: 0,
+                    disease_ticks: 0,
+                    acquired_immunity: 0.0,
+                    strain_seen: 0,
+                    stress_cause: 0,
                 });
                 if ag.bond_strength < 0.45 {
                     ag.bond_partner_id = id;
@@ -3111,8 +3748,7 @@ impl StrataWorld {
             let id = self.next_agent_id;
             self.next_agent_id += 1;
             let sex = derive_agent_sex(self.seed, id);
-            let init_role = if dna.g_scar < -0.10 { 3 } else if dna.arch[4] > 0.60 { 2 } else { 0 };
-            survivors.push(Agent {
+            let mut new_ag = Agent {
                 id,
                 parent_id: p_id,
                 lineage_id: l_id,
@@ -3140,12 +3776,20 @@ impl StrataWorld {
                 bond_partner_id: p_id,
                 bond_kind: if p_id != 0 { 1 } else { 0 },
                 bond_strength: if p_id != 0 { 0.42 } else { 0.0 },
-                role_tag: init_role,
+                role_tag: 0,
                 social_icon: 0,
                 satiety: 0.72,
                 last_meal_kind: 0,
                 hunger_ticks: 0,
-            });
+                cog_dev: 0.0,
+                health_state: 0,
+                disease_ticks: 0,
+                acquired_immunity: 0.0,
+                strain_seen: 0,
+                stress_cause: 0,
+            };
+            new_ag.role_tag = compute_role_tag(&new_ag);
+            survivors.push(new_ag);
         }
         self.agents = survivors;
 
@@ -3348,6 +3992,7 @@ impl StrataWorld {
         let mut forest_tiles = 0usize;
         let mut food_sum = 0.0f32;
         let mut granaries = 0u32;
+        let mut ooparts_c = 0u32;
         let snow_mix = if self.weather_kind == 4 {
             self.weather_intensity.clamp(0.0, 1.0)
         } else if self.season == 4 {
@@ -3372,8 +4017,13 @@ impl StrataWorld {
             let water = self.water[i];
             let strata = self.strata_matter[i] as f32;
             food_sum += self.tile_food[i] + self.granary_food[i];
-            if self.struct_alive[i] == 1 && self.granary_food[i] > 0.25 {
+            let is_active_granary = self.struct_alive[i] == 1 && self.granary_food[i] > 0.40;
+            if is_active_granary {
                 granaries += 1;
+            }
+            let is_intact_oopart = self.is_intact_oopart(i);
+            if is_intact_oopart {
+                ooparts_c += 1;
             }
 
             let t_off = i * TILE_STRIDE;
@@ -3415,13 +4065,24 @@ impl StrataWorld {
                 let s_gs = self.struct_g_scar[i];
                 let s_bd = self.struct_bonds[i] as f32;
                 let s_bm = self.struct_bond_mask[i] as f32;
-                // Encoded topology code for GPU shader: 0=normal, 1.0=closed bridge, 1.25=unclosed/collapsing bridge, 2=corridor, 3=megastructure
+                // Encoded topology code for GPU shader:
+                // 0=normal, 0.25=rare granary, 0.38=OOPArt granary, 0.42=OOPArt hall,
+                // 1.0=closed bridge, 1.08=OOPArt closed bridge, 1.25=unclosed/collapsing bridge,
+                // 2.0=corridor, 3.0=megastructure, 3.25=OOPArt megastructure
                 let gpu_code = if alive == 2 {
-                    if self.bridge_closed[i] == 1 { 1.0 } else { 1.25 }
+                    if self.bridge_closed[i] == 1 {
+                        if is_intact_oopart { 1.08 } else { 1.0 }
+                    } else {
+                        1.25
+                    }
                 } else if topo == 3 {
-                    3.0
+                    if is_intact_oopart { 3.25 } else { 3.0 }
                 } else if topo == 2 {
                     2.0
+                } else if is_active_granary {
+                    if is_intact_oopart { 0.38 } else { 0.25 }
+                } else if is_intact_oopart {
+                    0.42
                 } else {
                     0.0
                 };
@@ -3531,7 +4192,7 @@ impl StrataWorld {
             if ag.bond_partner_id != 0 && ag.bond_strength > 0.15 {
                 bonded_citizens += 1;
             }
-            if ag.satiety < 0.35 {
+            if ag.satiety < 0.32 {
                 hungry_c += 1;
             }
             if focused_id != 0 && ag.id == focused_id {
@@ -3688,10 +4349,17 @@ impl StrataWorld {
             granaries as f64,
             hungry_c as f64,
             self.famine_years_total as f64,
+            self.infected_count as f64,
+            self.epidemic_waves_total as f64,
+            self.plague_deaths_total as f64,
+            ooparts_c as f64,
+            self.ooparts_created_total as f64,
+            self.ooparts_lost_total as f64,
         ];
         self.food_total_supply = food_sum;
         self.granary_count = granaries;
         self.hungry_citizens = hungry_c;
+        self.active_ooparts = ooparts_c;
 
         self.sync_focus_packed();
     }
@@ -3733,6 +4401,9 @@ impl StrataWorld {
         let mut near_rumor_carriers = 0u32;
         let mut near_forest = 0u32;
         let mut near_food_sum = 0.0_f64;
+        let mut near_sick = 0u32;
+        let mut near_ooparts = 0u32;
+        let mut near_lost_ooparts = 0u32;
 
         let r: isize = 2;
         for dy in -r..=r {
@@ -3752,6 +4423,14 @@ impl StrataWorld {
                     if al == 2 { near_bridge += 1; }
                     if tp == 2 { near_corridor += 1; }
                     if tp == 3 { near_mega += 1; }
+                    let okind = self.struct_oopart_kind[ni];
+                    if (okind & 0x7F) != 0 {
+                        if self.struct_craft[ni] >= 0.25 && (okind & 0x80) == 0 {
+                            near_ooparts += 1;
+                        } else if (okind & 0x80) != 0 {
+                            near_lost_ooparts += 1;
+                        }
+                    }
                 } else {
                     if tp == 1 { near_courtyard += 1; }
                     if self.forest[ni] >= 0.28 { near_forest += 1; }
@@ -3781,6 +4460,9 @@ impl StrataWorld {
                 if other.rumor_strength > 0.10 {
                     near_rumor_carriers += 1;
                 }
+                if other.health_state == 2 {
+                    near_sick += 1;
+                }
             }
         }
 
@@ -3796,6 +4478,16 @@ impl StrataWorld {
             5.0 // regular building
         } else {
             0.0 // open lane / terrain
+        };
+
+        let eff_cog = ag.effective_cognition();
+        // Strictly coarse qualitative tier (0=ordinary, 1=bright, 2=visionary) — ZERO numeric IQ exposed!
+        let focus_mind_tier = if eff_cog >= 150.0 {
+            2.0
+        } else if eff_cog >= 122.0 {
+            1.0
+        } else {
+            0.0
         };
 
         self.focus_packed[0] = 1.0;
@@ -3868,5 +4560,11 @@ impl StrataWorld {
         self.focus_packed[67] = ag.satiety as f64;
         self.focus_packed[68] = ag.last_meal_kind as f64;
         self.focus_packed[69] = near_food_sum;
+        self.focus_packed[70] = ag.stress_cause as f64;
+        self.focus_packed[71] = ag.health_state as f64;
+        self.focus_packed[72] = near_sick as f64;
+        self.focus_packed[73] = focus_mind_tier;
+        self.focus_packed[74] = near_ooparts as f64;
+        self.focus_packed[75] = near_lost_ooparts as f64;
     }
 }

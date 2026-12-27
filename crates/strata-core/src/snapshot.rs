@@ -8,7 +8,7 @@ use crate::world::{
 };
 
 const SNAPSHOT_MAGIC: &[u8; 8] = b"STRATA01";
-const SNAPSHOT_VERSION: u32 = 5;
+const SNAPSHOT_VERSION: u32 = 6;
 
 #[inline]
 fn put_u8(out: &mut Vec<u8>, v: u8) {
@@ -166,6 +166,17 @@ impl StrataWorld {
         put_u16(&mut out, self.weather_timer);
         put_u32(&mut out, self.bridges_collapsed_total);
         put_u32(&mut out, self.famine_years_total);
+        put_f32(&mut out, self.year_hungry_peak_ratio);
+        put_u16(&mut out, self.active_strain_id);
+        put_u32(&mut out, self.epidemic_cooldown);
+        put_u8(&mut out, if self.epidemic_wave_counted { 1 } else { 0 });
+        put_u32(&mut out, self.infected_count);
+        put_u32(&mut out, self.epidemic_waves_total);
+        put_u32(&mut out, self.plague_deaths_total);
+        put_u32(&mut out, self.active_ooparts);
+        put_u32(&mut out, self.gifted_born_total);
+        put_u32(&mut out, self.ooparts_created_total);
+        put_u32(&mut out, self.ooparts_lost_total);
 
         // Ephemeral vortices
         put_u32(&mut out, self.vortices.len() as u32);
@@ -206,6 +217,7 @@ impl StrataWorld {
             put_f32(&mut out, self.tile_food[i]);
             put_u8(&mut out, self.tile_food_kind[i]);
             put_f32(&mut out, self.granary_food[i]);
+            put_f32(&mut out, self.tile_miasma_sick[i]);
         }
 
         // Sparse alive structures (exact f64 struct_mass!)
@@ -234,6 +246,8 @@ impl StrataWorld {
                 put_u8(&mut out, self.struct_bond_mask[i]);
                 put_u32(&mut out, self.struct_gen[i]);
                 put_u8(&mut out, self.bridge_was_closed[i]);
+                put_f32(&mut out, self.struct_craft[i]);
+                put_u8(&mut out, self.struct_oopart_kind[i]);
             }
         }
 
@@ -285,6 +299,14 @@ impl StrataWorld {
             put_f32(&mut out, ag.satiety);
             put_u8(&mut out, ag.last_meal_kind);
             put_u16(&mut out, ag.hunger_ticks);
+            put_f32(&mut out, ag.dna.immunity_base);
+            put_f32(&mut out, ag.dna.cog_potential);
+            put_f32(&mut out, ag.cog_dev);
+            put_u8(&mut out, ag.health_state);
+            put_u16(&mut out, ag.disease_ticks);
+            put_f32(&mut out, ag.acquired_immunity);
+            put_u16(&mut out, ag.strain_seen);
+            put_u8(&mut out, ag.stress_cause);
         }
 
         out
@@ -412,6 +434,31 @@ impl StrataWorld {
         } else {
             0
         };
+        if version >= 6 {
+            w.year_hungry_peak_ratio = get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.0, 1.0);
+            w.active_strain_id = get_u16(data, &mut pos).ok_or(3u32)?;
+            w.epidemic_cooldown = get_u32(data, &mut pos).ok_or(3u32)?;
+            w.epidemic_wave_counted = get_u8(data, &mut pos).ok_or(3u32)? != 0;
+            w.infected_count = get_u32(data, &mut pos).ok_or(3u32)?;
+            w.epidemic_waves_total = get_u32(data, &mut pos).ok_or(3u32)?;
+            w.plague_deaths_total = get_u32(data, &mut pos).ok_or(3u32)?;
+            w.active_ooparts = get_u32(data, &mut pos).ok_or(3u32)?;
+            w.gifted_born_total = get_u32(data, &mut pos).ok_or(3u32)?;
+            w.ooparts_created_total = get_u32(data, &mut pos).ok_or(3u32)?;
+            w.ooparts_lost_total = get_u32(data, &mut pos).ok_or(3u32)?;
+        } else {
+            w.year_hungry_peak_ratio = 0.0;
+            w.active_strain_id = 1;
+            w.epidemic_cooldown = (w.ticks_per_season * 14) as u32;
+            w.epidemic_wave_counted = false;
+            w.infected_count = 0;
+            w.epidemic_waves_total = 0;
+            w.plague_deaths_total = 0;
+            w.active_ooparts = 0;
+            w.gifted_born_total = 0;
+            w.ooparts_created_total = 0;
+            w.ooparts_lost_total = 0;
+        }
 
         let v_len = get_u32(data, &mut pos).ok_or(3u32)?;
         if v_len > 1024 {
@@ -456,6 +503,8 @@ impl StrataWorld {
         w.struct_bonds.fill(0);
         w.struct_bond_mask.fill(0);
         w.struct_gen.fill(0);
+        w.struct_craft.fill(0.0);
+        w.struct_oopart_kind.fill(0);
         w.bridge_closed.fill(0);
         w.bridge_dist.fill(255);
         w.bridge_was_closed.fill(0);
@@ -493,7 +542,7 @@ impl StrataWorld {
             if version >= 5 {
                 w.tile_food[i] = get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.0, 1.5);
                 w.tile_food_kind[i] = get_u8(data, &mut pos).ok_or(3u32)?.min(3);
-                w.granary_food[i] = get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.0, 3.0);
+                w.granary_food[i] = get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.0, 15.0);
             } else if w.water[i] <= 0.68 {
                 if w.struct_topo[i] == 1 {
                     w.tile_food_kind[i] = 3;
@@ -507,6 +556,11 @@ impl StrataWorld {
                 }
                 w.granary_food[i] = 0.0;
             }
+            w.tile_miasma_sick[i] = if version >= 6 {
+                get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
         }
 
         let alive_count = get_u32(data, &mut pos).ok_or(3u32)? as usize;
@@ -536,6 +590,13 @@ impl StrataWorld {
             } else {
                 0
             };
+            if version >= 6 {
+                w.struct_craft[idx] = get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.0, 1.0);
+                w.struct_oopart_kind[idx] = get_u8(data, &mut pos).ok_or(3u32)?;
+            } else {
+                w.struct_craft[idx] = 0.0;
+                w.struct_oopart_kind[idx] = 0;
+            }
         }
 
         let ag_len = get_u32(data, &mut pos).ok_or(3u32)? as usize;
@@ -599,7 +660,7 @@ impl StrataWorld {
                     get_u32(data, &mut pos).ok_or(3u32)?,
                     get_u8(data, &mut pos).ok_or(3u32)?.min(3),
                     get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.0, 1.0),
-                    Some(get_u8(data, &mut pos).ok_or(3u32)?.min(4)),
+                    Some(get_u8(data, &mut pos).ok_or(3u32)?.min(if version >= 6 { 5 } else { 4 })),
                 )
             } else {
                 (0u32, 0u8, 0.0f32, None)
@@ -613,6 +674,21 @@ impl StrataWorld {
             } else {
                 (0.72f32, 0u8, 0u16)
             };
+            let (immunity_base, cog_potential, cog_dev, health_state, disease_ticks, acquired_immunity, strain_seen, stress_cause) =
+                if version >= 6 {
+                    (
+                        get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.15, 0.90),
+                        get_f32(data, &mut pos).ok_or(3u32)?.clamp(55.0, 190.0),
+                        get_f32(data, &mut pos).ok_or(3u32)?.clamp(-6.0, 6.0),
+                        get_u8(data, &mut pos).ok_or(3u32)?.min(3),
+                        get_u16(data, &mut pos).ok_or(3u32)?,
+                        get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.0, 0.95),
+                        get_u16(data, &mut pos).ok_or(3u32)?,
+                        get_u8(data, &mut pos).ok_or(3u32)?.min(4),
+                    )
+                } else {
+                    (0.50f32, 95.0f32, 0.0f32, 0u8, 0u16, 0.0f32, 0u16, 0u8)
+                };
 
             let mut ag = Agent {
                 id,
@@ -637,6 +713,8 @@ impl StrataWorld {
                     arch,
                     dialect,
                     gen,
+                    immunity_base,
+                    cog_potential,
                 },
                 gut_tone,
                 energy,
@@ -657,6 +735,12 @@ impl StrataWorld {
                 satiety,
                 last_meal_kind,
                 hunger_ticks,
+                cog_dev,
+                health_state,
+                disease_ticks,
+                acquired_immunity,
+                strain_seen,
+                stress_cause,
             };
             ag.role_tag = saved_role.unwrap_or_else(|| compute_role_tag(&ag));
             w.agents.push(ag);
