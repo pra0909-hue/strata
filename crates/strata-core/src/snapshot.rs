@@ -8,7 +8,7 @@ use crate::world::{
 };
 
 const SNAPSHOT_MAGIC: &[u8; 8] = b"STRATA01";
-const SNAPSHOT_VERSION: u32 = 4;
+const SNAPSHOT_VERSION: u32 = 5;
 
 #[inline]
 fn put_u8(out: &mut Vec<u8>, v: u8) {
@@ -165,6 +165,7 @@ impl StrataWorld {
         put_f32(&mut out, self.weather_intensity);
         put_u16(&mut out, self.weather_timer);
         put_u32(&mut out, self.bridges_collapsed_total);
+        put_u32(&mut out, self.famine_years_total);
 
         // Ephemeral vortices
         put_u32(&mut out, self.vortices.len() as u32);
@@ -202,6 +203,9 @@ impl StrataWorld {
             put_f32(&mut out, self.struct_dialect[i]);
             put_f32(&mut out, self.tile_rumor[i]);
             put_f32(&mut out, self.forest[i]);
+            put_f32(&mut out, self.tile_food[i]);
+            put_u8(&mut out, self.tile_food_kind[i]);
+            put_f32(&mut out, self.granary_food[i]);
         }
 
         // Sparse alive structures (exact f64 struct_mass!)
@@ -278,6 +282,9 @@ impl StrataWorld {
             put_u8(&mut out, ag.bond_kind);
             put_f32(&mut out, ag.bond_strength);
             put_u8(&mut out, ag.role_tag);
+            put_f32(&mut out, ag.satiety);
+            put_u8(&mut out, ag.last_meal_kind);
+            put_u16(&mut out, ag.hunger_ticks);
         }
 
         out
@@ -400,6 +407,11 @@ impl StrataWorld {
         } else {
             0
         };
+        w.famine_years_total = if version >= 5 {
+            get_u32(data, &mut pos).ok_or(3u32)?
+        } else {
+            0
+        };
 
         let v_len = get_u32(data, &mut pos).ok_or(3u32)?;
         if v_len > 1024 {
@@ -477,6 +489,23 @@ impl StrataWorld {
                 } else {
                     0.0
                 };
+            }
+            if version >= 5 {
+                w.tile_food[i] = get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.0, 1.5);
+                w.tile_food_kind[i] = get_u8(data, &mut pos).ok_or(3u32)?.min(3);
+                w.granary_food[i] = get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.0, 3.0);
+            } else if w.water[i] <= 0.68 {
+                if w.struct_topo[i] == 1 {
+                    w.tile_food_kind[i] = 3;
+                    w.tile_food[i] = (0.30 + w.fertility[i] * 0.55).min(0.95);
+                } else if w.forest[i] >= 0.24 {
+                    w.tile_food_kind[i] = 2;
+                    w.tile_food[i] = (0.24 + w.forest[i] * 0.55).min(0.90);
+                } else {
+                    w.tile_food_kind[i] = 0;
+                    w.tile_food[i] = (0.14 * w.fertility[i]).min(0.20);
+                }
+                w.granary_food[i] = 0.0;
             }
         }
 
@@ -575,6 +604,15 @@ impl StrataWorld {
             } else {
                 (0u32, 0u8, 0.0f32, None)
             };
+            let (satiety, last_meal_kind, hunger_ticks) = if version >= 5 {
+                (
+                    get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.0, 1.0),
+                    get_u8(data, &mut pos).ok_or(3u32)?.min(4),
+                    get_u16(data, &mut pos).ok_or(3u32)?,
+                )
+            } else {
+                (0.72f32, 0u8, 0u16)
+            };
 
             let mut ag = Agent {
                 id,
@@ -616,6 +654,9 @@ impl StrataWorld {
                 bond_strength,
                 role_tag: 0,
                 social_icon: 0,
+                satiety,
+                last_meal_kind,
+                hunger_ticks,
             };
             ag.role_tag = saved_role.unwrap_or_else(|| compute_role_tag(&ag));
             w.agents.push(ag);

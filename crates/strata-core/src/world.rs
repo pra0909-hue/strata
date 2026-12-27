@@ -14,8 +14,8 @@ pub const COMPACT_TREE_STRIDE: usize = 8;
 pub const DRAMA_STRIDE: usize = 5;
 pub const MAX_DRAMA_MARKERS: usize = 24;
 pub const AGENT_STRIDE: usize = 8;
-pub const TELEMETRY_LEN: usize = 40;
-pub const FOCUS_LEN: usize = 67;
+pub const TELEMETRY_LEN: usize = 44;
+pub const FOCUS_LEN: usize = 70;
 pub const EMBED_DIM: usize = 24;
 pub const SIM_SECONDS_PER_YEAR: f64 = 365.0 * 86_400.0;
 
@@ -87,7 +87,10 @@ pub struct Agent {
     pub bond_kind: u8, // 0=none, 1=kin, 2=craft_mate, 3=hearth_neighbor
     pub bond_strength: f32,
     pub role_tag: u8,    // 0=wanderer, 1=mason, 2=bridge_walker, 3=ruin_scavenger, 4=hearth_keeper
-    pub social_icon: u8, // ephemeral: 0=none, 1=rumor, 2=alert, 3=hearth, 4=co_build, 5=rain_shelter
+    pub social_icon: u8, // ephemeral: 0=none, 1=rumor, 2=alert, 3=hearth, 4=co_build, 5=rain_shelter, 6=granary_share
+    pub satiety: f32,    // 0.0..=1.0 organic food fullness (strictly decoupled from mineral f64 mass)
+    pub last_meal_kind: u8, // 0=none, 1=river_fish, 2=forest_fruit, 3=courtyard_crop, 4=granary_grain
+    pub hunger_ticks: u16,
 }
 
 #[derive(Clone, Debug)]
@@ -185,6 +188,16 @@ pub struct StrataWorld {
 
     // Living woodland ecology (strictly decoupled from mineral f64 mass reservoir!)
     pub forest: Vec<f32>,
+
+    // v2.3 Organic food circulation & emergent granaries (strictly decoupled from mineral f64 mass!)
+    pub tile_food: Vec<f32>,
+    pub tile_food_kind: Vec<u8>, // 0=none, 1=river_fish, 2=forest_fruit, 3=courtyard_crop
+    pub granary_food: Vec<f32>,
+    pub(crate) near_river_land: Vec<u8>,
+    pub food_total_supply: f32,
+    pub granary_count: u32,
+    pub hungry_citizens: u32,
+    pub famine_years_total: u32,
 
     // Autonomous seasonal weather (0=clear, 1=mist, 2=rain, 3=storm, 4=snow)
     pub weather_kind: u8,
@@ -356,6 +369,14 @@ impl StrataWorld {
             rumor_cell_str: vec![0.0; cells],
             rumor_cell_tone: vec![0.0; cells],
             forest: vec![0.0; cells],
+            tile_food: vec![0.0; cells],
+            tile_food_kind: vec![0; cells],
+            granary_food: vec![0.0; cells],
+            near_river_land: vec![0; cells],
+            food_total_supply: 0.0,
+            granary_count: 0,
+            hungry_citizens: 0,
+            famine_years_total: 0,
             weather_kind: 0,
             weather_intensity: 0.0,
             weather_timer: 26,
@@ -505,6 +526,20 @@ impl StrataWorld {
             }
         }
         self.recompute_land_banks();
+        for i in 0..self.cells {
+            if self.water[i] <= 0.68 {
+                if self.forest[i] >= 0.24 {
+                    self.tile_food_kind[i] = 2;
+                    self.tile_food[i] = (0.25 + self.forest[i] * 0.55).min(0.90);
+                } else if self.near_river_land[i] == 1 {
+                    self.tile_food_kind[i] = 1;
+                    self.tile_food[i] = (0.28 + self.fertility[i] * 0.45).min(0.85);
+                } else {
+                    self.tile_food_kind[i] = 0;
+                    self.tile_food[i] = (0.14 * self.fertility[i]).min(0.20);
+                }
+            }
+        }
     }
 
     /// Labels static connected components of land (`water <= 0.68`) once per basin init/load.
@@ -540,6 +575,28 @@ impl StrataWorld {
                 }
             }
             cur_bank += 1;
+        }
+        // Precompute dry land tiles within Manhattan distance <= 2 of river water for fishery food
+        self.near_river_land.fill(0);
+        for y in 0..n {
+            for x in 0..n {
+                let i = y * n + x;
+                if self.water[i] > 0.68 {
+                    continue;
+                }
+                let y0 = (y as isize - 2).max(0) as usize;
+                let y1 = (y as isize + 2).min(n as isize - 1) as usize;
+                let x0 = (x as isize - 2).max(0) as usize;
+                let x1 = (x as isize + 2).min(n as isize - 1) as usize;
+                'water_scan: for ly in y0..=y1 {
+                    for lx in x0..=x1 {
+                        if lx.abs_diff(x) + ly.abs_diff(y) <= 2 && self.water[ly * n + lx] > 0.68 {
+                            self.near_river_land[i] = 1;
+                            break 'water_scan;
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -846,6 +903,9 @@ impl StrataWorld {
                 bond_strength: 0.0,
                 role_tag: 0,
                 social_icon: 0,
+                satiety: self.agent_rng.range_f64(0.65, 0.90) as f32,
+                last_meal_kind: 0,
+                hunger_ticks: 0,
             });
             if let Some(last) = self.agents.last_mut() {
                 last.role_tag = compute_role_tag(last);
@@ -1202,11 +1262,13 @@ impl StrataWorld {
                     + if crowd_pref > 0.20 && occ <= 1.0 { 0.008 } else { 0.0 }
                     + g_scar.max(0.0) * local_scar * 0.052
                     + (0.48 - ag.energy).max(0.0) * 0.095
+                    + (0.38 - ag.satiety as f64).max(0.0) * 0.055
                     + if self.weather_kind == 3 && alive == 0 && topo != 1 { 0.026 * (self.weather_intensity as f64) } else if self.weather_kind == 2 && alive == 0 && topo != 1 { 0.007 * (self.weather_intensity as f64) } else { 0.0 }
                     + if in_cat { 0.055 } else { 0.0 };
                 let comfort = (crowd_pref - 0.10).max(0.0) * local_crowd.min(4.0) * 0.011
                     + (-g_scar).max(0.0) * local_scar * 0.014
                     + (ag.energy - 0.85).clamp(0.0, 0.60) * 0.006
+                    + (ag.satiety as f64 - 0.72).max(0.0) * 0.012
                     + if topo == 1 { 0.014 } else { 0.0 }
                     + if ag.state == 4 { 0.018 } else { 0.0 }
                     + if forest_v > 0.25 || (fert_v > 0.72 && local_scar < 0.15) { 0.005 } else { 0.0 }
@@ -1559,6 +1621,8 @@ impl StrataWorld {
                 3 // hearth_gather
             } else if rain_active && self.struct_alive[ci] != 0 {
                 5 // rain_shelter
+            } else if ag.satiety > 0.76 && self.granary_food[ci] > 0.35 {
+                6 // granary_share
             } else {
                 0
             };
@@ -1721,11 +1785,13 @@ impl StrataWorld {
                     + if crowd_pref > 0.20 && occ <= 1.0 { 0.008 } else { 0.0 }
                     + g_scar.max(0.0) * local_scar * 0.052
                     + (0.48 - ag.energy).max(0.0) * 0.095
+                    + (0.38 - ag.satiety as f64).max(0.0) * 0.055
                     + if weather_kind == 3 && alive == 0 && topo != 1 { 0.026 * weather_int } else if weather_kind == 2 && alive == 0 && topo != 1 { 0.007 * weather_int } else { 0.0 }
                     + if in_cat { 0.055 } else { 0.0 };
                 let comfort = (crowd_pref - 0.10).max(0.0) * local_crowd.min(4.0) * 0.011
                     + (-g_scar).max(0.0) * local_scar * 0.014
                     + (ag.energy - 0.85).clamp(0.0, 0.60) * 0.006
+                    + (ag.satiety as f64 - 0.72).max(0.0) * 0.012
                     + if topo == 1 { 0.014 } else { 0.0 }
                     + if ag.state == 4 { 0.018 } else { 0.0 }
                     + if forest_v > 0.25 || (fert_v > 0.72 && local_scar < 0.15) { 0.005 } else { 0.0 }
@@ -1759,6 +1825,8 @@ impl StrataWorld {
             // pymdp Active Inference Policy Precision: P(u) = softmax(gamma(b_gut) * neg_efe + lnE_L3)
             let gamma = (1.85 * (0.42 * gut_tone).exp()).clamp(0.75, 4.2);
             let [w_fert, w_strata, w_trail] = niche;
+            let cur_satiety = self.agents[a_idx].satiety as f64;
+            let hunger_drive = (0.72 - cur_satiety).clamp(0.0, 0.72) * 2.5;
             let mut logits = [-1e9f64; 5];
             let mut max_logit = -1e9f64;
             let cur_elev = self.elevation[cur_idx] as f64;
@@ -1825,10 +1893,19 @@ impl StrataWorld {
                     0.0
                 } + night_pull;
 
+                let food_avail = (self.tile_food[ni] + self.granary_food[ni].min(1.0)) as f64;
+                let bridge_forage = if alive == 2 && self.bridge_closed[ni] == 1 && cur_satiety < 0.50 {
+                    0.45 * hunger_drive
+                } else {
+                    0.0
+                };
+
                 let c_term = if alive != 0 { (self.struct_c[ni] as f64) * 1.1 } else { 0.0 };
                 let neg_efe = w_fert * (self.fertility[ni] as f64) * 2.2
                     + w_strata * (self.strata_matter[ni].min(3.0) * 1.15 + (self.shared_scar[ni] as f64) * 1.6)
                     + w_trail * ((self.trails[ni] as f64) * 1.9 + c_term)
+                    + hunger_drive * food_avail
+                    + bridge_forage
                     + social_pull
                     - crowd_pen
                     - 1.70 * g_scar * (self.shared_scar[ni] as f64)
@@ -1974,13 +2051,77 @@ impl StrataWorld {
                 0.0
             };
 
+            // v2.3 Organic meal foraging & granary storage (strictly decoupled from mineral f64 mass!)
+            let sat_drain = 0.022_f32
+                + if moved { 0.006 } else { 0.0 }
+                + if self.season == 4 { 0.004 } else { 0.0 };
+            let mut meal_energy = 0.0_f64;
+            let mut ate_event = false;
+            let mut hungry_event = false;
+            let hunger_cost;
+            {
+                let ag = &mut self.agents[a_idx];
+                ag.satiety = (ag.satiety - sat_drain).max(0.0);
+                let prev_sat = ag.satiety;
+                let mut ate_bite = 0.0_f32;
+                if ag.satiety < 0.76 && self.tile_food[new_idx] >= 0.05 {
+                    let bite = (0.86 - ag.satiety).min(0.28).min(self.tile_food[new_idx]);
+                    self.tile_food[new_idx] -= bite;
+                    ag.satiety = (ag.satiety + bite * 1.45).min(1.0);
+                    if self.tile_food_kind[new_idx] != 0 {
+                        ag.last_meal_kind = self.tile_food_kind[new_idx];
+                    }
+                    ate_bite = bite;
+                    meal_energy = (bite as f64) * 0.14;
+                } else if ag.satiety < 0.64 && self.granary_food[new_idx] >= 0.05 {
+                    let bite = (0.82 - ag.satiety).min(0.26).min(self.granary_food[new_idx]);
+                    self.granary_food[new_idx] -= bite;
+                    ag.satiety = (ag.satiety + bite * 1.50).min(1.0);
+                    ag.last_meal_kind = 4;
+                    ate_bite = bite;
+                    meal_energy = (bite as f64) * 0.15;
+                } else if ag.satiety > 0.78
+                    && self.season != 4
+                    && alive == 1
+                    && self.struct_m[new_idx] > 0.44
+                    && self.struct_bonds[new_idx] >= 2
+                    && self.granary_food[new_idx] < 2.55
+                {
+                    let deposit = 0.06_f32.min(2.60 - self.granary_food[new_idx]);
+                    self.granary_food[new_idx] += deposit;
+                }
+                if ate_bite >= 0.08 {
+                    ag.hunger_ticks = 0;
+                    if prev_sat < 0.58 {
+                        ate_event = true;
+                    }
+                }
+                if ag.satiety < 0.30 {
+                    ag.hunger_ticks = ag.hunger_ticks.saturating_add(1);
+                    if ag.hunger_ticks >= 4 {
+                        hungry_event = true;
+                    }
+                }
+                hunger_cost = if ag.satiety < 0.25 { 0.011 } else { 0.0 };
+            }
+            if is_focused {
+                if ate_event { self.focus_recent_events |= 1 << 15; }
+                if hungry_event { self.focus_recent_events |= 1 << 16; }
+            }
+
             let friction = local_crowd * 0.12 + g_scar.max(0.0) * local_scar * 0.14;
             let crowd_cost = (self.occ_scratch[new_idx].saturating_sub(2) as f64) * 0.012;
             let cost = 0.031 + friction * 0.014 + crowd_cost + self.l1_miasma * 0.009;
 
             let new_energy = {
                 let ag = &mut self.agents[a_idx];
-                ag.energy = (ag.energy + fert_harvest + strata_harvest + trail_harvest + st_e_draw - cost).clamp(0.0, 1.45);
+                ag.energy = (ag.energy
+                    + (fert_harvest + strata_harvest + trail_harvest) * 0.90
+                    + meal_energy
+                    + st_e_draw
+                    - cost
+                    - hunger_cost)
+                    .clamp(0.0, 1.45);
                 ag.state = if in_cat {
                     3
                 } else if resting_hearth {
@@ -2198,9 +2339,34 @@ impl StrataWorld {
                         } else {
                             self.forest[i] = 0.0;
                         }
+
+                        // v2.3 Seasonal organic food regrowth (strictly decoupled from mineral f64 mass)
+                        let scar_pen = (1.0 - self.shared_scar[i] * 1.15).clamp(0.15, 1.0);
+                        let (f_kind, f_cap, f_regen) = if self.struct_topo[i] == 1 {
+                            let s_mul = match self.season { 1 => 0.88, 2 => 1.05, 3 => 1.12, _ => 0.52 };
+                            (3u8, ((0.35 + self.fertility[i] * 0.72) * s_mul * scar_pen).clamp(0.0, 1.15), 0.032_f32)
+                        } else if self.forest[i] >= 0.24 {
+                            let s_mul = match self.season { 1 => 0.78, 2 => 0.98, 3 => 1.20, _ => 0.28 };
+                            (2u8, ((0.24 + self.forest[i] * 0.78) * s_mul * scar_pen).clamp(0.0, 1.15), 0.026_f32)
+                        } else if self.near_river_land[i] == 1 {
+                            let s_mul = match self.season { 1 => 1.08, 2 => 1.02, 3 => 0.85, _ => 0.34 };
+                            (1u8, ((0.28 + self.fertility[i] * 0.64) * s_mul * scar_pen).clamp(0.0, 1.10), 0.030_f32)
+                        } else {
+                            let s_mul = if self.season == 4 { 0.42 } else { 1.0 };
+                            (0u8, (0.16 * self.fertility[i] * s_mul * scar_pen).clamp(0.0, 0.30), 0.012_f32)
+                        };
+                        self.tile_food_kind[i] = f_kind;
+                        if self.tile_food[i] < f_cap {
+                            self.tile_food[i] = (self.tile_food[i] + f_regen * (f_cap - self.tile_food[i])).min(f_cap);
+                        } else {
+                            self.tile_food[i] = (self.tile_food[i] * 0.988).max(f_cap);
+                        }
                     } else {
                         self.struct_topo[i] = 0;
                         self.forest[i] = 0.0;
+                        self.tile_food[i] = 0.0;
+                        self.tile_food_kind[i] = 0;
+                        self.granary_food[i] = 0.0;
                     }
                     continue;
                 }
@@ -2290,6 +2456,52 @@ impl StrataWorld {
                         self.shared_scar[i] = (self.shared_scar[i] + emit).min(1.0);
                         self.fertility[i] = (self.fertility[i] - emit * 0.65).max(0.05);
                     }
+                }
+
+                // v2.3 Occupied riverbank fishery refresh & emergent granary storage (struct_m > 0.44 && bonds >= 2)
+                if alive == 1 {
+                    let scar_pen = (1.0 - self.shared_scar[i] * 1.15).clamp(0.15, 1.0);
+                    let (f_kind, f_cap, f_regen) = if self.near_river_land[i] == 1 {
+                        let s_mul = match self.season { 1 => 1.08, 2 => 1.02, 3 => 0.85, _ => 0.34 };
+                        (1u8, ((0.28 + self.fertility[i] * 0.64) * s_mul * scar_pen).clamp(0.0, 1.10), 0.030_f32)
+                    } else {
+                        let s_mul = if self.season == 4 { 0.42 } else { 1.0 };
+                        (0u8, (0.14 * self.fertility[i] * s_mul * scar_pen).clamp(0.0, 0.26), 0.010_f32)
+                    };
+                    self.tile_food_kind[i] = f_kind;
+                    if self.tile_food[i] < f_cap {
+                        self.tile_food[i] = (self.tile_food[i] + f_regen * (f_cap - self.tile_food[i])).min(f_cap);
+                    } else {
+                        self.tile_food[i] = (self.tile_food[i] * 0.988).max(f_cap);
+                    }
+
+                    if sm > 0.44 && bonds >= 2 {
+                        self.granary_food[i] *= if self.season == 4 { 0.998 } else { 0.994 };
+                        if self.season != 4 && self.granary_food[i] < 2.60 {
+                            for &(dx, dy, _, _) in &n_dirs {
+                                let nx_i = x as isize + dx;
+                                let ny_i = y as isize + dy;
+                                if nx_i >= 0 && ny_i >= 0 && nx_i < n as isize && ny_i < n as isize {
+                                    let ni = (ny_i as usize) * n + (nx_i as usize);
+                                    if self.tile_food[ni] > 0.30 && self.granary_food[i] < 2.60 {
+                                        let draw = 0.014_f32
+                                            .min(self.tile_food[ni] - 0.30)
+                                            .min(2.60 - self.granary_food[i]);
+                                        if draw > 0.0 {
+                                            self.tile_food[ni] -= draw;
+                                            self.granary_food[i] += draw;
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        self.granary_food[i] *= 0.96;
+                    }
+                } else {
+                    self.tile_food[i] = 0.0;
+                    self.tile_food_kind[i] = 0;
+                    self.granary_food[i] = 0.0;
                 }
 
                 // v2.2 A: Straight Cantilever Extension of Active Arch Bridge Spans
@@ -2562,6 +2774,7 @@ impl StrataWorld {
                     self.bridge_closed[i] = 0;
                     self.bridge_was_closed[i] = 0;
                     self.bridge_dist[i] = 255;
+                    self.granary_food[i] = 0.0;
                 }
             }
         }
@@ -2680,6 +2893,8 @@ impl StrataWorld {
                     let extra_scar = if kind == 5 && self.struct_alive[i] == 2 { 0.36 } else { 0.28 };
                     self.shared_scar[i] = (self.shared_scar[i] + (intensity as f32) * extra_scar).min(1.0);
                     self.forest[i] *= 0.65;
+                    self.tile_food[i] *= if kind == 5 && self.near_river_land[i] == 1 { 0.20 } else { 0.45 };
+                    self.granary_food[i] *= 0.35;
                     if self.struct_alive[i] != 0 {
                         let drop_m = if kind == 5 && self.struct_alive[i] == 2 {
                             let shatter = intensity * (0.48 + (self.struct_b[i] as f64) * 0.45 - (self.struct_r[i] as f64) * 0.10);
@@ -2704,6 +2919,7 @@ impl StrataWorld {
                             self.bridge_closed[i] = 0;
                             self.bridge_was_closed[i] = 0;
                             self.bridge_dist[i] = 255;
+                            self.granary_food[i] = 0.0;
                         }
                     }
                 }
@@ -2774,6 +2990,10 @@ impl StrataWorld {
         // Generational Evolution (strict population cap max_pop, human-scale ~60-78yr lifespan)
         let focused_id = self.focused_agent_id;
         let in_cat = self.catastrophe.is_some();
+        let hungry_now = self.agents.iter().filter(|a| a.satiety < 0.35).count();
+        if self.year >= 2 && hungry_now * 4 > self.agents.len().max(1) {
+            self.famine_years_total = self.famine_years_total.saturating_add(1);
+        }
         let mut fallen_focus: Option<(u32, usize, usize, f32, u32, u8)> = None;
 
         self.agents.sort_by(|a, b| b.energy.total_cmp(&a.energy));
@@ -2786,7 +3006,7 @@ impl StrataWorld {
                 0.0
             };
             let rem = total_before - i - 1;
-            let die_starve = ag.energy <= 0.10;
+            let die_starve = ag.energy <= 0.10 || (ag.satiety <= 0.02 && ag.hunger_ticks >= 28);
             let die_age = self.evo_rng.next_f64() < old_pen;
             if (die_starve || die_age) && (survivors.len() + rem >= self.min_pop) {
                 if focused_id != 0 && ag.id == focused_id {
@@ -2812,7 +3032,7 @@ impl StrataWorld {
                 && !focus_has_child
                 && ag.age_years > 38.0
                 && ag.energy > 0.55;
-            let can_reproduce = (ag.energy > 0.90 && self.evo_rng.next_f64() < 0.46)
+            let can_reproduce = (ag.energy > 0.90 && ag.satiety > 0.42 && self.evo_rng.next_f64() < 0.46)
                 || (focused_elder_heir && self.evo_rng.next_f64() < 0.35);
 
             if can_reproduce {
@@ -2858,6 +3078,9 @@ impl StrataWorld {
                     bond_strength: 0.78,
                     role_tag: 0,
                     social_icon: 0,
+                    satiety: 0.72,
+                    last_meal_kind: 0,
+                    hunger_ticks: 0,
                 });
                 if ag.bond_strength < 0.45 {
                     ag.bond_partner_id = id;
@@ -2919,6 +3142,9 @@ impl StrataWorld {
                 bond_strength: if p_id != 0 { 0.42 } else { 0.0 },
                 role_tag: init_role,
                 social_icon: 0,
+                satiety: 0.72,
+                last_meal_kind: 0,
+                hunger_ticks: 0,
             });
         }
         self.agents = survivors;
@@ -3120,6 +3346,8 @@ impl StrataWorld {
         let mut s_c_count = 0usize;
         let mut t_c_count = 0usize;
         let mut forest_tiles = 0usize;
+        let mut food_sum = 0.0f32;
+        let mut granaries = 0u32;
         let snow_mix = if self.weather_kind == 4 {
             self.weather_intensity.clamp(0.0, 1.0)
         } else if self.season == 4 {
@@ -3143,6 +3371,10 @@ impl StrataWorld {
             let elev = self.elevation[i];
             let water = self.water[i];
             let strata = self.strata_matter[i] as f32;
+            food_sum += self.tile_food[i] + self.granary_food[i];
+            if self.struct_alive[i] == 1 && self.granary_food[i] > 0.25 {
+                granaries += 1;
+            }
 
             let t_off = i * TILE_STRIDE;
             self.tile_packed[t_off] = elev;
@@ -3288,6 +3520,7 @@ impl StrataWorld {
         let mut neg_c = 0u32;
         let mut live_carriers = 0u32;
         let mut bonded_citizens = 0u32;
+        let mut hungry_c = 0u32;
 
         let focused_id = self.focused_agent_id;
         let mut focused_xy: Option<(usize, usize)> = None;
@@ -3297,6 +3530,9 @@ impl StrataWorld {
             }
             if ag.bond_partner_id != 0 && ag.bond_strength > 0.15 {
                 bonded_citizens += 1;
+            }
+            if ag.satiety < 0.35 {
+                hungry_c += 1;
             }
             if focused_id != 0 && ag.id == focused_id {
                 focused_xy = Some((ag.x, ag.y));
@@ -3448,7 +3684,14 @@ impl StrataWorld {
             bonded_citizens as f64,
             self.closed_bridges as f64,
             self.bridges_collapsed_total as f64,
+            food_sum as f64,
+            granaries as f64,
+            hungry_c as f64,
+            self.famine_years_total as f64,
         ];
+        self.food_total_supply = food_sum;
+        self.granary_count = granaries;
+        self.hungry_citizens = hungry_c;
 
         self.sync_focus_packed();
     }
@@ -3489,6 +3732,7 @@ impl StrataWorld {
         let mut near_people = 0u32;
         let mut near_rumor_carriers = 0u32;
         let mut near_forest = 0u32;
+        let mut near_food_sum = 0.0_f64;
 
         let r: isize = 2;
         for dy in -r..=r {
@@ -3499,6 +3743,7 @@ impl StrataWorld {
                     continue;
                 }
                 let ni = (ny as usize) * n + (nx as usize);
+                near_food_sum += (self.tile_food[ni] + self.granary_food[ni]) as f64;
                 if self.water[ni] > 0.68 { near_water += 1; }
                 let al = self.struct_alive[ni];
                 let tp = self.struct_topo[ni];
@@ -3620,5 +3865,8 @@ impl StrataWorld {
         self.focus_packed[64] = partner_fx;
         self.focus_packed[65] = partner_fy;
         self.focus_packed[66] = partner_wy;
+        self.focus_packed[67] = ag.satiety as f64;
+        self.focus_packed[68] = ag.last_meal_kind as f64;
+        self.focus_packed[69] = near_food_sum;
     }
 }

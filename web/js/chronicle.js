@@ -1,4 +1,4 @@
-import { escHtml, describeWeather } from "./describe.js?v=220";
+import { escHtml, describeWeather } from "./describe.js?v=230";
 
 function isHostedWorkerEnv() {
   const b64 = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '__STRATA') : '__STRATA';
@@ -40,7 +40,11 @@ export class ArchaeologicalChronicleL3 {
       rumor_gen_span: Math.floor(t[31] || 0),
       rumor_echo_hint: String(rumorHint || '').slice(0, 120),
       weather_label: describeWeather(Math.floor(t[34] || 0)),
-      forest_tiles: Math.floor(t[36] || 0)
+      forest_tiles: Math.floor(t[36] || 0),
+      food_supply: Number((t[40] || 0).toFixed(1)),
+      granary_count: Math.floor(t[41] || 0),
+      hungry_citizens: Math.floor(t[42] || 0),
+      famine_years_total: Math.floor(t[43] || 0)
     };
   }
 
@@ -102,6 +106,11 @@ export class ArchaeologicalChronicleL3 {
     }
     if (d.dialect_divergence > 0.28) {
       note += ' 東西の川岸で赤土瓦の切妻屋根と藍石板の方形屋根が別々の文化圏を築いている。';
+    }
+    if ((d.famine_years_total || 0) > 0) {
+      note += ` 過去の飢饉（累計${d.famine_years_total}年）を経た層には、冬の欠乏に備えて中庭の畑と石倉（現在${d.granary_count || 0}か所）へ穀物を蓄えた痕跡が残る。`;
+    } else if ((d.granary_count || 0) >= 8) {
+      note += ` 街の随所に${d.granary_count}か所の石倉が自然発生し、中庭の収穫や川魚・森の木の実を冬越し用に蓄えていた。`;
     }
     if (d.rumor_peak_carriers >= 6 || d.rumor_gen_span >= 1) {
       note += ` 中庭の焚き火づてに最大${d.rumor_peak_carriers}名へ広がった噂の残響が、石積みの向きに微かな痕跡として残る。`;

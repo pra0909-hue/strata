@@ -12,8 +12,10 @@ import {
   describePlace,
   describeSomatic,
   describeTemperament,
+  describeMealKind,
+  describeSatiety,
   decodeRecentSensations
-} from "./describe.js?v=220";
+} from "./describe.js?v=230";
 
 function isHostedWorkerEnv() {
   const b64 = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '__STRATA') : '__STRATA';
@@ -240,7 +242,14 @@ export class ResidentDialogueUZU {
       bond_kind_label: describeBondKind(Math.floor(f[58] || 0)),
       bond_partner_age: partnerAge,
       bond_partner_sex_label: partnerSexRaw === 1 ? '男性' : partnerSexRaw === 0 ? '女性' : '',
-      bond_partner_alive: partnerAge >= 0
+      bond_partner_alive: partnerAge >= 0,
+      satiety: Number((f.length > 67 ? f[67] : 0.65).toFixed(2)),
+      satiety_label: describeSatiety(f.length > 67 ? f[67] : 0.65),
+      last_meal_kind: f.length > 68 ? Math.floor(f[68]) : 0,
+      last_meal_label: describeMealKind(f.length > 68 ? f[68] : 0),
+      near_food: Number((f.length > 69 ? f[69] : 0).toFixed(2)),
+      granary_count: Math.floor(t[41] || 0),
+      hungry_citizens: Math.floor(t[42] || 0)
     };
   }
 
@@ -302,6 +311,7 @@ export class ResidentDialogueUZU {
     }
 
     const msg = userMessage || '';
+    const askFood = /食べ|飯|めし|ご飯|ごはん|食事|腹|おなか|お腹|空腹|飢|魚|木の実|畑|収穫|倉|食料/.test(msg);
     const askBond = /友達|仲間|家族|隣人|一緒|知り合い|相棒|子ども|子供|親子|親しい|両親|わが子|誰と|人間関係|縁|仲良し|仲が|仲良/.test(msg);
     const askBridge = /橋|渡河|対岸|洪水|増水|落橋|決壊|川/.test(msg);
     const askWeather = /天気|雨|雪|霧|嵐|空|晴れ|森|木|林|季節|寒|暑/.test(msg);
@@ -324,7 +334,7 @@ export class ResidentDialogueUZU {
         : '';
       const reply = closed > 0
         ? (g === 'child'
-          ? `川には今${closed}本も石の橋が架かってる${v.d}！ ${p.nearby_bridges > 0 ? 'ここからすぐ見えて、対岸まで歩いて渡れるんだ！' : '向こう岸まで灯りが続いててきれいだよ！'}${fellBit}`
+          ? `川には今${closed}本も石の橋が架かってる${v.nda}！ ${p.nearby_bridges > 0 ? 'ここからすぐ見えて、対岸まで歩いて渡れるんだ！' : '向こう岸まで灯りが続いててきれいだよ！'}${fellBit}`
           : g === 'elder'
           ? (isMale
             ? `東西の両岸を結ぶ石橋が今は${closed}本ほど立っておるわい。${p.nearby_bridges > 0 ? 'ちょうどこの近くに橋脚が伸びておるな。' : ''}${fellBit}`
@@ -335,6 +345,40 @@ export class ResidentDialogueUZU {
         reply,
         inner_delusion: fell > 0 ? '落ちた石橋の話を誰かが蒸し返している気がする' : '川の向こう岸へ渡る道を気にする声が混ざった',
         writeback: { valence: fell > 0 ? -0.08 : 0.12, arousal: 0.35, scent_delta: fell > 0 ? 0.02 : 0.06, fear_delta: fell > 0 ? 0.08 : 0.0 },
+        source: 'uzu-offline-L3'
+      };
+    }
+
+    if (askFood) {
+      const meal = p.last_meal_label && p.last_meal_label !== 'まだ口にしていない' ? p.last_meal_label : '';
+      const satTxt = p.satiety_label || '腹具合はちょうどよい';
+      const granaries = Math.floor(p.granary_count || 0);
+      const hungry = Math.floor(p.hungry_citizens || 0);
+      const isHungry = (p.satiety ?? 0.65) < 0.38;
+      const storeBit = granaries > 0
+        ? `街には石倉が${granaries}か所ほどあって、${p.season_label === '凍結の冬' ? '冬越しの穀物をみんなで分け合ってる' : '余った収穫を蓄えてる'}${v.nda}。`
+        : 'まだ大きな石倉は見当たらないから、川岸や林へ採りに行くしかない';
+      const hungryBit = hungry >= 80 ? `今年は食べ物が足りなくて、近所にもお腹を空かせてる人が${hungry}人ほどいる${v.neV}。` : '';
+      const mealBit = meal ? `さっきは「${meal}」を食べたところ${v.d}。` : 'まだ今日は何も口にしていない';
+      const reply = g === 'child'
+        ? (isMale
+          ? `${mealBit}${satTxt}${v.nda}！ ${storeBit}${hungryBit}`
+          : `${mealBit}${satTxt}${v.yo}。${storeBit}${hungryBit}`)
+        : g === 'elder'
+        ? (isMale
+          ? `${mealBit}${satTxt}わい。${p.season_label}は腹の底まで響くからのう。${storeBit}${hungryBit}`
+          : `${mealBit}${satTxt}よ。${p.season_label}の食い物は大事にせねばねえ。${storeBit}${hungryBit}`)
+        : g === 'youth'
+        ? (isMale
+          ? `${mealBit}${satTxt}${v.d}。${storeBit}${hungryBit}`
+          : `${mealBit}${satTxt}${v.yo}。${storeBit}${hungryBit}`)
+        : (isMale
+          ? `${mealBit}${satTxt}。${p.season_label}の巡りに合わせて動くしかない${v.na}。${storeBit}${hungryBit}`
+          : `${mealBit}${satTxt}${v.yo}。${p.season_label}の実りはありがたいものね。${storeBit}${hungryBit}`);
+      return {
+        reply,
+        inner_delusion: isHungry ? '腹が減っているときほど食べ物の話をされる気がする' : '今日の食い物や石倉の中身を誰かが覗き込んでいる気がした',
+        writeback: { valence: isHungry ? -0.14 : 0.16, arousal: isHungry ? 0.36 : 0.24, scent_delta: isHungry ? 0.0 : 0.06, fear_delta: isHungry ? 0.06 : 0.0 },
         source: 'uzu-offline-L3'
       };
     }

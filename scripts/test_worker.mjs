@@ -65,18 +65,19 @@ function makeReq(path, { method = "GET", headers = {}, body = null } = {}) {
 const VALID_SNAP_B64 = Buffer.from("STRATA01\x03\x00\x00\x00\x00\x00\x00\x00mockpayload", "binary").toString("base64");
 
 async function run() {
-  // 1. Health check v2.2.0
+  // 1. Health check v2.3.0
   {
     const res = await worker.fetch(makeReq("/api/health"), env, ctx);
     assert.equal(res.status, 200);
     const json = await res.json();
-    assert.equal(json.version, "2.2.0");
+    assert.equal(json.version, "2.3.0");
     assert.equal(json.cloud_worlds, true);
     assert.ok(Array.isArray(json.features));
     assert.ok(json.features.includes("shadow_map"));
     assert.ok(json.features.includes("somatic_homeostasis"));
     assert.ok(json.features.includes("cloud_gallery_moderation"));
     assert.ok(json.features.includes("arch_bridges_and_floods"));
+    assert.ok(json.features.includes("organic_food_granaries"));
   }
 
   // 2. Publish 2 worlds (different titles & weather)
@@ -290,7 +291,89 @@ async function run() {
     assert.ok(!chj.reply.includes("川底") && !chj.reply.includes("L3"));
   }
 
-  console.log("Worker v2.2.0 contract tests PASSED (9/9 groups)");
+  // 10. Organic food, emergent granaries, famine chronicle & child bridge phrasing fix
+  {
+    const cRes = await worker.fetch(makeReq("/api/chronicle", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.57" },
+      body: {
+        seed: 4201,
+        year: 20,
+        season: 3,
+        reason: "era",
+        population: 1200,
+        structures: 3300,
+        bonds: 4200,
+        river_bridges: 34,
+        closed_bridges: 4,
+        bridges_collapsed_total: 1,
+        courtyards: 960,
+        express_corridors: 140,
+        megastructures: 180,
+        weather_label: "快晴",
+        forest_tiles: 520,
+        food_supply: 420.5,
+        granary_count: 14,
+        hungry_citizens: 45,
+        famine_years_total: 1
+      }
+    }), env, ctx);
+    assert.equal(cRes.status, 200);
+    const cj = await cRes.json();
+    assert.ok(cj.excavation_note.includes("石倉") || cj.excavation_note.includes("飢饉") || cj.excavation_note.includes("穀物"), `Unexpected note: ${cj.excavation_note}`);
+    assert.ok(!cj.excavation_note.includes("WASM") && !cj.excavation_note.includes("SRP"));
+
+    const chFood = await worker.fetch(makeReq("/api/chat", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.58" },
+      body: {
+        user_message: "今日の食事や食べ物の様子はどう？",
+        perception: {
+          citizen_id: 202,
+          age_years: 12,
+          sex: "female",
+          year: 20,
+          season_label: "乾風の秋",
+          weather_label: "快晴",
+          place_desc: "壁に囲まれて風が止んだ湿った中庭",
+          last_meal_label: "川辺の魚",
+          satiety: 0.74,
+          satiety_label: "腹具合はちょうどよい",
+          granary_count: 12,
+          hungry_citizens: 10
+        }
+      }
+    }), env, ctx);
+    assert.equal(chFood.status, 200);
+    const cfj = await chFood.json();
+    assert.ok(cfj.reply.includes("川辺の魚") || cfj.reply.includes("石倉") || cfj.reply.includes("食べ"), `Unexpected food reply: ${cfj.reply}`);
+    assert.ok(!cfj.reply.includes("川底") && !cfj.reply.includes("L3"));
+
+    const chBridge = await worker.fetch(makeReq("/api/chat", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.59" },
+      body: {
+        user_message: "橋はある？",
+        perception: {
+          citizen_id: 203,
+          age_years: 11,
+          sex: "female",
+          year: 20,
+          season_label: "乾風の秋",
+          weather_label: "快晴",
+          place_desc: "川を跨ぐ橋のたもと",
+          closed_bridges: 4,
+          bridges_collapsed_total: 0
+        }
+      }
+    }), env, ctx);
+    assert.equal(chBridge.status, 200);
+    const cbj = await chBridge.json();
+    assert.ok(!cbj.reply.includes("架かってるだよ"), `Phrasing glitch remained: ${cbj.reply}`);
+    assert.ok(cbj.reply.includes("4本"), `Expected 4本 in bridge reply: ${cbj.reply}`);
+  }
+
+  console.log("Worker v2.3.0 contract tests PASSED (10/10 groups)");
 }
 
 run().catch((err) => {

@@ -457,6 +457,11 @@ void main() {
           float patchN = 0.75 + 0.25 * sin(vGridPos.x * 0.45 + vGridPos.y * 0.38);
           col = mix(col, vec3(0.84, 0.89, 0.96) * (0.58 + 0.42 * ndl * shadow), clamp(uSnowMix * 0.62 * patchN, 0.0, 0.72));
         }
+        if (vIsCourtyard > 0.5 && uSnowMix < 0.45) {
+          float gPatch = 0.5 + 0.5 * sin(vGridPos.x * 5.2 + vGridPos.y * 4.7);
+          vec3 gardenCol = mix(vec3(0.24, 0.36, 0.21), vec3(0.42, 0.44, 0.22), gPatch * 0.65);
+          col = mix(col, gardenCol * (0.64 + 0.36 * ndl * shadow), (1.0 - uSnowMix * 2.0) * 0.28);
+        }
         if (vIsCourtyard > 0.5 && uNightMix > 0.18) {
           float flick = 0.82 + 0.18 * sin(uTime * 9.0 + vGridPos.x * 3.1 + vGridPos.y * 2.3);
           float hStr = smoothstep(0.18, 0.78, uNightMix) * (0.45 + 0.55 * vOccHeat) * flick;

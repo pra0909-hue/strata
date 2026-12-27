@@ -9,14 +9,15 @@ import {
   getFocusSex,
   describeAgeCohort,
   describePlace,
-  describeMoodTag
-} from "./describe.js?v=220";
-import { StrataVault, base64ToBytes } from "./vault.js?v=220";
-import { StrataArchiveTracker } from "./archive.js?v=220";
-import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=220";
-import { ResidentDialogueUZU } from "./dialogue.js?v=220";
-import { StrataSoundscape } from "./audio.js?v=220";
-import { StrataRenderer } from "./renderer.js?v=220";
+  describeMoodTag,
+  describeMealKind
+} from "./describe.js?v=230";
+import { StrataVault, base64ToBytes } from "./vault.js?v=230";
+import { StrataArchiveTracker } from "./archive.js?v=230";
+import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=230";
+import { ResidentDialogueUZU } from "./dialogue.js?v=230";
+import { StrataSoundscape } from "./audio.js?v=230";
+import { StrataRenderer } from "./renderer.js?v=230";
 
 async function loadStrataWasm() {
   const inline = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '') : '';
@@ -24,7 +25,7 @@ async function loadStrataWasm() {
   if (inline && !inline.startsWith('__STRATA')) {
     bytes = base64ToBytes(inline);
   } else {
-    const resp = await fetch('./strata_core.wasm?v=220');
+    const resp = await fetch('./strata_core.wasm?v=230');
     if (!resp.ok) throw new Error(`strata_core.wasm HTTP ${resp.status}`);
     bytes = new Uint8Array(await resp.arrayBuffer());
   }
@@ -885,6 +886,8 @@ async function boot() {
     document.getElementById('popLabel').textContent = `住民 ${Math.floor(t[2])}`;
     document.getElementById('structLabel').textContent = `構造 ${Math.floor(t[3])}`;
     document.getElementById('bridgeLabel').textContent = `架橋 ${Math.floor(t[38] || 0)}本 (${Math.floor(t[5])}マス)`;
+    const foodTopEl = document.getElementById('foodTopLabel');
+    if (foodTopEl) foodTopEl.textContent = `🌾 倉 ${Math.floor(t[41] || 0)}`;
     document.getElementById('rumorTopLabel').textContent = `噂 ${Math.floor(t[28] || 0)}`;
     document.getElementById('budgetLabel').textContent = `余力 ${Math.floor(t[15])}/3`;
 
@@ -925,7 +928,10 @@ async function boot() {
         : `噂保持: なし (街内${Math.floor(f[53]||0)}人)`;
       const roleEl = document.getElementById('focusRoleMeta');
       const bondEl = document.getElementById('focusBondMeta');
-      if (roleEl) roleEl.textContent = `役割: ${describeRole(f[63] || 0)}`;
+      if (roleEl) {
+        const mealBit = f.length > 68 && f[68] > 0.5 ? ` · 食事: ${describeMealKind(f[68])}` : '';
+        roleEl.textContent = `役割: ${describeRole(f[63] || 0)}${mealBit}`;
+      }
       if (bondEl) {
         const pid = Math.floor(f[57] || 0);
         const bKind = describeBondKind(f[58] || 0);
@@ -970,7 +976,7 @@ async function boot() {
       sHtml += `<div class="bar-row"><span class="bar-name">${srpNames[i]}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${srp[i]>=0?'#7cc4b5':'#e09160'};"></div></div><span class="bar-num">${srp[i]>=0?'+':''}${srp[i].toFixed(2)}</span></div>`;
     }
     document.getElementById('srpBars').innerHTML = sHtml;
-    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[22])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[23])} · STRATA v2.2`;
+    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[22])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[23])} · STRATA v2.3`;
     if (selectedTile) updateInspector();
   }
 

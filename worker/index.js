@@ -1,9 +1,9 @@
 /**
- * STRATA v2.2.0 Cloudflare Worker
+ * STRATA v2.3.0 Cloudflare Worker
  * - Serves modular zero-dependency WebGL2 + Rust/WASM assets (env.ASSETS or edge-cached GitHub fallback)
  * - Per-IP sliding-window rate limiting (chat, chronicle, cloud publish, cloud report)
- * - POST /api/chronicle       : Ultra-low-frequency L3 Archaeological Excavation Note (bridges + floods + weather + rumors)
- * - POST /api/chat            : UZU L3 Focused Resident Dialogue (4 age x 2 gender voices + bridges + floods + bonds)
+ * - POST /api/chronicle       : Ultra-low-frequency L3 Archaeological Excavation Note (food + granaries + bridges + floods + weather + rumors)
+ * - POST /api/chat            : UZU L3 Focused Resident Dialogue (4 age x 2 gender voices + food/meals + bridges + floods + bonds)
  * - GET/POST /api/worlds      : Cloud Shared Worlds gallery search/filter & publish backed by WORLDS_KV (90-day TTL)
  * - GET/DELETE /api/worlds/:id: Fetch sanitized snapshot or owner-delete with X-Strata-Delete-Token
  * - POST /api/worlds/:id/report: Deduplicated abuse report (auto-hides world at >= 3 unique reporters)
@@ -196,7 +196,11 @@ function validateDigest(raw) {
     rumor_tone: clampFloat(raw.rumor_tone, -1, 1, 0),
     rumor_echo_hint: sanitizeJargon(String(raw.rumor_echo_hint || "").slice(0, 120)),
     weather_label: sanitizeJargon(String(raw.weather_label || "快晴").slice(0, 20)),
-    forest_tiles: clampInt(raw.forest_tiles, 0, 20000, 0)
+    forest_tiles: clampInt(raw.forest_tiles, 0, 20000, 0),
+    food_supply: clampFloat(raw.food_supply, 0, 100000, 0),
+    granary_count: clampInt(raw.granary_count, 0, 20000, 0),
+    hungry_citizens: clampInt(raw.hungry_citizens, 0, 20000, 0),
+    famine_years_total: clampInt(raw.famine_years_total, 0, 100000, 0)
   };
 }
 
@@ -288,6 +292,11 @@ function synthesizeDeterministicChronicle(d) {
   if (hasDialectSplit) {
     excavationNote += " 東西の川岸で赤土瓦の切妻屋根と藍石板の方形屋根が明確に別々の文化圏を形成している。";
   }
+  if (d.famine_years_total > 0) {
+    excavationNote += ` 過去の飢饉（累計${d.famine_years_total}年）を経た層には、冬の欠乏に備えて中庭の畑と石倉（現在${d.granary_count}か所）へ穀物を蓄えた痕跡が残る。`;
+  } else if (d.granary_count >= 8) {
+    excavationNote += ` 街の随所に${d.granary_count}か所の石倉が自然発生し、中庭の収穫や川魚・森の木の実を冬越し用に蓄えていた。`;
+  }
   if (hasRumorWave) {
     const spanTxt = d.rumor_gen_span >= 1 ? `約${d.rumor_gen_span + 1}世代にわたり` : "路地や中庭の焚き火づてに";
     const toneWord = d.rumor_tone >= 0.12 ? "不思議な安らぎの言い伝え" : d.rumor_tone <= -0.12 ? "不吉な風の予兆" : "姿なき声の噂";
@@ -378,6 +387,7 @@ async function generateWithGemini(digest, env) {
     "- 物理的・感覚的な考古学フィールドノートとして簡潔に描写する。",
     "- weather_label や forest_tiles（残存森林量）から季節・植生・気候の手触りを織り込む。",
     "- closed_bridges（両岸を繋ぐ石橋の本数）・bridges_collapsed_total（過去の落橋数）・catastrophe_kind===5（大洪水）がある場合は、増水と落橋・別の瀬での架け直しを物理的痕跡として織り込む。",
+    "- granary_count（石倉数）・famine_years_total（過去の飢饉年数）・food_supply がある場合は、中庭の畑・川魚・木の実・冬越し石倉への備蓄痕を自然に織り込む。",
     "- dialect_divergence > 0.28 の場合は東西や地区ごとの屋根様式（赤土瓦・藍石板）の文化分化に言及する。",
     "- rumor_peak_carriers >= 6 または rumor_gen_span >= 1 の場合は、rumor_echo_hint と世代を跨いだ噂・言い伝えの痕跡を織り込む。",
     "",
@@ -586,7 +596,14 @@ function validateChatRequest(raw) {
       bond_kind_label: sanitizeJargon(String(p.bond_kind_label || "").slice(0, 30)),
       bond_partner_age: clampInt(p.bond_partner_age, -1, 150, -1),
       bond_partner_sex_label: sanitizeJargon(String(p.bond_partner_sex_label || "").slice(0, 12)),
-      bond_partner_alive: Boolean(p.bond_partner_alive)
+      bond_partner_alive: Boolean(p.bond_partner_alive),
+      satiety: clampFloat(p.satiety, 0, 1, 0.65),
+      satiety_label: sanitizeJargon(String(p.satiety_label || "腹具合はちょうどよい").slice(0, 40)),
+      last_meal_kind: clampInt(p.last_meal_kind, 0, 10, 0),
+      last_meal_label: sanitizeJargon(String(p.last_meal_label || "まだ口にしていない").slice(0, 40)),
+      near_food: clampFloat(p.near_food, 0, 100, 0),
+      granary_count: clampInt(p.granary_count, 0, 20000, 0),
+      hungry_citizens: clampInt(p.hungry_citizens, 0, 20000, 0)
     }
   };
 }
@@ -708,6 +725,7 @@ function synthesizeLocalResidentReply(req) {
     };
   }
 
+  const askFood = /食べ|飯|めし|ご飯|ごはん|食事|腹|おなか|お腹|空腹|飢|魚|木の実|畑|収穫|倉|食料/.test(msg);
   const askBond = /友達|仲間|家族|隣人|一緒|知り合い|相棒|子ども|子供|親子|親しい|両親|わが子|誰と|人間関係|縁|仲良し|仲が|仲良/.test(msg);
   const askBridge = /橋|渡河|対岸|洪水|増水|落橋|決壊|川/.test(msg);
   const askWeather = /天気|雨|雪|霧|嵐|空|晴れ|森|木|林|季節|寒|暑/.test(msg);
@@ -769,7 +787,7 @@ function synthesizeLocalResidentReply(req) {
       : "";
     if (closed > 0) {
       if (v.group === "child") {
-        reply = `川には今${closed}本も石の橋が架かってる${v.d}！ ${p.nearby_bridges > 0 ? "ここからすぐ見えて、対岸まで歩いて渡れるんだ！" : "向こう岸まで灯りが続いててきれいだよ！"}${fellBit}`;
+        reply = `川には今${closed}本も石の橋が架かってる${v.nda}！ ${p.nearby_bridges > 0 ? "ここからすぐ見えて、対岸まで歩いて渡れるんだ！" : "向こう岸まで灯りが続いててきれいだよ！"}${fellBit}`;
       } else if (v.group === "elder") {
         reply = isMale
           ? `東西の両岸を結ぶ石橋が今は${closed}本ほど立っておるわい。${p.nearby_bridges > 0 ? "ちょうどこの近くに橋脚が伸びておるな。" : ""}${fellBit}`
@@ -784,6 +802,39 @@ function synthesizeLocalResidentReply(req) {
     scentDelta = fell > 0 ? 0.02 : 0.06;
     fearDelta = fell > 0 ? 0.08 : 0.0;
     valence = fell > 0 ? -0.08 : 0.12;
+  } else if (askFood) {
+    const meal = p.last_meal_label && p.last_meal_label !== "まだ口にしていない" ? p.last_meal_label : "";
+    const satTxt = p.satiety_label || "腹具合はちょうどよい";
+    const granaries = p.granary_count || 0;
+    const hungry = p.hungry_citizens || 0;
+    const isHungry = p.satiety < 0.38;
+    const storeBit = granaries > 0
+      ? `街には石倉が${granaries}か所ほどあって、${p.season_label === "凍結の冬" ? "冬越しの穀物をみんなで分け合ってる" : "余った収穫を蓄えてる"}${v.nda}。`
+      : "まだ大きな石倉は見当たらないから、川岸や林へ採りに行くしかない";
+    const hungryBit = hungry >= 80 ? `今年は食べ物が足りなくて、近所にもお腹を空かせてる人が${hungry}人ほどいる${v.neV}。` : "";
+    const mealBit = meal ? `さっきは「${meal}」を食べたところ${v.d}。` : "まだ今日は何も口にしていない";
+    if (v.group === "child") {
+      reply = isMale
+        ? `${mealBit}${satTxt}${v.nda}！ ${storeBit}${hungryBit}`
+        : `${mealBit}${satTxt}${v.yo}。${storeBit}${hungryBit}`;
+    } else if (v.group === "elder") {
+      reply = isMale
+        ? `${mealBit}${satTxt}わい。${p.season_label}は腹の底まで響くからのう。${storeBit}${hungryBit}`
+        : `${mealBit}${satTxt}よ。${p.season_label}の食い物は大事にせねばねえ。${storeBit}${hungryBit}`;
+    } else if (v.group === "youth") {
+      reply = isMale
+        ? `${mealBit}${satTxt}${v.d}。${storeBit}${hungryBit}`
+        : `${mealBit}${satTxt}${v.yo}。${storeBit}${hungryBit}`;
+    } else {
+      reply = isMale
+        ? `${mealBit}${satTxt}。${p.season_label}の巡りに合わせて動くしかない${v.na}。${storeBit}${hungryBit}`
+        : `${mealBit}${satTxt}${v.yo}。${p.season_label}の実りはありがたいものね。${storeBit}${hungryBit}`;
+    }
+    innerDelusion = isHungry ? "腹が減っているときほど食べ物の話をされる気がする" : "今日の食い物や石倉の中身を誰かが覗き込んでいる気がした";
+    valence = isHungry ? -0.14 : 0.16;
+    arousal = isHungry ? 0.36 : 0.24;
+    scentDelta = isHungry ? 0.0 : 0.06;
+    fearDelta = isHungry ? 0.06 : 0.0;
   } else if (askBond) {
     if (partnerTxt) {
       if (v.group === "child") {
@@ -1021,7 +1072,7 @@ async function generateResidentChatWithGemini(req, env) {
     "1. 専門理論用語・システム用語（川底、L0〜L3、SRP、WASM、シミュレーション、パラメータ、エージェント、NPC、AI等）は絶対に使わない。",
     "2. 親切なAIアシスタント口調・迎合・優等生的なまとめ（「お手伝いします」「素晴らしいですね」等）を厳禁とする。",
     "3. 性別（sex_label）・年齢（age_years）・年代区分（age_group_label）・口調指針（speech_style_hint）を必ず反映し、生身の人間らしい自然な口語で演じ分ける。",
-    "4. 天候（weather_label）・近くの森（near_forest）・自分の役割（role_label）・縁のある相手（bond_partner_id / bond_kind_label / bond_partner_age / bond_partner_alive）が話題や状況に関わる場合は自然に織り込む。",
+    "4. 天候（weather_label）・近くの森（near_forest）・食事や満腹感（food_and_meal）・自分の役割（role_label）・縁のある相手（bond_partner_id / bond_kind_label / bond_partner_age / bond_partner_alive）が話題や状況に関わる場合は自然に織り込む。",
     "5. 体調が不調・疲労なら、相手の優しい言葉さえ少し疑ったりそっけなく曲解してよい。",
     "6. in_catastrophe が true のときは崩壊・逃走の切迫感を最優先し、相手の言葉で落ち着かない。",
     "7. time_gap_years >= 2 なら経過した年月と自分の年齢・成長や老い・周囲の街並みの変化に必ず触れる。",
@@ -1040,6 +1091,12 @@ async function generateResidentChatWithGemini(req, env) {
       role_label: p.role_label,
       weather_label: p.weather_label,
       near_forest_tiles: p.near_forest,
+      food_and_meal: {
+        satiety_label: p.satiety_label,
+        last_meal_label: p.last_meal_label,
+        granary_count: p.granary_count,
+        hungry_citizens: p.hungry_citizens
+      },
       social_bond: p.bond_partner_id
         ? {
             partner_id: p.bond_partner_id,
@@ -1159,12 +1216,12 @@ export default {
       return Response.json({
         status: "ok",
         service: "strata-city",
-        version: "2.2.0",
+        version: "2.3.0",
         default_model: resolveGeminiModel(env, null),
         asset_ref: env.ASSET_GIT_REF || "main",
         llm_configured: Boolean(env.GEMINI_API_KEY),
         cloud_worlds: Boolean(env.WORLDS_KV),
-        features: ["shadow_map", "somatic_homeostasis", "cloud_gallery_moderation", "arch_bridges_and_floods"]
+        features: ["shadow_map", "somatic_homeostasis", "cloud_gallery_moderation", "arch_bridges_and_floods", "organic_food_granaries"]
       });
     }
 

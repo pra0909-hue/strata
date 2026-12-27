@@ -116,11 +116,25 @@ export function describeTemperament(gScar, crowdPref, niche) {
   return `${scarPart}・${crowdPart}・${nichePart}`;
 }
 
+export function describeMealKind(kind) {
+  return ['まだ口にしていない', '川辺の魚', '森の木の実と山菜', '中庭の畑の収穫', '石倉の備蓄穀物'][Math.floor(kind || 0)] || 'まだ口にしていない';
+}
+
+export function describeSatiety(sat) {
+  const s = Number(sat ?? 0.65);
+  if (s < 0.28) return '空腹で少し力が出ない';
+  if (s < 0.50) return 'そろそろ腹が減ってきた';
+  if (s > 0.78) return 'しっかり食べて腹が満たされている';
+  return '腹具合はちょうどよい';
+}
+
 export function decodeRecentSensations(mask) {
   const m = Math.floor(mask || 0);
   const out = [];
   if (m & (1 << 6)) out.push('激しい崩壊の揺れと煙から逃れた');
   if (m & (1 << 14)) out.push('増水や揺れで石橋が川へ崩れ落ちる轟音を聞いた');
+  if (m & (1 << 16)) out.push('食べ物が乏しく空腹をこらえていた');
+  if (m & (1 << 15)) out.push('採れたての食事で腹を満たした');
   if (m & (1 << 8)) out.push('さっきまで気にしていた気配がふっと頭から抜けて立ち止まった');
   if (m & (1 << 10)) out.push('すれ違った誰かから不思議な風の噂を耳にした');
   if (m & (1 << 11)) out.push('夜の軒先や中庭の焚き火で少し体を休めていた');

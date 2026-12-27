@@ -4,13 +4,13 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <link rel="icon" href="data:," />
-<title>STRATA v2.2 — 自律石造アーチ架橋・大洪水・連鎖崩落 3D世界箱庭</title>
-<link rel="stylesheet" href="./css/strata.css?v=220" />
+<title>STRATA v2.3 — 有機食料循環・石倉・自律石造アーチ架橋 3D世界箱庭</title>
+<link rel="stylesheet" href="./css/strata.css?v=230" />
 </head>
 <body>
 
 <div id="bootOverlay">
-  <div style="letter-spacing:0.16em;font-weight:700;font-size:15px;">STRATA v2.2 · ARCH BRIDGES × GREAT FLOOD × CASCADE</div>
+  <div style="letter-spacing:0.16em;font-weight:700;font-size:15px;">STRATA v2.3 · ORGANIC FOOD × GRANARIES × BRIDGES</div>
   <div id="bootStatus" style="color:#8a95a6;font-size:11px;">Initializing 128×128 Living World Core...</div>
 </div>
 
@@ -20,8 +20,8 @@
 <div class="topbar">
   <div class="glass brand">
     <div class="brand-title">
-      STRATA v2.2
-      <span class="wasm-tag" id="engineBadge">8-PASS 3D · ARCH BRIDGES · FLOOD</span>
+      STRATA v2.3
+      <span class="wasm-tag" id="engineBadge">8-PASS 3D · FOOD · BRIDGES</span>
     </div>
     <div class="brand-meta">
       <span class="era-pill" id="clockLabel">YEAR 001 · D001 · 09:30:00</span>
@@ -30,6 +30,7 @@
       <span id="popLabel">住民 0</span>
       <span id="structLabel">構造 0</span>
       <span id="bridgeLabel">架橋 0本 (0マス)</span>
+      <span id="foodTopLabel">🌾 倉 0</span>
       <span id="rumorTopLabel" style="color:#b798ff;">噂 0</span>
       <span id="camLabel" style="font-family:monospace;color:#a9b4c4;">YAW 45° · PITCH 34°</span>
       <span id="perfLabel" style="font-family:monospace;color:#7cc4b5;">-- fps</span>
@@ -119,7 +120,7 @@
 
 <aside id="drawer" class="glass">
   <div class="drawer-head">
-    <span>STRATA v2.2 · LIVING ARCHIVE</span>
+    <span>STRATA v2.3 · LIVING ARCHIVE</span>
     <span id="seedTag" style="font-family:monospace; color:var(--muted);">SEED 4201</span>
   </div>
   <div class="drawer-tabs">
@@ -183,6 +184,7 @@
 
       <div class="chat-chips">
         <button class="chip-btn" data-prompt="今の体調や気分はどう？">調子は？</button>
+        <button class="chip-btn" data-prompt="今日の食事や食べ物の様子はどう？">食事は？</button>
         <button class="chip-btn" data-prompt="今どこにいて、周りに何が見える？">今どこ？</button>
         <button class="chip-btn" data-prompt="仲のいい友達や仲間はいる？">仲間は？</button>
         <button class="chip-btn" data-prompt="今日の天気や森の様子はどう？">天気はどう？</button>
@@ -270,7 +272,7 @@
     </div>
 
     <div class="hint" id="guardStats">
-      Markspace Guard: NORMAL · 遮断介入: 0 · STRATA v2.1
+      Markspace Guard: NORMAL · 遮断介入: 0 · STRATA v2.3
     </div>
   </div>
 
@@ -350,6 +352,6 @@
 </aside>
 
 <script>window.__STRATA_WASM_BASE64__ = "__STRATA_WASM_BASE64__";</script>
-<script type="module" src="./js/main.js?v=220"></script>
+<script type="module" src="./js/main.js?v=230"></script>
 </body>
 </html>

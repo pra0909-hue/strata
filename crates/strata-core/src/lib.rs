@@ -483,4 +483,69 @@ mod tests {
         assert_eq!(restored.srp.state_matrix, w.srp.state_matrix);
         assert!(restored.matter_error < 1e-8);
     }
+
+    #[test]
+    fn test_organic_food_cycle_granaries_and_v5_snapshot() {
+        let mut w = StrataWorld::new(4201, 64);
+        w.fast_forward_years(8);
+
+        assert!(w.food_total_supply > 50.0, "Expected organic food supply > 50, got {}", w.food_total_supply);
+        assert!(w.granary_count > 0, "Expected emergent granaries > 0, got {}", w.granary_count);
+        let meal_kinds: std::collections::HashSet<u8> = w
+            .agents
+            .iter()
+            .map(|a| a.last_meal_kind)
+            .filter(|&k| (1..=4).contains(&k))
+            .collect();
+        assert!(
+            meal_kinds.len() >= 2,
+            "Expected >= 2 distinct meal kinds consumed, got {:?}",
+            meal_kinds
+        );
+        let mean_sat: f64 = w.agents.iter().map(|a| a.satiety as f64).sum::<f64>() / (w.agents.len() as f64);
+        assert!(
+            (0.30..=0.95).contains(&mean_sat),
+            "Expected balanced mean satiety in [0.30, 0.95], got {mean_sat:.3}"
+        );
+        assert!(w.matter_error < 1e-8, "Organic food must not perturb mineral matter error: {}", w.matter_error);
+        assert!((w.telemetry_packed[40] - w.food_total_supply as f64).abs() < 1e-4);
+        assert_eq!(w.telemetry_packed[41] as u32, w.granary_count);
+        assert_eq!(w.telemetry_packed[42] as u32, w.hungry_citizens);
+        assert_eq!(w.telemetry_packed[43] as u32, w.famine_years_total);
+
+        // Seasonal check: Autumn food supply vs Winter food supply
+        let mut autumn_food = 0.0f32;
+        let mut winter_food = f32::MAX;
+        for _ in 0..((w.ticks_per_season * 5) / 10) {
+            w.step_n(10);
+            if w.season == 3 {
+                autumn_food = autumn_food.max(w.food_total_supply);
+            }
+            if w.season == 4 {
+                winter_food = winter_food.min(w.food_total_supply);
+            }
+        }
+        assert!(
+            autumn_food > winter_food,
+            "Expected seasonal cycle autumn_food ({autumn_food:.1}) > winter_food ({winter_food:.1})"
+        );
+
+        // v5 snapshot round-trip & bit-exact continuation
+        let snap = w.save_snapshot();
+        let mut restored = StrataWorld::load_snapshot(&snap).expect("v5 snapshot load must succeed");
+        assert_eq!(restored.granary_count, w.granary_count);
+        assert_eq!(restored.famine_years_total, w.famine_years_total);
+        assert_eq!(restored.food_total_supply.to_bits(), w.food_total_supply.to_bits());
+        for (a, b) in w.agents.iter().zip(restored.agents.iter()) {
+            assert_eq!(a.satiety.to_bits(), b.satiety.to_bits());
+            assert_eq!(a.last_meal_kind, b.last_meal_kind);
+            assert_eq!(a.hunger_ticks, b.hunger_ticks);
+        }
+        w.step_n(60);
+        restored.step_n(60);
+        assert_eq!(restored.food_total_supply.to_bits(), w.food_total_supply.to_bits());
+        assert_eq!(restored.granary_count, w.granary_count);
+        assert_eq!(restored.srp.state_matrix, w.srp.state_matrix);
+        assert!(restored.matter_error < 1e-8);
+    }
 }
