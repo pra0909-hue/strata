@@ -1698,7 +1698,7 @@ impl StrataWorld {
         let n = self.n;
         let focused_id = self.focused_agent_id;
         for v in &mut self.tile_miasma_sick {
-            *v *= 0.90;
+            *v *= 0.85;
             if *v < 0.01 {
                 *v = 0.0;
             }
@@ -1728,7 +1728,7 @@ impl StrataWorld {
                 2 => {
                     cur_infected += 1;
                     self.sick_cell_count[ci] = self.sick_cell_count[ci].saturating_add(1);
-                    self.tile_miasma_sick[ci] = (self.tile_miasma_sick[ci] + 0.42).min(1.0);
+                    self.tile_miasma_sick[ci] = (self.tile_miasma_sick[ci] + 0.36).min(1.0);
                     let e_drain = 0.012 + if ag.satiety < 0.35 { 0.008 } else { 0.0 };
                     ag.energy = (ag.energy - e_drain).max(0.0);
                     ag.disease_ticks = ag.disease_ticks.saturating_add(1);
@@ -1736,7 +1736,7 @@ impl StrataWorld {
                     if ag.disease_ticks >= dur {
                         ag.health_state = 3;
                         ag.disease_ticks = 0;
-                        ag.acquired_immunity = (ag.acquired_immunity + 0.75).min(0.95);
+                        ag.acquired_immunity = (ag.acquired_immunity + 0.85).min(0.95);
                         ag.strain_seen = self.active_strain_id;
                         if focused_id != 0 && ag.id == focused_id {
                             self.focus_recent_events |= 1 << 18; // recovered_fever
@@ -1835,9 +1835,11 @@ impl StrataWorld {
                     self.focus_recent_events |= 1 << 19; // saw_sick_neighbors
                 }
                 let ag = &self.agents[a_idx];
-                let strain_match = if ag.strain_seen == strain_id { 1.0_f32 } else { 0.45_f32 };
-                let eff_imm = (ag.dna.immunity_base * 0.55 + ag.acquired_immunity * strain_match * 0.55)
-                    .clamp(0.05, 0.90) as f64;
+                let eff_imm = if ag.strain_seen == strain_id && ag.acquired_immunity > 0.15 {
+                    (ag.dna.immunity_base * 0.20 + ag.acquired_immunity * 0.92).clamp(0.10, 0.98) as f64
+                } else {
+                    (ag.dna.immunity_base * 0.45 + ag.acquired_immunity * 0.30).clamp(0.05, 0.72) as f64
+                };
                 let nut_fac = if ag.satiety < 0.35 {
                     1.65
                 } else if ag.satiety > 0.72 {
@@ -1846,11 +1848,11 @@ impl StrataWorld {
                     1.0
                 };
                 let age_fac = if ag.age_years < 10.0 || ag.age_years > 58.0 { 1.25 } else { 1.0 };
-                let p_inf = (((local_sick as f64) * 0.092 + (miasma as f64) * 0.068)
+                let p_inf = (((local_sick as f64) * 0.064 + (miasma as f64) * 0.045)
                     * (1.0 - eff_imm)
                     * nut_fac
                     * age_fac)
-                    .min(0.45);
+                    .min(0.38);
                 if self.l1_rng.next_f64() < p_inf {
                     self.agents[a_idx].health_state = 1;
                     self.agents[a_idx].disease_ticks = 0;
@@ -3624,7 +3626,7 @@ impl StrataWorld {
             let die_age = self.evo_rng.next_f64() < old_pen;
             let die_plague = ag.health_state == 2
                 && self.evo_rng.next_f64()
-                    < (0.14
+                    < (0.09
                         * if ag.satiety < 0.35 { 1.55 } else { 1.0 }
                         * if ag.age_years > 58.0 || ag.age_years < 8.0 { 1.4 } else { 1.0 }
                         * (1.0 - (ag.dna.immunity_base as f64) * 0.45));
