@@ -384,4 +384,32 @@ mod tests {
         assert_eq!(orig.srp.state_matrix, restored.srp.state_matrix);
         assert!(restored.matter_error < 1e-9);
     }
+
+    #[test]
+    fn test_somatic_homeostasis_balanced_mood_and_diverse_focus_picks() {
+        let mut w = StrataWorld::new(4201, 64);
+        w.fast_forward_years(10);
+
+        let mean_gut: f64 = w.agents.iter().map(|a| a.gut_tone).sum::<f64>() / (w.agents.len() as f64);
+        let calm_count = w.agents.iter().filter(|a| a.gut_tone > 0.20).count();
+        let uneasy_count = w.agents.iter().filter(|a| a.gut_tone < -0.20).count();
+        assert!(
+            (-0.18..=0.38).contains(&mean_gut),
+            "Expected balanced mean gut_tone in [-0.18, 0.38], got {mean_gut:.3}"
+        );
+        assert!(calm_count > 0, "Expected calm residents (> 0.20), got 0");
+        assert!(uneasy_count > 0, "Expected uneasy residents (< -0.20), got 0");
+
+        let mut picked = std::collections::HashSet::new();
+        for _ in 0..8 {
+            let id = w.focus_pick_interesting();
+            assert!(id > 0);
+            picked.insert(id);
+        }
+        assert!(
+            picked.len() >= 5,
+            "Expected >= 5 distinct IDs across 8 consecutive picks, got {}",
+            picked.len()
+        );
+    }
 }

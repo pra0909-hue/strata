@@ -1,5 +1,5 @@
-import { mat4Perspective, mat4LookAt, mat4Mul, mat4Invert, vec4Transform } from "./math.js";
-import { getFocusSex } from "./describe.js";
+import { mat4Perspective, mat4Ortho, mat4LookAt, mat4Mul, mat4Invert, vec4Transform } from "./math.js";
+import { getFocusSex, describeBondKind } from "./describe.js";
 import {
   linkProgram,
   create3DBoxGeometry,
@@ -10,6 +10,7 @@ import {
   SKY_VS, SKY_FS,
   TERRAIN_3D_VS, TERRAIN_3D_FS,
   SHADOW_3D_VS, SHADOW_FS,
+  SHADOW_DEPTH_STRUCT_VS, SHADOW_DEPTH_TREE_VS, SHADOW_DEPTH_FS,
   STRUCT_3D_VS, STRUCT_3D_FS,
   TREE_3D_VS, TREE_3D_FS,
   AGENT_3D_VS, AGENT_3D_FS,
@@ -25,7 +26,7 @@ export class StrataRenderer {
     this.hudCanvas = hudCanvas;
     this.hudCtx = hudCanvas.getContext('2d');
     this.gl = glCanvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
-    if (!this.gl) throw new Error('WebGL2 is required for STRATA v2.0 3D rendering.');
+    if (!this.gl) throw new Error('WebGL2 is required for STRATA v2.1 3D rendering.');
 
     this.gridN = gridN;
     this.cells = gridN * gridN;
@@ -48,9 +49,15 @@ export class StrataRenderer {
     this.viewH = window.innerHeight;
     this.dprCap = Math.min(1.5, window.devicePixelRatio || 1);
     this.frameMsBuf = [];
+    this.shadowSize = 1024;
+    this.shadowsEnabled = true;
+    this.shadowSupported = false;
+    this.shadowAutoDisabled = false;
+    this.lightViewProj = new Float32Array(16);
 
     this._initPrograms();
     this._initBuffers();
+    this._initShadowMap();
     this.resize();
   }
 
@@ -59,6 +66,8 @@ export class StrataRenderer {
     this.progSky = linkProgram(gl, SKY_VS, SKY_FS);
     this.progTerrain = linkProgram(gl, TERRAIN_3D_VS, TERRAIN_3D_FS);
     this.progShadow = linkProgram(gl, SHADOW_3D_VS, SHADOW_FS);
+    this.progShadowStruct = linkProgram(gl, SHADOW_DEPTH_STRUCT_VS, SHADOW_DEPTH_FS);
+    this.progShadowTree = linkProgram(gl, SHADOW_DEPTH_TREE_VS, SHADOW_DEPTH_FS);
     this.progStruct = linkProgram(gl, STRUCT_3D_VS, STRUCT_3D_FS);
     this.progTree = linkProgram(gl, TREE_3D_VS, TREE_3D_FS);
     this.progAgent = linkProgram(gl, AGENT_3D_VS, AGENT_3D_FS);
@@ -75,6 +84,7 @@ export class StrataRenderer {
     };
     this.uT = {
       uViewProj: gl.getUniformLocation(this.progTerrain, 'uViewProj'),
+      uLightViewProj: gl.getUniformLocation(this.progTerrain, 'uLightViewProj'),
       uCamPos: gl.getUniformLocation(this.progTerrain, 'uCamPos'),
       uN: gl.getUniformLocation(this.progTerrain, 'uN'),
       uSliceMax: gl.getUniformLocation(this.progTerrain, 'uSliceMax'),
@@ -83,6 +93,10 @@ export class StrataRenderer {
       uSunColor: gl.getUniformLocation(this.progTerrain, 'uSunColor'),
       uSunDir: gl.getUniformLocation(this.progTerrain, 'uSunDir'),
       uFogColor: gl.getUniformLocation(this.progTerrain, 'uFogColor'),
+      uSkyZenith: gl.getUniformLocation(this.progTerrain, 'uSkyZenith'),
+      uSkyHorizon: gl.getUniformLocation(this.progTerrain, 'uSkyHorizon'),
+      uShadowMap: gl.getUniformLocation(this.progTerrain, 'uShadowMap'),
+      uShadowStrength: gl.getUniformLocation(this.progTerrain, 'uShadowStrength'),
       uNightMix: gl.getUniformLocation(this.progTerrain, 'uNightMix'),
       uFogDensity: gl.getUniformLocation(this.progTerrain, 'uFogDensity'),
       uSnowMix: gl.getUniformLocation(this.progTerrain, 'uSnowMix'),
@@ -95,8 +109,21 @@ export class StrataRenderer {
       uSunDir: gl.getUniformLocation(this.progShadow, 'uSunDir'),
       uShadowAlpha: gl.getUniformLocation(this.progShadow, 'uShadowAlpha'),
     };
+    this.uSdS = {
+      uLightViewProj: gl.getUniformLocation(this.progShadowStruct, 'uLightViewProj'),
+      uN: gl.getUniformLocation(this.progShadowStruct, 'uN'),
+      uSliceMax: gl.getUniformLocation(this.progShadowStruct, 'uSliceMax'),
+    };
+    this.uSdT = {
+      uLightViewProj: gl.getUniformLocation(this.progShadowTree, 'uLightViewProj'),
+      uN: gl.getUniformLocation(this.progShadowTree, 'uN'),
+      uSliceMax: gl.getUniformLocation(this.progShadowTree, 'uSliceMax'),
+      uTime: gl.getUniformLocation(this.progShadowTree, 'uTime'),
+      uWindStrength: gl.getUniformLocation(this.progShadowTree, 'uWindStrength'),
+    };
     this.uS = {
       uViewProj: gl.getUniformLocation(this.progStruct, 'uViewProj'),
+      uLightViewProj: gl.getUniformLocation(this.progStruct, 'uLightViewProj'),
       uCamPos: gl.getUniformLocation(this.progStruct, 'uCamPos'),
       uN: gl.getUniformLocation(this.progStruct, 'uN'),
       uSliceMax: gl.getUniformLocation(this.progStruct, 'uSliceMax'),
@@ -105,6 +132,8 @@ export class StrataRenderer {
       uSunColor: gl.getUniformLocation(this.progStruct, 'uSunColor'),
       uSunDir: gl.getUniformLocation(this.progStruct, 'uSunDir'),
       uFogColor: gl.getUniformLocation(this.progStruct, 'uFogColor'),
+      uShadowMap: gl.getUniformLocation(this.progStruct, 'uShadowMap'),
+      uShadowStrength: gl.getUniformLocation(this.progStruct, 'uShadowStrength'),
       uNightMix: gl.getUniformLocation(this.progStruct, 'uNightMix'),
       uFogDensity: gl.getUniformLocation(this.progStruct, 'uFogDensity'),
       uSnowMix: gl.getUniformLocation(this.progStruct, 'uSnowMix'),
@@ -112,6 +141,7 @@ export class StrataRenderer {
     };
     this.uTr = {
       uViewProj: gl.getUniformLocation(this.progTree, 'uViewProj'),
+      uLightViewProj: gl.getUniformLocation(this.progTree, 'uLightViewProj'),
       uCamPos: gl.getUniformLocation(this.progTree, 'uCamPos'),
       uN: gl.getUniformLocation(this.progTree, 'uN'),
       uSliceMax: gl.getUniformLocation(this.progTree, 'uSliceMax'),
@@ -120,6 +150,8 @@ export class StrataRenderer {
       uSunColor: gl.getUniformLocation(this.progTree, 'uSunColor'),
       uSunDir: gl.getUniformLocation(this.progTree, 'uSunDir'),
       uFogColor: gl.getUniformLocation(this.progTree, 'uFogColor'),
+      uShadowMap: gl.getUniformLocation(this.progTree, 'uShadowMap'),
+      uShadowStrength: gl.getUniformLocation(this.progTree, 'uShadowStrength'),
       uNightMix: gl.getUniformLocation(this.progTree, 'uNightMix'),
       uFogDensity: gl.getUniformLocation(this.progTree, 'uFogDensity'),
       uWindStrength: gl.getUniformLocation(this.progTree, 'uWindStrength'),
@@ -273,6 +305,50 @@ export class StrataRenderer {
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
   }
 
+  _initShadowMap() {
+    const gl = this.gl;
+    try {
+      this.shadowTex = gl.createTexture();
+      gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
+      gl.texImage2D(
+        gl.TEXTURE_2D,
+        0,
+        gl.DEPTH_COMPONENT24,
+        this.shadowSize,
+        this.shadowSize,
+        0,
+        gl.DEPTH_COMPONENT,
+        gl.UNSIGNED_INT,
+        null
+      );
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+      this.shadowFbo = gl.createFramebuffer();
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo);
+      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, this.shadowTex, 0);
+      if (gl.drawBuffers) gl.drawBuffers([gl.NONE]);
+      if (gl.readBuffer) gl.readBuffer(gl.NONE);
+
+      const status = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      this.shadowSupported = status === gl.FRAMEBUFFER_COMPLETE;
+      if (this.shadowSupported) {
+        gl.clearDepth(1.0);
+        gl.clear(gl.DEPTH_BUFFER_BIT);
+      }
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.bindTexture(gl.TEXTURE_2D, null);
+    } catch (_) {
+      this.shadowSupported = false;
+      try {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+        gl.bindTexture(gl.TEXTURE_2D, null);
+      } catch (__) {}
+    }
+  }
+
   resize() {
     const dpr = Math.min(this.dprCap, window.devicePixelRatio || 1);
     this.viewW = window.innerWidth;
@@ -291,6 +367,10 @@ export class StrataRenderer {
     if (this.frameMsBuf.length < 20) return;
     const avg = this.frameMsBuf.reduce((a, b) => a + b, 0) / this.frameMsBuf.length;
     this.frameMsBuf.length = 0;
+    if (avg > 220 && this.shadowsEnabled) {
+      this.shadowsEnabled = false;
+      this.shadowAutoDisabled = true;
+    }
     let next = this.dprCap;
     if (avg > 280) next = 0.85;
     else if (avg > 140) next = Math.min(this.dprCap, 1.0);
@@ -593,6 +673,69 @@ export class StrataRenderer {
 
     this.updateParticles(Math.min(0.08, dtSec || 0.016), cam, t, f, focusActive, atm.nightMix, sliceMax);
 
+    const useShadows = Boolean(
+      this.shadowsEnabled &&
+      this.shadowSupported &&
+      lens === 0 &&
+      (this.structCompactCount > 0 || this.treeCompactCount > 0)
+    );
+    const rawShadowStrength = useShadows
+      ? Math.max(0.0, (1.0 - atm.nightMix * 0.62) * (1.0 - atm.cloudMix * 0.45) * 0.54)
+      : 0.0;
+    const renderShadowPass = useShadows && rawShadowStrength > 0.02;
+    const shadowStrength = renderShadowPass ? rawShadowStrength : 0.0;
+
+    // Pass 0.5: Directional Depth-Only Shadow Map (1024x1024 PCF)
+    gl.activeTexture(gl.TEXTURE0);
+    gl.bindTexture(gl.TEXTURE_2D, null);
+    if (renderShadowPass) {
+      const halfSpan = Math.max(36, Math.min(82, cam.dist * 0.72));
+      const lookX = cam.tx;
+      const lookY = 2.0;
+      const lookZ = cam.tz;
+      const sunPos = [
+        lookX + atm.sunDir[0] * 120.0,
+        lookY + atm.sunDir[1] * 120.0,
+        lookZ + atm.sunDir[2] * 120.0
+      ];
+      const lProj = mat4Ortho(-halfSpan, halfSpan, -halfSpan, halfSpan, 15.0, 260.0);
+      const lView = mat4LookAt(sunPos, [lookX, lookY, lookZ], [0, 1, 0]);
+      this.lightViewProj = mat4Mul(lProj, lView);
+
+      gl.bindFramebuffer(gl.FRAMEBUFFER, this.shadowFbo);
+      gl.viewport(0, 0, this.shadowSize, this.shadowSize);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
+      gl.enable(gl.DEPTH_TEST);
+      gl.depthMask(true);
+      gl.disable(gl.BLEND);
+      gl.enable(gl.POLYGON_OFFSET_FILL);
+      gl.polygonOffset(1.8, 1.8);
+
+      if (this.structCompactCount > 0) {
+        gl.useProgram(this.progShadowStruct);
+        gl.uniformMatrix4fv(this.uSdS.uLightViewProj, false, this.lightViewProj);
+        gl.uniform1f(this.uSdS.uN, this.gridN);
+        gl.uniform1f(this.uSdS.uSliceMax, sliceMax);
+        gl.bindVertexArray(this.vaoStruct);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, this.archVertCount, this.structCompactCount);
+      }
+      if (this.treeCompactCount > 0) {
+        gl.useProgram(this.progShadowTree);
+        gl.uniformMatrix4fv(this.uSdT.uLightViewProj, false, this.lightViewProj);
+        gl.uniform1f(this.uSdT.uN, this.gridN);
+        gl.uniform1f(this.uSdT.uSliceMax, sliceMax);
+        gl.uniform1f(this.uSdT.uTime, tSec);
+        gl.uniform1f(this.uSdT.uWindStrength, atm.windStrength);
+        gl.bindVertexArray(this.vaoTree);
+        gl.drawArraysInstanced(gl.TRIANGLES, 0, this.treeVertCount, this.treeCompactCount);
+      }
+
+      gl.disable(gl.POLYGON_OFFSET_FILL);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      gl.viewport(0, 0, this.glCanvas.width, this.glCanvas.height);
+      gl.enable(gl.BLEND);
+    }
+
     gl.clearColor(atm.fogCol[0], atm.fogCol[1], atm.fogCol[2], 1.0);
     gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
 
@@ -614,9 +757,15 @@ export class StrataRenderer {
     gl.depthMask(true);
     gl.enable(gl.CULL_FACE);
 
-    // Pass 1: Terrain
+    if (this.shadowSupported && this.shadowTex) {
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, this.shadowTex);
+    }
+
+    // Pass 1: Terrain (with 3x3 PCF shadow map & sky-gradient Fresnel water)
     gl.useProgram(this.progTerrain);
     gl.uniformMatrix4fv(this.uT.uViewProj, false, cam.viewProj);
+    gl.uniformMatrix4fv(this.uT.uLightViewProj, false, this.lightViewProj);
     gl.uniform3fv(this.uT.uCamPos, cam.eye);
     gl.uniform1f(this.uT.uN, this.gridN);
     gl.uniform1f(this.uT.uSliceMax, sliceMax);
@@ -625,6 +774,10 @@ export class StrataRenderer {
     gl.uniform3fv(this.uT.uSunColor, atm.sunCol);
     gl.uniform3fv(this.uT.uSunDir, atm.sunDir);
     gl.uniform3fv(this.uT.uFogColor, atm.fogCol);
+    gl.uniform3fv(this.uT.uSkyZenith, atm.skyZenith);
+    gl.uniform3fv(this.uT.uSkyHorizon, atm.skyHorizon);
+    gl.uniform1i(this.uT.uShadowMap, 0);
+    gl.uniform1f(this.uT.uShadowStrength, shadowStrength);
     gl.uniform1f(this.uT.uNightMix, atm.nightMix);
     gl.uniform1f(this.uT.uFogDensity, atm.fogDensity);
     gl.uniform1f(this.uT.uSnowMix, atm.snowMix);
@@ -632,8 +785,8 @@ export class StrataRenderer {
     gl.bindVertexArray(this.vaoTerrain);
     gl.drawArraysInstanced(gl.TRIANGLES, 0, 30, this.cells);
 
-    // Pass 2: Compact Ground Shadows
-    if (this.structCompactCount > 0) {
+    // Pass 2: Fallback Soft Ground Shadows (only when depth shadow map is disabled or unsupported)
+    if (!useShadows && this.structCompactCount > 0) {
       gl.disable(gl.CULL_FACE);
       gl.depthMask(false);
       gl.useProgram(this.progShadow);
@@ -652,6 +805,7 @@ export class StrataRenderer {
     if (this.structCompactCount > 0) {
       gl.useProgram(this.progStruct);
       gl.uniformMatrix4fv(this.uS.uViewProj, false, cam.viewProj);
+      gl.uniformMatrix4fv(this.uS.uLightViewProj, false, this.lightViewProj);
       gl.uniform3fv(this.uS.uCamPos, cam.eye);
       gl.uniform1f(this.uS.uN, this.gridN);
       gl.uniform1f(this.uS.uSliceMax, sliceMax);
@@ -660,6 +814,8 @@ export class StrataRenderer {
       gl.uniform3fv(this.uS.uSunColor, atm.sunCol);
       gl.uniform3fv(this.uS.uSunDir, atm.sunDir);
       gl.uniform3fv(this.uS.uFogColor, atm.fogCol);
+      gl.uniform1i(this.uS.uShadowMap, 0);
+      gl.uniform1f(this.uS.uShadowStrength, shadowStrength);
       gl.uniform1f(this.uS.uNightMix, atm.nightMix);
       gl.uniform1f(this.uS.uFogDensity, atm.fogDensity);
       gl.uniform1f(this.uS.uSnowMix, atm.snowMix);
@@ -672,6 +828,7 @@ export class StrataRenderer {
     if (this.treeCompactCount > 0) {
       gl.useProgram(this.progTree);
       gl.uniformMatrix4fv(this.uTr.uViewProj, false, cam.viewProj);
+      gl.uniformMatrix4fv(this.uTr.uLightViewProj, false, this.lightViewProj);
       gl.uniform3fv(this.uTr.uCamPos, cam.eye);
       gl.uniform1f(this.uTr.uN, this.gridN);
       gl.uniform1f(this.uTr.uSliceMax, sliceMax);
@@ -680,6 +837,8 @@ export class StrataRenderer {
       gl.uniform3fv(this.uTr.uSunColor, atm.sunCol);
       gl.uniform3fv(this.uTr.uSunDir, atm.sunDir);
       gl.uniform3fv(this.uTr.uFogColor, atm.fogCol);
+      gl.uniform1i(this.uTr.uShadowMap, 0);
+      gl.uniform1f(this.uTr.uShadowStrength, shadowStrength);
       gl.uniform1f(this.uTr.uNightMix, atm.nightMix);
       gl.uniform1f(this.uTr.uFogDensity, atm.fogDensity);
       gl.uniform1f(this.uTr.uWindStrength, atm.windStrength);
@@ -748,6 +907,59 @@ export class StrataRenderer {
 
     if (focusActive && f[0] > 0.5 && f[5] < sliceMax && f[6] < sliceMax) {
       const fp = this.projectWorldToScreen(cam, f[5] - this.gridN * 0.5, f[7] + 0.8, f[6] - this.gridN * 0.5);
+      // Glowing dashed bond arc connecting focused resident & bonded partner
+      if (fp && f.length >= 67 && f[64] >= 0 && f[65] >= 0 && f[64] < sliceMax && f[65] < sliceMax) {
+        const pp = this.projectWorldToScreen(cam, f[64] - this.gridN * 0.5, f[66] + 0.65, f[65] - this.gridN * 0.5);
+        if (pp) {
+          const midX = (fp[0] + pp[0]) * 0.5;
+          const dist2d = Math.hypot(pp[0] - fp[0], pp[1] - fp[1]);
+          const arch = Math.min(86, Math.max(24, dist2d * 0.28));
+          const midY = (fp[1] + pp[1]) * 0.5 - arch;
+          ctx.save();
+          ctx.strokeStyle = 'rgba(147, 197, 253, 0.34)';
+          ctx.lineWidth = 5;
+          ctx.beginPath();
+          ctx.moveTo(fp[0], fp[1]);
+          ctx.quadraticCurveTo(midX, midY, pp[0], pp[1]);
+          ctx.stroke();
+
+          ctx.strokeStyle = 'rgba(186, 230, 253, 0.94)';
+          ctx.lineWidth = 1.8;
+          ctx.setLineDash([6, 5]);
+          ctx.lineDashOffset = -(nowMs * 0.025);
+          ctx.beginPath();
+          ctx.moveTo(fp[0], fp[1]);
+          ctx.quadraticCurveTo(midX, midY, pp[0], pp[1]);
+          ctx.stroke();
+          ctx.setLineDash([]);
+
+          ctx.strokeStyle = 'rgba(147, 197, 253, 0.88)';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          ctx.arc(pp[0], pp[1], 7.5, 0, Math.PI * 2);
+          ctx.stroke();
+
+          const bKind = describeBondKind(f[58] || 0);
+          const pid = Math.floor(f[57] || 0);
+          if (bKind && pid > 0) {
+            const pTag = `${bKind} #${pid}`;
+            ctx.font = '600 9.5px ui-monospace, sans-serif';
+            const ptw = ctx.measureText(pTag).width + 10;
+            const pbx = midX - ptw * 0.5;
+            const pby = (fp[1] + 2 * midY + pp[1]) * 0.25 - 9;
+            ctx.fillStyle = 'rgba(13, 23, 38, 0.88)';
+            ctx.strokeStyle = 'rgba(147, 197, 253, 0.65)';
+            ctx.lineWidth = 1;
+            ctx.beginPath();
+            ctx.roundRect(pbx, pby, ptw, 16, 8);
+            ctx.fill(); ctx.stroke();
+            ctx.fillStyle = '#dbeafe';
+            ctx.fillText(pTag, pbx + 5, pby + 11.5);
+          }
+          ctx.restore();
+        }
+      }
+
       if (fp) {
         const pulse = 1.0 + 0.22 * Math.sin(nowMs * 0.006);
         ctx.strokeStyle = 'rgba(255, 224, 118, 0.92)';

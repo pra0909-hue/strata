@@ -15,7 +15,7 @@ pub const DRAMA_STRIDE: usize = 5;
 pub const MAX_DRAMA_MARKERS: usize = 24;
 pub const AGENT_STRIDE: usize = 8;
 pub const TELEMETRY_LEN: usize = 38;
-pub const FOCUS_LEN: usize = 64;
+pub const FOCUS_LEN: usize = 67;
 pub const EMBED_DIM: usize = 24;
 pub const SIM_SECONDS_PER_YEAR: f64 = 365.0 * 86_400.0;
 
@@ -230,6 +230,7 @@ pub struct StrataWorld {
     pub focus_bias_scent: f32, // UZU L3->L2 write-back clamped [-0.18, +0.18]
     pub focus_bias_fear: f32,  // UZU L3->L2 write-back clamped [-0.18, +0.18]
     pub focus_recent_events: u32,
+    pub focus_pick_nonce: u32,
 
     // v1.0 Rumor contagion & cultural dialect telemetry
     pub rumor_seq: u16,
@@ -371,6 +372,7 @@ impl StrataWorld {
             focus_bias_scent: 0.0,
             focus_bias_fear: 0.0,
             focus_recent_events: 0,
+            focus_pick_nonce: 0,
             rumor_seq: 0,
             active_rumor_id: 0,
             active_rumor_tone: 0.0,
@@ -717,11 +719,13 @@ impl StrataWorld {
         let cohort = |age: f32| -> u8 {
             if age < 15.0 { 0 } else if age < 30.0 { 1 } else if age < 55.0 { 2 } else { 3 }
         };
+        self.focus_pick_nonce = self.focus_pick_nonce.wrapping_add(1);
+        let nonce = self.focus_pick_nonce;
         let prev_info = self
             .agents
             .iter()
             .find(|a| a.id == self.focused_agent_id)
-            .map(|a| (a.sex, cohort(a.age_years)));
+            .map(|a| (a.sex, cohort(a.age_years), a.x, a.y));
 
         let n = self.n;
         let mut best_i = 0usize;
@@ -733,22 +737,29 @@ impl StrataWorld {
             let ci = ag.y * n + ag.x;
             let topo = self.struct_topo[ci];
             let alive = self.struct_alive[ci];
-            let mut score = (ag.structures_built as f64).min(20.0) * 0.35
-                + (ag.dna.gen as f64) * 0.3
-                + if ag.age_years >= 9.0 && ag.age_years <= 74.0 { 1.6 } else { 0.4 }
-                + (self.trails[ci] as f64) * 1.1
-                + (self.strata_matter[ci].min(2.0)) * 0.7;
-            if let Some((p_sex, p_coh)) = prev_info {
+            let mut score = (ag.structures_built as f64).min(20.0) * 0.30
+                + (ag.dna.gen as f64) * 0.25
+                + if ag.age_years >= 9.0 && ag.age_years <= 74.0 { 1.4 } else { 0.4 }
+                + (self.trails[ci] as f64) * 0.45
+                + (self.strata_matter[ci].min(2.0)) * 0.55
+                - (self.occ_scratch[ci].saturating_sub(3) as f64) * 0.22;
+            if let Some((p_sex, p_coh, px, py)) = prev_info {
                 if ag.sex != p_sex { score += 1.3; }
                 if cohort(ag.age_years) != p_coh { score += 1.5; }
+                if ag.x.abs_diff(px) + ag.y.abs_diff(py) > 12 { score += 0.9; }
             }
-            if alive == 2 { score += 2.2; }
-            if topo == 3 { score += 2.4; }
-            if topo == 1 { score += 2.0; }
-            if topo == 2 { score += 1.4; }
-            // Deterministic tie-breaker so repeated clicks cycle across distinct neighborhoods & personas
-            let jitter = ((ag.id.wrapping_mul(2654435761) ^ (self.tick as u32).wrapping_mul(1597334677) ^ self.focused_agent_id.wrapping_mul(2246822519)) & 0xFFFF) as f64 / 65535.0;
-            score += jitter * 2.4;
+            if alive == 2 { score += 1.5; }
+            if topo == 3 { score += 1.8; }
+            if topo == 1 { score += 1.6; }
+            if topo == 2 { score += 1.1; }
+            // Deterministic nonce-mixed tie-breaker so repeated clicks cycle across distinct neighborhoods & personas
+            let jitter = ((ag.id.wrapping_mul(2654435761)
+                ^ (self.tick as u32).wrapping_mul(1597334677)
+                ^ self.focused_agent_id.wrapping_mul(2246822519)
+                ^ nonce.wrapping_mul(0x9E37_79B9))
+                & 0xFFFF) as f64
+                / 65535.0;
+            score += jitter * 3.1;
             if score > best_score {
                 best_score = score;
                 best_i = i;
@@ -925,11 +936,36 @@ impl StrataWorld {
                 continue;
             }
 
-            // Gentle L1 OU somatic drift in real-time
+            // Bidirectional homeostatic L1 somatic drift in real-time
             if is_focused {
-                let gn = self.l1_rng.gauss() * 0.025;
+                let occ = self.occ_scratch[cur_idx] as f64;
+                let local_crowd = self.occ_scratch[cur_idx].saturating_sub(2) as f64;
+                let local_scar = self.shared_scar[cur_idx] as f64;
+                let topo = self.struct_topo[cur_idx];
+                let alive = self.struct_alive[cur_idx];
+                let forest_v = self.forest[cur_idx];
+                let fert_v = self.fertility[cur_idx];
+                let gn = self.l1_rng.gauss() * 0.032;
                 let ag = &mut self.agents[a_idx];
-                ag.gut_tone = (ag.gut_tone * (-ag.dna.lambda_rec * 0.15).exp() + ag.dna.alpha_sens * gn).clamp(-1.0, 1.0);
+                let crowd_pref = ag.dna.crowd_pref;
+                let g_scar = ag.dna.g_scar;
+                let stress = (0.25 - crowd_pref).max(0.0) * local_crowd.min(6.0) * 0.028
+                    + if crowd_pref > 0.20 && occ <= 1.0 { 0.008 } else { 0.0 }
+                    + g_scar.max(0.0) * local_scar * 0.052
+                    + (0.48 - ag.energy).max(0.0) * 0.095
+                    + if self.weather_kind == 3 && alive == 0 && topo != 1 { 0.026 * (self.weather_intensity as f64) } else if self.weather_kind == 2 && alive == 0 && topo != 1 { 0.007 * (self.weather_intensity as f64) } else { 0.0 }
+                    + if in_cat { 0.055 } else { 0.0 };
+                let comfort = (crowd_pref - 0.10).max(0.0) * local_crowd.min(4.0) * 0.011
+                    + (-g_scar).max(0.0) * local_scar * 0.014
+                    + (ag.energy - 0.85).clamp(0.0, 0.60) * 0.006
+                    + if topo == 1 { 0.014 } else { 0.0 }
+                    + if ag.state == 4 { 0.018 } else { 0.0 }
+                    + if forest_v > 0.25 || (fert_v > 0.72 && local_scar < 0.15) { 0.005 } else { 0.0 }
+                    + 0.006 * (ag.bond_strength as f64);
+                ag.gut_tone = (ag.gut_tone * (-ag.dna.lambda_rec * 0.27).exp()
+                    + ag.dna.alpha_sens * gn
+                    + (comfort - stress) * 0.15)
+                    .clamp(-1.0, 1.0);
             }
 
             // Pick next adjacent tile using lightweight pymdp gradient + nocturnal hearth shelter pull
@@ -1416,25 +1452,46 @@ impl StrataWorld {
                 self.focus_recent_events |= 1 << 6; // fled_collapse
             }
 
+            let occ = self.occ_scratch[cur_idx] as f64;
             let local_crowd = self.occ_scratch[cur_idx].saturating_sub(2) as f64;
             let local_scar = self.shared_scar[cur_idx] as f64;
-            let g_scar = self.agents[a_idx].dna.g_scar;
-            let friction = local_crowd * 0.12 + g_scar.max(0.0) * local_scar * 0.14;
+            let topo = self.struct_topo[cur_idx];
+            let alive = self.struct_alive[cur_idx];
+            let forest_v = self.forest[cur_idx];
+            let fert_v = self.fertility[cur_idx];
+            let weather_kind = self.weather_kind;
+            let weather_int = self.weather_intensity as f64;
 
-            // L1 hidden somatic state
-            let gut_noise = self.l1_rng.gauss() * 0.08;
-            let (gut_tone, rho_stick, crowd_pref, niche) = {
+            // L1 hidden somatic state (bidirectional homeostasis: personality-aware comfort vs stress)
+            let gut_noise = self.l1_rng.gauss() * 0.11;
+            let (gut_tone, g_scar, rho_stick, crowd_pref, niche) = {
                 let ag = &mut self.agents[a_idx];
-                ag.gut_tone = (ag.gut_tone * (-ag.dna.lambda_rec).exp()
+                let g_scar = ag.dna.g_scar;
+                let crowd_pref = ag.dna.crowd_pref;
+                let stress = (0.25 - crowd_pref).max(0.0) * local_crowd.min(6.0) * 0.028
+                    + if crowd_pref > 0.20 && occ <= 1.0 { 0.008 } else { 0.0 }
+                    + g_scar.max(0.0) * local_scar * 0.052
+                    + (0.48 - ag.energy).max(0.0) * 0.095
+                    + if weather_kind == 3 && alive == 0 && topo != 1 { 0.026 * weather_int } else if weather_kind == 2 && alive == 0 && topo != 1 { 0.007 * weather_int } else { 0.0 }
+                    + if in_cat { 0.055 } else { 0.0 };
+                let comfort = (crowd_pref - 0.10).max(0.0) * local_crowd.min(4.0) * 0.011
+                    + (-g_scar).max(0.0) * local_scar * 0.014
+                    + (ag.energy - 0.85).clamp(0.0, 0.60) * 0.006
+                    + if topo == 1 { 0.014 } else { 0.0 }
+                    + if ag.state == 4 { 0.018 } else { 0.0 }
+                    + if forest_v > 0.25 || (fert_v > 0.72 && local_scar < 0.15) { 0.005 } else { 0.0 }
+                    + 0.006 * (ag.bond_strength as f64);
+                ag.gut_tone = (ag.gut_tone * (-ag.dna.lambda_rec * 1.8).exp()
                     + ag.dna.alpha_sens * gut_noise
-                    - friction * 0.17)
+                    + comfort
+                    - stress)
                     .clamp(-1.0, 1.0);
                 if ag.hesitate_ticks > 0 {
                     ag.hesitate_ticks -= 1;
                     ag.state = 2;
                     continue;
                 }
-                (ag.gut_tone, ag.dna.rho_stick, ag.dna.crowd_pref, ag.dna.niche)
+                (ag.gut_tone, g_scar, ag.dna.rho_stick, crowd_pref, ag.dna.niche)
             };
 
             if self.karma_fear[cur_idx] > 0.36
@@ -1668,6 +1725,7 @@ impl StrataWorld {
                 0.0
             };
 
+            let friction = local_crowd * 0.12 + g_scar.max(0.0) * local_scar * 0.14;
             let crowd_cost = (self.occ_scratch[new_idx].saturating_sub(2) as f64) * 0.012;
             let cost = 0.031 + friction * 0.014 + crowd_cost + self.l1_miasma * 0.009;
 
@@ -2931,6 +2989,9 @@ impl StrataWorld {
         self.focus_packed[54] = self.night_factor();
         self.focus_packed[60] = -1.0;
         self.focus_packed[61] = -1.0;
+        self.focus_packed[64] = -1.0;
+        self.focus_packed[65] = -1.0;
+        self.focus_packed[66] = -1.0;
         if self.focused_agent_id == 0 {
             return;
         }
@@ -2981,10 +3042,21 @@ impl StrataWorld {
         }
         let mut partner_age = -1.0_f64;
         let mut partner_sex = -1.0_f64;
+        let mut partner_fx = -1.0_f64;
+        let mut partner_fy = -1.0_f64;
+        let mut partner_wy = -1.0_f64;
         for other in &self.agents {
             if other.id == ag.bond_partner_id && ag.bond_partner_id != 0 {
                 partner_age = other.age_years as f64;
                 partner_sex = other.sex as f64;
+                partner_fx = other.fx as f64;
+                partner_fy = other.fy as f64;
+                let pi = other.y * n + other.x;
+                let pe = self.elevation[pi] as f64;
+                let pw = self.water[pi] as f64;
+                let ps = self.strata_matter[pi];
+                let plift = if pw <= 0.68 { (ps * 0.55).min(1.8) } else { 0.0 };
+                partner_wy = pe * 5.2 + plift + if self.struct_alive[pi] == 2 { 0.92 } else { 0.35 };
             }
             if other.id != ag.id && other.x.abs_diff(ag.x) <= 3 && other.y.abs_diff(ag.y) <= 3 {
                 near_people += 1;
@@ -3072,5 +3144,8 @@ impl StrataWorld {
         self.focus_packed[61] = partner_sex;
         self.focus_packed[62] = near_forest as f64;
         self.focus_packed[63] = ag.role_tag as f64;
+        self.focus_packed[64] = partner_fx;
+        self.focus_packed[65] = partner_fy;
+        self.focus_packed[66] = partner_wy;
     }
 }

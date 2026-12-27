@@ -91,12 +91,22 @@ export function describePlace(f) {
 }
 
 export function describeSomatic(gutTone, energy) {
-  if (energy < 0.32) return '空腹と疲労で足元がふらつき、気が立っている';
-  if (gutTone < -0.35) return '腹の奥が重くムカムカして、周囲すべてに苛立っている';
-  if (gutTone < -0.15) return '少し体が重だるく、妙に疑り深い気分';
-  if (gutTone > 0.32 && energy > 0.60) return '体が軽く、風や石の感触を落ち着いて味わえる余裕がある';
-  if (gutTone > 0.15) return '穏やかで足取りが軽い';
-  return '良くも悪くも平常で、淡々としている';
+  if (energy < 0.30) return '空腹と疲労で足元がふらつき、余裕がない';
+  if (gutTone < -0.60) return '胸の奥がざわつき、周囲の物音に神経が尖っている';
+  if (gutTone < -0.35) return '腹の底に疲れが澱んで、少し気むずかしい気分';
+  if (gutTone < -0.15) return 'やや体が重だるく、慎重に周囲を窺っている';
+  if (gutTone > 0.38 && energy > 0.58) return '心が晴れやかで、風や石の手触りを穏やかに味わっている';
+  if (gutTone > 0.16) return '気持ちが落ち着いていて足取りが軽い';
+  return '良くも悪くも平常で、淡々と過ごしている';
+}
+
+export function describeMoodTag(gutTone, energy) {
+  if (energy < 0.30) return { label: '疲労', cls: 'warn' };
+  if (gutTone < -0.58) return { label: '緊迫', cls: 'bad' };
+  if (gutTone < -0.25) return { label: '不機嫌', cls: 'warn' };
+  if (gutTone > 0.35 && energy > 0.55) return { label: '快調', cls: 'ok' };
+  if (gutTone > 0.14) return { label: '穏やか', cls: 'ok' };
+  return { label: '平常', cls: 'neutral' };
 }
 
 export function describeTemperament(gScar, crowdPref, niche) {

@@ -9,6 +9,18 @@ export function mat4Perspective(fovRad, aspect, near, far) {
   ]);
 }
 
+export function mat4Ortho(left, right, bottom, top, near, far) {
+  const lr = 1.0 / (left - right);
+  const bt = 1.0 / (bottom - top);
+  const nf = 1.0 / (near - far);
+  return new Float32Array([
+    -2 * lr, 0, 0, 0,
+    0, -2 * bt, 0, 0,
+    0, 0, 2 * nf, 0,
+    (left + right) * lr, (top + bottom) * bt, (far + near) * nf, 1
+  ]);
+}
+
 export function mat4LookAt(eye, center, up) {
   let zx = eye[0] - center[0], zy = eye[1] - center[1], zz = eye[2] - center[2];
   let len = Math.hypot(zx, zy, zz) || 1;

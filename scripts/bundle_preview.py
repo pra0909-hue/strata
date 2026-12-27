@@ -4,6 +4,7 @@ import base64
 import pathlib
 import re
 import subprocess
+import sys
 import tempfile
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
@@ -37,9 +38,11 @@ def strip_module_syntax(src: str) -> str:
 
 
 def main() -> None:
+    check_only = "--check" in sys.argv[1:]
     html = (WEB / "index.html").read_text(encoding="utf-8")
     css = (WEB / "css" / "strata.css").read_text(encoding="utf-8")
-    wasm_b64 = base64.b64encode((WEB / "strata_core.wasm").read_bytes()).decode("ascii")
+    wasm_path = WEB / "strata_core.wasm"
+    wasm_b64 = base64.b64encode(wasm_path.read_bytes()).decode("ascii") if wasm_path.exists() else ""
 
     chunks = []
     for name in MODULE_ORDER:
@@ -71,6 +74,16 @@ def main() -> None:
         lambda _: f"<script>\n{bundled_js}</script>",
         html,
     )
+
+    if check_only:
+        with tempfile.NamedTemporaryFile("w", suffix=".html", encoding="utf-8", delete=False) as out_tf:
+            out_tf.write(html)
+            out_tmp = pathlib.Path(out_tf.name)
+        try:
+            print(f"Bundle check OK ({out_tmp.stat().st_size:,} bytes) — JS syntax OK")
+        finally:
+            out_tmp.unlink(missing_ok=True)
+        return
 
     OUT.parent.mkdir(parents=True, exist_ok=True)
     OUT.write_text(html, encoding="utf-8")

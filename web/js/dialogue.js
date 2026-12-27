@@ -302,6 +302,7 @@ export class ResidentDialogueUZU {
     const msg = userMessage || '';
     const askBond = /友達|仲間|家族|隣人|一緒|知り合い|相棒|子ども|子供|親子|親しい|両親|わが子|誰と|人間関係|縁|仲良し|仲が|仲良/.test(msg);
     const askWeather = /天気|雨|雪|霧|嵐|空|晴れ|森|木|林|季節|寒|暑/.test(msg);
+    const askFeel = /体調|気分|元気|調子|疲れ|大丈夫|平気|腹/.test(msg);
     const askPast = /昔|過去|親|先代|記憶|年齢|歳|いく|誰|名前|男|女/.test(msg);
 
     const partnerTxt = p.bond_partner_id && p.bond_kind_label
@@ -339,6 +340,22 @@ export class ResidentDialogueUZU {
         reply,
         inner_delusion: `${p.weather_label}の下で同じ風を感じている気がした`,
         writeback: { valence: 0.05, arousal: 0.25, scent_delta: 0.05, fear_delta: 0.0 },
+        source: 'uzu-offline-L3'
+      };
+    }
+
+    if (askFeel) {
+      const isBad = p.gut_tone < -0.22 || p.energy < 0.35;
+      const isGood = p.gut_tone > 0.22 && p.energy > 0.55;
+      const reply = isBad
+        ? `${v.huh}正直あまり良くない${v.neV}……${p.somatic_state}。${p.season_label}の空気も重く感じる${v.nda}。`
+        : isGood
+        ? `${p.somatic_state}。${p.time_of_day_label}の風も心地よくて、${p.place_desc}の石の手触りも悪くない${v.neV}。`
+        : `${p.somatic_state}。${p.weather_label}の中、自分のペースで歩いてる${v.yo}。`;
+      return {
+        reply,
+        inner_delusion: isBad ? '調子が崩れている日に限って変な声が響く' : '今の自分の体調を誰かに確かめられた気がした',
+        writeback: { valence: isBad ? -0.15 : isGood ? 0.2 : 0.05, arousal: 0.25, scent_delta: isBad ? 0.0 : 0.05, fear_delta: isBad ? 0.05 : 0.0 },
         source: 'uzu-offline-L3'
       };
     }

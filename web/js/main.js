@@ -8,7 +8,8 @@ import {
   describeDialect,
   getFocusSex,
   describeAgeCohort,
-  describePlace
+  describePlace,
+  describeMoodTag
 } from "./describe.js";
 import { StrataVault, base64ToBytes } from "./vault.js";
 import { StrataArchiveTracker } from "./archive.js";
@@ -23,7 +24,7 @@ async function loadStrataWasm() {
   if (inline && !inline.startsWith('__STRATA')) {
     bytes = base64ToBytes(inline);
   } else {
-    const resp = await fetch('./strata_core.wasm?v=202');
+    const resp = await fetch('./strata_core.wasm?v=210');
     if (!resp.ok) throw new Error(`strata_core.wasm HTTP ${resp.status}`);
     bytes = new Uint8Array(await resp.arrayBuffer());
   }
@@ -343,17 +344,25 @@ async function boot() {
       el.innerHTML = '<div class="hint">単体プレビュー版ではクラウド共有は無効です。</div>';
       return;
     }
+    const qInput = document.getElementById('cloudSearchInput');
+    const wSelect = document.getElementById('cloudWeatherFilter');
+    const q = qInput ? qInput.value.trim() : '';
+    const weather = wSelect ? wSelect.value : 'all';
     try {
-      const res = await vault.listCloudWorlds();
+      const res = await vault.listCloudWorlds(q, weather);
       if (!res.configured) {
         el.innerHTML = '<div class="hint">クラウド保管庫が未接続です。</div>';
         return;
       }
       if (!res.worlds.length) {
-        el.innerHTML = '<div class="hint">まだ公開された世界はありません。「☁ クラウド公開」で共有できます。</div>';
+        el.innerHTML = q || (weather && weather !== 'all')
+          ? '<div class="hint">条件に一致する世界はありません。</div>'
+          : '<div class="hint">まだ公開された世界はありません。「☁ クラウド公開」で共有できます。</div>';
         return;
       }
-      el.innerHTML = res.worlds.slice(0, 10).map(w => `
+      el.innerHTML = res.worlds.slice(0, 12).map(w => {
+        const isOwner = vault.hasDeleteToken(w.id);
+        return `
         <div class="cloud-row">
           <div class="cloud-meta">
             <span class="cloud-title">${escHtml(w.title || w.id)}</span>
@@ -362,9 +371,12 @@ async function boot() {
           <span style="display:flex;gap:3px;flex-shrink:0;">
             <button class="cloud-load-btn" data-id="${escHtml(w.id)}" style="padding:2px 6px;font-size:9.5px;">開く</button>
             <button class="cloud-copy-btn" data-id="${escHtml(w.id)}" style="padding:2px 6px;font-size:9.5px;">URL</button>
+            ${isOwner
+              ? `<button class="cloud-del-btn danger-btn" data-id="${escHtml(w.id)}" style="padding:2px 6px;font-size:9.5px;">削除</button>`
+              : `<button class="cloud-report-btn report-btn" data-id="${escHtml(w.id)}" style="padding:2px 6px;font-size:9.5px;">通報</button>`}
           </span>
-        </div>
-      `).join('');
+        </div>`;
+      }).join('');
       el.querySelectorAll('.cloud-load-btn').forEach(b => b.addEventListener('click', async () => {
         const wid = b.dataset.id;
         try {
@@ -383,6 +395,30 @@ async function boot() {
         const share = `${location.origin}/?world=${b.dataset.id}`;
         const copied = await safeCopyClipboard(share);
         showToast(copied ? `公開URLコピー: ${share}` : share, 4500);
+      }));
+      el.querySelectorAll('.cloud-del-btn').forEach(b => b.addEventListener('click', async () => {
+        const wid = b.dataset.id;
+        b.disabled = true;
+        try {
+          await vault.deleteCloudWorld(wid);
+          showToast(`クラウド世界 #${wid} を削除しました`);
+          await refreshCloudGallery();
+        } catch (err) {
+          showToast(`削除失敗: ${err && err.message ? err.message : '通信エラー'}`);
+          b.disabled = false;
+        }
+      }));
+      el.querySelectorAll('.cloud-report-btn').forEach(b => b.addEventListener('click', async () => {
+        const wid = b.dataset.id;
+        b.disabled = true;
+        try {
+          const r = await vault.reportCloudWorld(wid);
+          showToast(r.hidden ? `通報を受け付け、#${wid} を非表示にしました` : (r.duplicate ? `既に通報済みです (#${wid})` : `通報を受け付けました (${r.reports}/3)`));
+          if (r.hidden) await refreshCloudGallery();
+        } catch (err) {
+          showToast(`通報失敗: ${err && err.message ? err.message : '通信エラー'}`);
+          b.disabled = false;
+        }
       }));
     } catch (_) {
       el.innerHTML = '<div class="hint">ギャラリー取得に失敗しました。</div>';
@@ -619,8 +655,11 @@ async function boot() {
       btnPublishCloud.textContent = '☁ 公開中...';
       try {
         const meta = buildMetaSnapshot();
-        const title = `S${meta.seed} · 第${meta.year}年の都市`;
+        const titleInput = document.getElementById('cloudTitleInput');
+        const customTitle = titleInput ? titleInput.value.trim() : '';
+        const title = customTitle || `S${meta.seed} · 第${meta.year}年の都市`;
         const res = await vault.publishCloudWorld(title, meta, bytes);
+        if (titleInput && customTitle) titleInput.value = '';
         const share = res.url || `${location.origin}/?world=${res.id}`;
         showToast(`クラウド公開完了: ${share}`, 5200);
         void safeCopyClipboard(share);
@@ -635,6 +674,26 @@ async function boot() {
   }
   const btnRefreshCloud = document.getElementById('btnRefreshCloud');
   if (btnRefreshCloud) btnRefreshCloud.addEventListener('click', refreshCloudGallery);
+  const cloudSearchInput = document.getElementById('cloudSearchInput');
+  let cloudSearchTimer = null;
+  if (cloudSearchInput) {
+    cloudSearchInput.addEventListener('input', () => {
+      if (cloudSearchTimer) clearTimeout(cloudSearchTimer);
+      cloudSearchTimer = setTimeout(refreshCloudGallery, 220);
+    });
+  }
+  const cloudWeatherFilter = document.getElementById('cloudWeatherFilter');
+  if (cloudWeatherFilter) cloudWeatherFilter.addEventListener('change', refreshCloudGallery);
+
+  const btnShadowToggle = document.getElementById('btnShadowToggle');
+  if (btnShadowToggle) {
+    btnShadowToggle.addEventListener('click', () => {
+      renderer.shadowsEnabled = !renderer.shadowsEnabled;
+      renderer.shadowAutoDisabled = false;
+      btnShadowToggle.textContent = renderer.shadowsEnabled ? '影 ON' : '影 OFF';
+      btnShadowToggle.classList.toggle('active', renderer.shadowsEnabled);
+    });
+  }
 
   document.getElementById('btnExportFile').addEventListener('click', async () => {
     const bytes = readSnapshotBytes();
@@ -848,6 +907,12 @@ async function boot() {
       const pill = document.getElementById('focusStatePill');
       pill.textContent = focusStateNames[stIdx] || '歩行中';
       pill.classList.toggle('flee', stIdx === 3 || locked);
+      const moodEl = document.getElementById('focusMoodMeta');
+      if (moodEl) {
+        const mood = describeMoodTag(f[10], f[9]);
+        moodEl.textContent = mood.label;
+        moodEl.className = `mood-pill ${mood.cls}`;
+      }
       document.getElementById('focusEnvText').textContent =
         `現在地: ${describePlace(f)}（周囲: 尖塔${Math.floor(f[34])} · 中庭${Math.floor(f[32])} · 橋${Math.floor(f[31])} · 木立${Math.floor(f[62] || 0)} · 近隣${Math.floor(f[36])}人）`;
       const hopTxt = f[4] > 0.5 ? ` · 継承${Math.floor(f[4])}代` : '';
@@ -872,6 +937,12 @@ async function boot() {
           bondEl.textContent = '縁: なし';
         }
       }
+    }
+
+    const shBtn = document.getElementById('btnShadowToggle');
+    if (shBtn && renderer.shadowAutoDisabled) {
+      shBtn.textContent = renderer.shadowsEnabled ? '影 ON' : '影 OFF';
+      shBtn.classList.toggle('active', renderer.shadowsEnabled);
     }
 
     document.getElementById('statCourtyards').textContent = `${Math.floor(t[24] || 0)}`;
@@ -899,7 +970,7 @@ async function boot() {
       sHtml += `<div class="bar-row"><span class="bar-name">${srpNames[i]}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${srp[i]>=0?'#7cc4b5':'#e09160'};"></div></div><span class="bar-num">${srp[i]>=0?'+':''}${srp[i].toFixed(2)}</span></div>`;
     }
     document.getElementById('srpBars').innerHTML = sHtml;
-    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[22])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[23])} · STRATA v2.0`;
+    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[22])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[23])} · STRATA v2.1`;
     if (selectedTile) updateInspector();
   }
 

@@ -23,5 +23,26 @@ jobs:
       - name: Build zero-dependency WASM core
         run: cargo build --release --target wasm32-unknown-unknown --lib
 
-      - name: Verify worker syntax
-        run: node --check worker/index.js
+      - name: Verify frontend & worker JS syntax
+        run: node --check worker/index.js && for f in web/js/*.js; do node --check "$f"; done
+
+      - name: Run Cloudflare Worker contract & moderation tests
+        run: node scripts/test_worker.mjs
+
+      - name: Verify all GLSL ES 3.00 shaders declare highp float and highp int precision
+        run: |
+          node -e '
+            const fs = require("fs");
+            const src = fs.readFileSync("web/js/shaders.js", "utf8");
+            const matches = src.match(/`#version 300 es[\s\S]*?`/g) || [];
+            if (matches.length < 16) throw new Error("Expected >= 16 shaders, got " + matches.length);
+            for (let i = 0; i < matches.length; i++) {
+              if (!matches[i].includes("precision highp float;") || !matches[i].includes("precision highp int;")) {
+                throw new Error("Shader #" + i + " missing required precision qualifiers");
+              }
+            }
+            console.log("Shader precision check OK (" + matches.length + " shaders)");
+          '
+
+      - name: Verify standalone preview bundle syntax
+        run: python3 scripts/bundle_preview.py --check

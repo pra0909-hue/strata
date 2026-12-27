@@ -211,6 +211,7 @@ layout(location = 4) in vec4 aStructC; // gScar, bonds, bondMask, topoCode
 layout(location = 5) in vec4 aStructD; // dialect, tileRumor, occHeat, patina
 
 uniform mat4 uViewProj;
+uniform mat4 uLightViewProj;
 uniform vec3 uCamPos;
 uniform float uN;
 uniform float uSliceMax;
@@ -224,6 +225,7 @@ uniform float uFogDensity;
 out vec3 vColor;
 out vec3 vNorm;
 out vec3 vWorldPos;
+out vec4 vLightPos;
 out float vVertFrac;
 out float vIsCutaway;
 out float vStrata;
@@ -274,6 +276,7 @@ void main() {
     (gz - uN * 0.5) + aPos.z * 1.003
   );
   gl_Position = uViewProj * vec4(worldPos, 1.0);
+  vLightPos = uLightViewProj * vec4(worldPos, 1.0);
 
   vec3 topCol;
   if (uLens == 1) {
@@ -344,6 +347,7 @@ precision highp int;
 in vec3 vColor;
 in vec3 vNorm;
 in vec3 vWorldPos;
+in vec4 vLightPos;
 in float vVertFrac;
 in float vIsCutaway;
 in float vStrata;
@@ -359,6 +363,10 @@ uniform vec3 uCamPos;
 uniform vec3 uSunDir;
 uniform vec3 uFogColor;
 uniform vec3 uSunColor;
+uniform vec3 uSkyZenith;
+uniform vec3 uSkyHorizon;
+uniform sampler2D uShadowMap;
+uniform float uShadowStrength;
 uniform float uNightMix;
 uniform float uTime;
 uniform int uLens;
@@ -366,9 +374,26 @@ uniform float uSnowMix;
 uniform float uRainMix;
 out vec4 outColor;
 
+float sampleShadowPCF(vec4 lp, float ndl) {
+  if (uShadowStrength <= 0.001) return 1.0;
+  vec3 proj = (lp.xyz / max(0.0001, lp.w)) * 0.5 + 0.5;
+  if (proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0 || proj.z > 1.0 || proj.z < 0.0) return 1.0;
+  float bias = max(0.0022, 0.0046 * (1.0 - ndl));
+  vec2 texel = vec2(1.0 / 1024.0);
+  float lit = 0.0;
+  for (int x = -1; x <= 1; x++) {
+    for (int y = -1; y <= 1; y++) {
+      float d = texture(uShadowMap, proj.xy + vec2(float(x), float(y)) * texel).r;
+      lit += (proj.z - bias <= d) ? 1.0 : 0.0;
+    }
+  }
+  return mix(1.0, lit / 9.0, clamp(uShadowStrength, 0.0, 0.65));
+}
+
 void main() {
   float ndl = max(0.0, dot(vNorm, uSunDir));
-  float light = 0.46 + 0.58 * ndl;
+  float shadow = (uLens == 0 && vIsCutaway < 0.5) ? sampleShadowPCF(vLightPos, ndl) : 1.0;
+  float light = 0.46 + 0.58 * ndl * shadow;
   vec3 col = vColor;
 
   if (vNorm.y < 0.5) {
@@ -396,7 +421,7 @@ void main() {
       col *= light * 0.72;
     }
   } else {
-    col *= (0.68 + 0.36 * ndl);
+    col *= (0.68 + 0.36 * ndl) * mix(0.76, 1.0, shadow);
 
     if (uLens == 0) {
       if (vWater > 0.68) {
@@ -407,25 +432,30 @@ void main() {
         ));
         vec3 viewDir = normalize(uCamPos - vWorldPos);
         vec3 halfV = normalize(viewDir + uSunDir);
-        float spec = pow(max(0.0, dot(rippleN, halfV)), 42.0);
+        float spec = pow(max(0.0, dot(rippleN, halfV)), 42.0) * shadow;
         float fres = pow(1.0 - max(0.0, dot(rippleN, viewDir)), 3.0);
+        vec3 reflDir = reflect(-viewDir, rippleN);
+        float skyH = clamp(reflDir.y * 0.85 + 0.15, 0.0, 1.0);
+        vec3 skyRefl = mix(uSkyHorizon, uSkyZenith, pow(skyH, 0.65));
+        col = mix(col, skyRefl, fres * 0.58);
         col += mix(uSunColor, vec3(0.65, 0.78, 1.0), uNightMix) * spec * (0.72 - uRainMix * 0.25);
-        col += vec3(0.10, 0.18, 0.28) * fres * 0.45;
+        float shoreFoam = smoothstep(0.77, 0.68, vWater) * (0.55 + 0.45 * sin(uTime * 2.6 + vGridPos.x * 1.9 + vGridPos.y * 1.4));
+        col = mix(col, vec3(0.82, 0.91, 0.96), shoreFoam * (0.28 + uRainMix * 0.12));
       } else {
         if (vTrail > 0.32) {
           float cob = 0.92 + 0.08 * sin(vGridPos.x * 9.0) * cos(vGridPos.y * 9.0);
-          col = mix(col, vec3(0.46, 0.42, 0.37) * cob, clamp((vTrail - 0.32) * 0.85, 0.0, 0.55));
+          col = mix(col, vec3(0.46, 0.42, 0.37) * cob * mix(0.78, 1.0, shadow), clamp((vTrail - 0.32) * 0.85, 0.0, 0.55));
         }
         if (uRainMix > 0.02) {
           vec3 viewDir = normalize(uCamPos - vWorldPos);
           vec3 halfV = normalize(viewDir + uSunDir);
-          float wetSpec = pow(max(0.0, dot(vec3(0.0, 1.0, 0.0), halfV)), 18.0);
+          float wetSpec = pow(max(0.0, dot(vec3(0.0, 1.0, 0.0), halfV)), 18.0) * shadow;
           col *= (1.0 - 0.18 * uRainMix);
           col += vec3(0.32, 0.42, 0.52) * wetSpec * uRainMix * 0.24;
         }
         if (uSnowMix > 0.02) {
           float patchN = 0.75 + 0.25 * sin(vGridPos.x * 0.45 + vGridPos.y * 0.38);
-          col = mix(col, vec3(0.84, 0.89, 0.96) * (0.58 + 0.42 * ndl), clamp(uSnowMix * 0.62 * patchN, 0.0, 0.72));
+          col = mix(col, vec3(0.84, 0.89, 0.96) * (0.58 + 0.42 * ndl * shadow), clamp(uSnowMix * 0.62 * patchN, 0.0, 0.72));
         }
         if (vIsCourtyard > 0.5 && uNightMix > 0.18) {
           float flick = 0.82 + 0.18 * sin(uTime * 9.0 + vGridPos.x * 3.1 + vGridPos.y * 2.3);
@@ -517,6 +547,7 @@ layout(location = 6) in vec4 aStructC;  // gScar, bonds, bondMask, topoCode
 layout(location = 7) in vec4 aStructD;  // dialect, tileRumor, occHeat, patina
 
 uniform mat4 uViewProj;
+uniform mat4 uLightViewProj;
 uniform vec3 uCamPos;
 uniform float uN;
 uniform float uSliceMax;
@@ -528,6 +559,7 @@ uniform float uFogDensity;
 
 out vec3 vColor;
 out vec3 vNorm;
+out vec4 vLightPos;
 out float vVertFrac;
 out float vPart;
 out float vFog;
@@ -635,6 +667,7 @@ void main() {
     (gz - uN * 0.5) + lp.z * scaleW * taper
   );
   gl_Position = uViewProj * vec4(worldPos, 1.0);
+  vLightPos = uLightViewProj * vec4(worldPos, 1.0);
 
   vec3 baseCol;
   float lumType = 0.0;
@@ -717,6 +750,7 @@ precision highp float;
 precision highp int;
 in vec3 vColor;
 in vec3 vNorm;
+in vec4 vLightPos;
 in float vVertFrac;
 in float vPart;
 in float vFog;
@@ -729,6 +763,8 @@ in float vPatina;
 
 uniform vec3 uSunDir;
 uniform vec3 uFogColor;
+uniform sampler2D uShadowMap;
+uniform float uShadowStrength;
 uniform float uNightMix;
 uniform float uTime;
 uniform int uLens;
@@ -737,15 +773,32 @@ uniform float uRainMix;
 
 out vec4 outColor;
 
+float sampleShadowPCF(vec4 lp, float ndl) {
+  if (uShadowStrength <= 0.001) return 1.0;
+  vec3 proj = (lp.xyz / max(0.0001, lp.w)) * 0.5 + 0.5;
+  if (proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0 || proj.z > 1.0 || proj.z < 0.0) return 1.0;
+  float bias = max(0.0022, 0.0046 * (1.0 - ndl));
+  vec2 texel = vec2(1.0 / 1024.0);
+  float lit = 0.0;
+  for (int x = -1; x <= 1; x++) {
+    for (int y = -1; y <= 1; y++) {
+      float d = texture(uShadowMap, proj.xy + vec2(float(x), float(y)) * texel).r;
+      lit += (proj.z - bias <= d) ? 1.0 : 0.0;
+    }
+  }
+  return mix(1.0, lit / 9.0, clamp(uShadowStrength, 0.0, 0.62));
+}
+
 void main() {
   float ndl = max(0.0, dot(vNorm, uSunDir));
+  float shadow = (uLens == 0) ? sampleShadowPCF(vLightPos, ndl) : 1.0;
   vec3 col = vColor;
 
   if (vPart > 2.5 && vPart < 3.5) {
     float rib = 0.90 + 0.10 * sin(vVertFrac * 55.0 + vSeed * 12.0);
-    col *= rib * (0.58 + 0.50 * ndl);
+    col *= rib * (0.58 + 0.50 * ndl * shadow);
     if (uLens == 0 && uSnowMix > 0.02 && vNorm.y > 0.25) {
-      col = mix(col, vec3(0.88, 0.92, 0.98) * (0.65 + 0.35 * ndl), clamp(uSnowMix * 0.72 * vNorm.y, 0.0, 0.80));
+      col = mix(col, vec3(0.88, 0.92, 0.98) * (0.65 + 0.35 * ndl * shadow), clamp(uSnowMix * 0.72 * vNorm.y, 0.0, 0.80));
     }
     if (uLens == 0 && uRainMix > 0.02) {
       col *= (1.0 - 0.16 * uRainMix);
@@ -754,13 +807,13 @@ void main() {
     float pulse = 0.82 + 0.18 * sin(uTime * 3.1 + vSeed * 6.28);
     col = mix(col, vec3(1.0, 0.84, 0.45), 0.72) * (0.85 + 0.65 * uNightMix) * pulse;
   } else if (vNorm.y > 0.5) {
-    col *= (0.76 + 0.34 * ndl);
+    col *= (0.76 + 0.34 * ndl * shadow);
     if (uLens == 0 && uSnowMix > 0.02) {
       col = mix(col, vec3(0.86, 0.90, 0.96), clamp(uSnowMix * 0.55, 0.0, 0.62));
     }
   } else {
     float contactAO = mix(0.58, 1.04, clamp(vVertFrac, 0.0, 1.0));
-    col *= (0.44 + 0.60 * ndl) * contactAO;
+    col *= (0.44 + 0.60 * ndl * shadow) * contactAO;
 
     if (uLens == 0 && vPart > 0.5 && vPart < 1.5 && vHeight > 0.95) {
       float nFloors = clamp(vHeight * 1.45, 2.0, 12.0);
@@ -791,6 +844,7 @@ layout(location = 3) in vec4 aTreeA;   // gx, gz, baseY, density
 layout(location = 4) in vec4 aTreeB;   // dialect, seedHash, scarFade, snowMix
 
 uniform mat4 uViewProj;
+uniform mat4 uLightViewProj;
 uniform vec3 uCamPos;
 uniform float uN;
 uniform float uSliceMax;
@@ -804,6 +858,7 @@ uniform float uSnowMix;
 
 out vec3 vColor;
 out vec3 vNorm;
+out vec4 vLightPos;
 out float vFog;
 out float vPart;
 out float vSnow;
@@ -834,6 +889,7 @@ void main() {
     (gz - uN * 0.5) + oz + aPos.z * scale + sway * 0.4
   );
   gl_Position = uViewProj * vec4(wp, 1.0);
+  vLightPos = uLightViewProj * vec4(wp, 1.0);
 
   vec3 col;
   if (aPart < 0.5) {
@@ -863,26 +919,46 @@ precision highp float;
 precision highp int;
 in vec3 vColor;
 in vec3 vNorm;
+in vec4 vLightPos;
 in float vFog;
 in float vPart;
 in float vSnow;
 uniform vec3 uSunDir;
 uniform vec3 uFogColor;
+uniform sampler2D uShadowMap;
+uniform float uShadowStrength;
 uniform int uLens;
 out vec4 outColor;
 
+float sampleShadowPCF(vec4 lp, float ndl) {
+  if (uShadowStrength <= 0.001) return 1.0;
+  vec3 proj = (lp.xyz / max(0.0001, lp.w)) * 0.5 + 0.5;
+  if (proj.x < 0.0 || proj.x > 1.0 || proj.y < 0.0 || proj.y > 1.0 || proj.z > 1.0 || proj.z < 0.0) return 1.0;
+  float bias = max(0.0022, 0.0046 * (1.0 - ndl));
+  vec2 texel = vec2(1.0 / 1024.0);
+  float lit = 0.0;
+  for (int x = -1; x <= 1; x++) {
+    for (int y = -1; y <= 1; y++) {
+      float d = texture(uShadowMap, proj.xy + vec2(float(x), float(y)) * texel).r;
+      lit += (proj.z - bias <= d) ? 1.0 : 0.0;
+    }
+  }
+  return mix(1.0, lit / 9.0, clamp(uShadowStrength, 0.0, 0.55));
+}
+
 void main() {
   float ndl = max(0.0, dot(vNorm, uSunDir));
-  vec3 col = vColor * (0.50 + 0.52 * ndl);
+  float shadow = (uLens == 0) ? sampleShadowPCF(vLightPos, ndl) : 1.0;
+  vec3 col = vColor * (0.50 + 0.52 * ndl * shadow);
   if (uLens == 0 && vPart > 0.5 && vSnow > 0.04 && vNorm.y > 0.12) {
-    col = mix(col, vec3(0.86, 0.91, 0.97) * (0.68 + 0.32 * ndl), clamp(vSnow * 0.68 * vNorm.y, 0.0, 0.75));
+    col = mix(col, vec3(0.86, 0.91, 0.97) * (0.68 + 0.32 * ndl * shadow), clamp(vSnow * 0.68 * vNorm.y, 0.0, 0.75));
   }
   col = mix(col, uFogColor, vFog);
   outColor = vec4(col, 1.0);
 }
 `;
 
-/* --- Pass 5: 3D Instanced Cloaked Miniature Citizens --- */
+/* --- Pass 5: 3D Instanced Cloaked Miniature Citizens (Per-State Kinetic Animations) --- */
 export const AGENT_3D_VS = `#version 300 es
 precision highp float;
 precision highp int;
@@ -910,22 +986,58 @@ void main() {
   }
   bool isFocused = stRaw >= 9.5;
   float st = isFocused ? (stRaw - 10.0) : stRaw;
+  bool isBuilding = st > 0.5 && st < 1.5;
+  bool isHesitate = st > 1.5 && st < 2.5;
+  bool isFleeing = st > 2.5 && st < 3.5;
   bool isResting = st > 3.5;
   float worldY = aAgentB.x;
   float dialect = aAgentB.y;
   float rumor = aAgentB.z;
   float walkPhase = aAgentB.w;
+  float phaseSeed = gx * 0.37 + gz * 0.23;
 
-  float bob = isResting ? -0.06 : (abs(sin(walkPhase * 3.14159)) * 0.14);
   float sc = isFocused ? 1.55 : (isResting ? 0.88 : 1.0);
+  vec3 lp = aPos * sc;
+  float bob = 0.0;
+  float extraGlow = 0.0;
+  vec3 stateTint = vec3(1.0);
+
+  if (isResting) {
+    float breath = 1.0 + 0.06 * sin(uTime * 2.2 + phaseSeed);
+    lp.y *= 0.72 * breath;
+    bob = -0.05;
+    extraGlow = 0.12;
+  } else if (isBuilding) {
+    float hammer = abs(sin(uTime * 9.5 + phaseSeed));
+    lp.x += lp.y * 0.28 * sin(uTime * 9.5 + phaseSeed);
+    bob = hammer * 0.07;
+    stateTint = vec3(1.08, 0.96, 0.82);
+    extraGlow = 0.18 * hammer;
+  } else if (isFleeing) {
+    float stride = abs(sin(walkPhase * 6.28318 + uTime * 7.0));
+    lp.z += lp.y * 0.32;
+    lp.x += sin(uTime * 14.0 + phaseSeed) * 0.04;
+    bob = stride * 0.18;
+    stateTint = vec3(1.12, 0.76, 0.72);
+    extraGlow = 0.22;
+  } else if (isHesitate) {
+    lp.x += sin(uTime * 16.0 + phaseSeed) * 0.035;
+    bob = 0.02;
+    stateTint = vec3(0.92, 0.90, 1.06);
+  } else {
+    float sway = sin(walkPhase * 6.28318) * 0.14;
+    lp.x += lp.y * sway;
+    bob = abs(sin(walkPhase * 3.14159)) * 0.14;
+  }
+
   vec3 wp = vec3(
-    (gx - uN * 0.5) + aPos.x * sc,
-    worldY + aPos.y * sc + bob,
-    (gz - uN * 0.5) + aPos.z * sc
+    (gx - uN * 0.5) + lp.x,
+    worldY + lp.y + bob,
+    (gz - uN * 0.5) + lp.z
   );
   gl_Position = uViewProj * vec4(wp, 1.0);
   vNorm = aNorm;
-  vGlow = 0.0;
+  vGlow = extraGlow;
 
   if (isFocused) {
     vColor = vec3(1.0, 0.86, 0.34);
@@ -938,7 +1050,8 @@ void main() {
     vec3 eCloak = vec3(0.88, 0.48, 0.36);
     vColor = mix(wCloak, eCloak, clamp(dialect * 0.5 + 0.5, 0.0, 1.0));
     if (gScar < -0.10) vColor = mix(vColor, vec3(0.76, 0.60, 0.98), 0.45);
-    if (uNightMix > 0.35) vGlow = (isResting ? 0.42 : 0.24) * uNightMix;
+    vColor *= stateTint;
+    if (uNightMix > 0.35) vGlow = max(vGlow, (isResting ? 0.42 : 0.24) * uNightMix);
   }
 }
 `;
@@ -991,4 +1104,147 @@ void main() {
   float soft = smoothstep(0.25, 0.02, d);
   outColor = vec4(vCol.rgb, vCol.a * soft);
 }
+`;
+
+/* --- Pass 0.5: Directional Depth-Only Shadow Map Shaders (1024x1024 PCF) --- */
+export const SHADOW_DEPTH_STRUCT_VS = `#version 300 es
+precision highp float;
+precision highp int;
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNorm;
+layout(location = 2) in vec2 aPart;
+layout(location = 3) in vec4 aGeo;
+layout(location = 4) in vec4 aStructA;
+layout(location = 5) in vec4 aStructB;
+layout(location = 6) in vec4 aStructC;
+layout(location = 7) in vec4 aStructD;
+
+uniform mat4 uLightViewProj;
+uniform float uN;
+uniform float uSliceMax;
+
+void main() {
+  float gx = aGeo.x;
+  float gz = aGeo.y;
+  float elev = aGeo.z;
+  float water = aGeo.w;
+  float strata = aStructA.x;
+  float mass = aStructA.y;
+  float v = aStructA.z;
+  float m = aStructB.x;
+  float r = aStructB.y;
+  float c = aStructB.z;
+  float bonds = aStructC.y;
+  float bondMask = aStructC.z;
+  float topoCode = aStructC.w;
+  float dialect = aStructD.x;
+
+  if (mass <= 0.001 || gx >= uSliceMax || gz >= uSliceMax) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+
+  bool isBridge = topoCode > 0.5 && topoCode < 1.5;
+  bool isCorridor = topoCode > 1.5 && topoCode < 2.5;
+  bool isMega = topoCode > 2.5;
+  float partId = aPart.x;
+
+  if (isBridge && partId > 2.5 && partId < 3.5) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  if (!isMega && !isBridge && partId > 3.5 && m < 0.44) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+
+  float strataLift = (water <= 0.68) ? min(1.8, strata * 0.55) : 0.0;
+  float baseY = elev * 5.2 + strataLift + (isBridge ? 0.56 : 0.0);
+  float scaleW = isBridge ? 0.98 : (isMega ? 0.92 : (isCorridor ? 0.84 : (0.64 + (1.0 - v * 0.22) * 0.24 + c * 0.10)));
+  float supportBoost = 1.0 + min(0.45, bonds * 0.14);
+  float massScale = min(1.5, 0.50 + mass * 0.88);
+  float megaBoost = isMega ? 2.15 : (isCorridor ? 0.78 : 1.0);
+  float height = isBridge ? 0.42 : ((0.85 + pow(v, 1.25) * 4.2 * supportBoost * megaBoost) * massScale);
+
+  vec3 lp = aPos;
+  bool nsAxis = (bondMask > 3.5 && bondMask < 12.5 && abs(bondMask - 4.0) < 0.5) || (abs(bondMask - 8.0) < 0.5) || (abs(bondMask - 12.0) < 0.5);
+  if (nsAxis && (partId > 2.5 && partId < 3.5)) {
+    lp = vec3(lp.z, lp.y, -lp.x);
+  }
+  if (partId > 2.5 && partId < 3.5) {
+    if (isMega) {
+      if (lp.y > 1.0) { lp.x *= 0.08; lp.z *= 0.08; lp.y = 1.48; }
+    } else if (dialect < -0.14) {
+      if (lp.y > 1.0) { lp.x *= 0.28; lp.y = 1.18; }
+    } else if (dialect <= 0.14) {
+      if (lp.y > 1.0) { lp.y = 1.02; }
+    } else {
+      if (lp.y > 1.0) { lp.y = 1.28; }
+    }
+  }
+  if (isBridge && partId < 0.5) {
+    lp.x *= 0.36; lp.z *= 0.36;
+    if (lp.y < 0.0) lp.y = -2.2;
+  }
+  if (isBridge && partId > 0.5 && partId < 1.5) {
+    lp.y = mix(0.25, 0.85, lp.y);
+  }
+  if (isBridge && partId > 3.5) {
+    lp = vec3(lp.x * 0.65 + 0.26, lp.y * 0.88 + 0.10, lp.z * 0.65 + 0.34);
+  }
+  if (isMega && partId > 3.5) {
+    lp = vec3(lp.x * 0.55 - 0.12, lp.y * 1.18 + 0.10, lp.z * 0.55 + 0.08);
+  }
+  float taper = (lp.y > 0.14 && !isBridge && partId < 2.5) ? (isMega ? mix(1.0, 0.58, clamp(lp.y, 0.0, 1.0)) : (r > 0.58 ? mix(1.0, 0.78, clamp(lp.y, 0.0, 1.0)) : 1.0)) : 1.0;
+  vec3 worldPos = vec3(
+    (gx - uN * 0.5) + lp.x * scaleW * taper,
+    baseY + lp.y * height,
+    (gz - uN * 0.5) + lp.z * scaleW * taper
+  );
+  gl_Position = uLightViewProj * vec4(worldPos, 1.0);
+}
+`;
+
+export const SHADOW_DEPTH_TREE_VS = `#version 300 es
+precision highp float;
+precision highp int;
+layout(location = 0) in vec3 aPos;
+layout(location = 1) in vec3 aNorm;
+layout(location = 2) in float aPart;
+layout(location = 3) in vec4 aTreeA;
+layout(location = 4) in vec4 aTreeB;
+
+uniform mat4 uLightViewProj;
+uniform float uN;
+uniform float uSliceMax;
+uniform float uTime;
+uniform float uWindStrength;
+
+void main() {
+  float gx = aTreeA.x;
+  float gz = aTreeA.y;
+  float baseY = aTreeA.z;
+  float density = aTreeA.w;
+  float seedHash = aTreeB.y;
+  if (density < 0.25 || gx >= uSliceMax || gz >= uSliceMax) {
+    gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+    return;
+  }
+  float scale = 0.72 + density * 0.85 + seedHash * 0.28;
+  float ox = (fract(seedHash * 13.7) - 0.5) * 0.34;
+  float oz = (fract(seedHash * 29.3) - 0.5) * 0.34;
+  float sway = (aPart > 0.5) ? sin(uTime * (1.2 + uWindStrength * 2.2) + seedHash * 12.0 + gx * 0.22) * (0.045 + uWindStrength * 0.09) * max(0.0, aPos.y - 0.25) : 0.0;
+  vec3 wp = vec3(
+    (gx - uN * 0.5) + ox + aPos.x * scale + sway,
+    baseY + aPos.y * scale * (0.85 + density * 0.35),
+    (gz - uN * 0.5) + oz + aPos.z * scale + sway * 0.4
+  );
+  gl_Position = uLightViewProj * vec4(wp, 1.0);
+}
+`;
+
+export const SHADOW_DEPTH_FS = `#version 300 es
+precision highp float;
+precision highp int;
+void main() {}
 `;

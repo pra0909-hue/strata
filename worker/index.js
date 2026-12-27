@@ -1,11 +1,12 @@
 /**
- * STRATA v2.0.0 Cloudflare Worker
+ * STRATA v2.1.0 Cloudflare Worker
  * - Serves modular zero-dependency WebGL2 + Rust/WASM assets (env.ASSETS or edge-cached GitHub fallback)
- * - Per-IP sliding-window rate limiting (chat, chronicle, cloud publish)
- * - POST /api/chronicle    : Ultra-low-frequency L3 Archaeological Excavation Note (weather + forest + dialect + rumors)
- * - POST /api/chat         : UZU L3 Focused Resident Dialogue (4 age x 2 gender voices + social bonds + role + weather)
- * - GET/POST /api/worlds   : Cloud Shared Worlds gallery & publish backed by WORLDS_KV (90-day TTL)
- * - GET /api/worlds/:id    : Fetch a published cloud world binary snapshot + archive metadata
+ * - Per-IP sliding-window rate limiting (chat, chronicle, cloud publish, cloud report)
+ * - POST /api/chronicle       : Ultra-low-frequency L3 Archaeological Excavation Note (weather + forest + dialect + rumors)
+ * - POST /api/chat            : UZU L3 Focused Resident Dialogue (4 age x 2 gender voices + social bonds + role + weather)
+ * - GET/POST /api/worlds      : Cloud Shared Worlds gallery search/filter & publish backed by WORLDS_KV (90-day TTL)
+ * - GET/DELETE /api/worlds/:id: Fetch sanitized snapshot or owner-delete with X-Strata-Delete-Token
+ * - POST /api/worlds/:id/report: Deduplicated abuse report (auto-hides world at >= 3 unique reporters)
  */
 
 const FORBIDDEN_TERMS = [
@@ -55,7 +56,7 @@ function corsHeaders(methods = "POST, OPTIONS") {
   return {
     "Access-Control-Allow-Origin": "*",
     "Access-Control-Allow-Methods": methods,
-    "Access-Control-Allow-Headers": "Content-Type"
+    "Access-Control-Allow-Headers": "Content-Type, X-Strata-Delete-Token"
   };
 }
 
@@ -106,6 +107,8 @@ const MAX_SNAPSHOT_B64_LEN = 2_800_000; // ~2 MiB binary cap
 const MAX_META_JSON_LEN = 64_000;
 const MAX_GALLERY_ITEMS = 20;
 
+const WORLD_REPORT_HIDE_THRESHOLD = 3;
+
 function generateWorldId() {
   const chars = "abcdefghijklmnopqrstuvwxyz0123456789";
   const bytes = new Uint8Array(8);
@@ -115,6 +118,27 @@ function generateWorldId() {
     id += chars[bytes[i] % chars.length];
   }
   return id;
+}
+
+function generateDeleteToken() {
+  const chars = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  let tok = "";
+  for (let i = 0; i < 24; i++) {
+    tok += chars[bytes[i] % chars.length];
+  }
+  return tok;
+}
+
+async function sha256Hex(str) {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(str || "")));
+  const bytes = new Uint8Array(buf);
+  let hex = "";
+  for (let i = 0; i < bytes.length; i++) {
+    hex += bytes[i].toString(16).padStart(2, "0");
+  }
+  return hex;
 }
 
 function validateSnapshotPrefix(b64, gz) {
@@ -1087,11 +1111,12 @@ export default {
       return Response.json({
         status: "ok",
         service: "strata-city",
-        version: "2.0.0",
+        version: "2.1.0",
         default_model: resolveGeminiModel(env, null),
         asset_ref: env.ASSET_GIT_REF || "main",
         llm_configured: Boolean(env.GEMINI_API_KEY),
-        cloud_worlds: Boolean(env.WORLDS_KV)
+        cloud_worlds: Boolean(env.WORLDS_KV),
+        features: ["shadow_map", "somatic_homeostasis", "cloud_gallery_moderation"]
       });
     }
 
@@ -1105,8 +1130,21 @@ export default {
         }
         try {
           const raw = await env.WORLDS_KV.get(WORLD_GALLERY_KEY, "json");
-          const worlds = Array.isArray(raw) ? raw.slice(0, MAX_GALLERY_ITEMS) : [];
-          return Response.json({ configured: true, worlds }, { headers: { "Cache-Control": "no-store", ...corsHeaders("GET, POST, OPTIONS") } });
+          const q = (url.searchParams.get("q") || "").trim().toLowerCase();
+          const weatherFilter = (url.searchParams.get("weather") || "").trim();
+          let worlds = Array.isArray(raw) ? raw.filter((w) => w && !w.hidden) : [];
+          if (weatherFilter && weatherFilter !== "all") {
+            worlds = worlds.filter((w) => String(w.weather_label || "") === weatherFilter);
+          }
+          if (q) {
+            worlds = worlds.filter((w) =>
+              String(w.title || "").toLowerCase().includes(q) ||
+              String(w.id || "").toLowerCase().includes(q) ||
+              String(w.seed || "").toLowerCase().includes(q) ||
+              String(w.weather_label || "").toLowerCase().includes(q)
+            );
+          }
+          return Response.json({ configured: true, worlds: worlds.slice(0, MAX_GALLERY_ITEMS) }, { headers: { "Cache-Control": "no-store", ...corsHeaders("GET, POST, OPTIONS") } });
         } catch (_) {
           return Response.json({ configured: true, worlds: [] }, { status: 200 });
         }
@@ -1139,6 +1177,8 @@ export default {
           return Response.json({ error: "Metadata too large" }, { status: 400 });
         }
         const id = generateWorldId();
+        const deleteToken = generateDeleteToken();
+        const deleteTokenHash = await sha256Hex(deleteToken);
         const createdAtMs = Date.now();
         const title = sanitizeJargon(String(body?.title || `第${clampInt(meta.year, 1, 100000, 1)}年の都市`).slice(0, 60));
         const record = {
@@ -1147,7 +1187,11 @@ export default {
           gz,
           snapshot_b64: snapshotB64,
           meta,
-          createdAtMs
+          createdAtMs,
+          delete_token_hash: deleteTokenHash,
+          reports: 0,
+          reporter_hashes: [],
+          hidden: false
         };
         const summary = {
           id,
@@ -1158,7 +1202,8 @@ export default {
           structs: clampInt(meta.structs, 0, 20000, 0),
           megas: clampInt(meta.megas, 0, 20000, 0),
           weather_label: sanitizeJargon(String(meta.weather_label || "快晴").slice(0, 16)),
-          createdAtMs
+          createdAtMs,
+          hidden: false
         };
         await env.WORLDS_KV.put(`world:data:${id}`, JSON.stringify(record), { expirationTtl: WORLD_TTL_SECONDS });
         let gallery = [];
@@ -1170,33 +1215,116 @@ export default {
         await env.WORLDS_KV.put(WORLD_GALLERY_KEY, JSON.stringify(gallery));
         console.log(JSON.stringify({ event: "cloud_world_published", id, year: summary.year, bytes_b64: snapshotB64.length, gz, duration_ms: Date.now() - startMs }));
         return Response.json(
-          { id, url: `${url.origin}/?world=${id}`, summary },
+          { id, url: `${url.origin}/?world=${id}`, delete_token: deleteToken, summary },
           { status: 201, headers: { "Cache-Control": "no-store", ...corsHeaders("GET, POST, OPTIONS") } }
         );
       }
       return Response.json({ error: "Method not allowed" }, { status: 405 });
     }
 
-    const worldMatch = url.pathname.match(/^\/api\/worlds\/([a-z0-9]{6,16})$/);
-    if (worldMatch) {
+    const reportMatch = url.pathname.match(/^\/api\/worlds\/([a-z0-9]{6,16})\/report$/);
+    if (reportMatch) {
       if (request.method === "OPTIONS") {
-        return new Response(null, { status: 204, headers: corsHeaders("GET, OPTIONS") });
+        return new Response(null, { status: 204, headers: corsHeaders("POST, OPTIONS") });
       }
-      if (request.method !== "GET") {
+      if (request.method !== "POST") {
         return Response.json({ error: "Method not allowed" }, { status: 405 });
       }
       if (!env.WORLDS_KV) {
         return Response.json({ error: "Cloud worlds KV not configured" }, { status: 503 });
       }
+      const rl = checkRateLimit(request, "worlds_report", 5, 600_000);
+      if (!rl.allowed) {
+        return Response.json(
+          { error: "Too many requests", retry_after_sec: rl.retryAfterSec },
+          { status: 429, headers: { "Retry-After": String(rl.retryAfterSec), ...corsHeaders("POST, OPTIONS") } }
+        );
+      }
+      const id = reportMatch[1];
+      const rec = await env.WORLDS_KV.get(`world:data:${id}`, "json");
+      if (!rec) {
+        return Response.json({ error: "World not found" }, { status: 404, headers: corsHeaders("POST, OPTIONS") });
+      }
+      const ip =
+        request.headers.get("CF-Connecting-IP") ||
+        request.headers.get("X-Forwarded-For")?.split(",")[0]?.trim() ||
+        "local";
+      const rHash = await sha256Hex(`${ip}:${id}`);
+      const hashes = Array.isArray(rec.reporter_hashes) ? rec.reporter_hashes : [];
+      const duplicate = hashes.includes(rHash);
+      if (!duplicate) {
+        hashes.push(rHash);
+        rec.reporter_hashes = hashes;
+        rec.reports = hashes.length;
+        if (rec.reports >= WORLD_REPORT_HIDE_THRESHOLD) {
+          rec.hidden = true;
+        }
+        await env.WORLDS_KV.put(`world:data:${id}`, JSON.stringify(rec), { expirationTtl: WORLD_TTL_SECONDS });
+        if (rec.hidden) {
+          try {
+            const cur = await env.WORLDS_KV.get(WORLD_GALLERY_KEY, "json");
+            if (Array.isArray(cur)) {
+              const updated = cur.map((x) => (x && x.id === id ? { ...x, hidden: true } : x));
+              await env.WORLDS_KV.put(WORLD_GALLERY_KEY, JSON.stringify(updated));
+            }
+          } catch (_) {}
+        }
+      }
+      return Response.json(
+        { id, reports: rec.reports || hashes.length, hidden: Boolean(rec.hidden), duplicate },
+        { status: 200, headers: { "Cache-Control": "no-store", ...corsHeaders("POST, OPTIONS") } }
+      );
+    }
+
+    const worldMatch = url.pathname.match(/^\/api\/worlds\/([a-z0-9]{6,16})$/);
+    if (worldMatch) {
+      if (request.method === "OPTIONS") {
+        return new Response(null, { status: 204, headers: corsHeaders("GET, DELETE, OPTIONS") });
+      }
+      if (!env.WORLDS_KV) {
+        return Response.json({ error: "Cloud worlds KV not configured" }, { status: 503 });
+      }
       const id = worldMatch[1];
+      if (request.method === "DELETE") {
+        const token = (request.headers.get("X-Strata-Delete-Token") || "").trim();
+        const rec = await env.WORLDS_KV.get(`world:data:${id}`, "json");
+        if (!rec) {
+          return Response.json({ error: "World not found" }, { status: 404, headers: corsHeaders("GET, DELETE, OPTIONS") });
+        }
+        if (!token || !rec.delete_token_hash || (await sha256Hex(token)) !== rec.delete_token_hash) {
+          return Response.json({ error: "Forbidden" }, { status: 403, headers: corsHeaders("GET, DELETE, OPTIONS") });
+        }
+        await env.WORLDS_KV.delete(`world:data:${id}`);
+        try {
+          const cur = await env.WORLDS_KV.get(WORLD_GALLERY_KEY, "json");
+          if (Array.isArray(cur)) {
+            await env.WORLDS_KV.put(WORLD_GALLERY_KEY, JSON.stringify(cur.filter((x) => x && x.id !== id)));
+          }
+        } catch (_) {}
+        console.log(JSON.stringify({ event: "cloud_world_deleted", id, duration_ms: Date.now() - startMs }));
+        return Response.json({ deleted: true, id }, { status: 200, headers: { "Cache-Control": "no-store", ...corsHeaders("GET, DELETE, OPTIONS") } });
+      }
+      if (request.method !== "GET") {
+        return Response.json({ error: "Method not allowed" }, { status: 405 });
+      }
       const rec = await env.WORLDS_KV.get(`world:data:${id}`, "json");
       if (!rec) {
         return Response.json({ error: "World not found" }, { status: 404 });
       }
-      return Response.json(rec, {
+      const sanitized = {
+        id: rec.id,
+        title: rec.title,
+        gz: Boolean(rec.gz),
+        snapshot_b64: rec.snapshot_b64,
+        meta: rec.meta || {},
+        createdAtMs: rec.createdAtMs,
+        reports: rec.reports || 0,
+        hidden: Boolean(rec.hidden)
+      };
+      return Response.json(sanitized, {
         headers: {
           "Cache-Control": "public, max-age=300",
-          ...corsHeaders("GET, OPTIONS")
+          ...corsHeaders("GET, DELETE, OPTIONS")
         }
       });
     }

@@ -178,6 +178,45 @@ export class StrataVault {
     return { meta: null, snapshot: arr };
   }
 
+  _tokenStoreKey = 'strata_cloud_tokens_v1';
+
+  _readTokens() {
+    try {
+      const raw = localStorage.getItem(this._tokenStoreKey);
+      const parsed = raw ? JSON.parse(raw) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  _saveToken(id, token) {
+    if (!id || !token) return;
+    try {
+      const map = this._readTokens();
+      map[id] = token;
+      localStorage.setItem(this._tokenStoreKey, JSON.stringify(map));
+    } catch (_) {}
+  }
+
+  _removeToken(id) {
+    if (!id) return;
+    try {
+      const map = this._readTokens();
+      delete map[id];
+      localStorage.setItem(this._tokenStoreKey, JSON.stringify(map));
+    } catch (_) {}
+  }
+
+  getDeleteToken(id) {
+    const map = this._readTokens();
+    return typeof map[id] === 'string' ? map[id] : '';
+  }
+
+  hasDeleteToken(id) {
+    return Boolean(this.getDeleteToken(id));
+  }
+
   async publishCloudWorld(title, meta, rawSnapshotU8) {
     const packed = await this.compressBytes(rawSnapshotU8);
     const snapshot_b64 = bytesToBase64(packed.bytes);
@@ -193,6 +232,9 @@ export class StrataVault {
     });
     const json = await res.json().catch(() => ({}));
     if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+    if (json.id && json.delete_token) {
+      this._saveToken(json.id, json.delete_token);
+    }
     return json;
   }
 
@@ -205,11 +247,37 @@ export class StrataVault {
     return { id: rec.id, title: rec.title, meta: rec.meta || null, snapshot };
   }
 
-  async listCloudWorlds() {
-    const res = await fetch('/api/worlds');
+  async listCloudWorlds(q = '', weather = '') {
+    const params = new URLSearchParams();
+    if (q && String(q).trim()) params.set('q', String(q).trim());
+    if (weather && weather !== 'all') params.set('weather', weather);
+    const qs = params.toString();
+    const res = await fetch(`/api/worlds${qs ? `?${qs}` : ''}`);
     if (!res.ok) return { configured: false, worlds: [] };
     const json = await res.json().catch(() => null);
     if (!json) return { configured: false, worlds: [] };
     return { configured: Boolean(json.configured), worlds: Array.isArray(json.worlds) ? json.worlds : [] };
+  }
+
+  async deleteCloudWorld(id) {
+    const token = this.getDeleteToken(id);
+    if (!token) throw new Error('削除トークンが見つかりません');
+    const res = await fetch(`/api/worlds/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      headers: { 'X-Strata-Delete-Token': token }
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+    this._removeToken(id);
+    return json;
+  }
+
+  async reportCloudWorld(id) {
+    const res = await fetch(`/api/worlds/${encodeURIComponent(id)}/report`, {
+      method: 'POST'
+    });
+    const json = await res.json().catch(() => ({}));
+    if (!res.ok) throw new Error(json.error || `HTTP ${res.status}`);
+    return json;
   }
 }
