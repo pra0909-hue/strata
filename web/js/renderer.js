@@ -1,6 +1,6 @@
-import { T, F } from "./protocol.js?v=270";
-import { mat4Perspective, mat4Ortho, mat4LookAt, mat4Mul, mat4Invert, vec4Transform } from "./math.js?v=270";
-import { getFocusSex, describeBondKind } from "./describe.js?v=270";
+import { T, F } from "./protocol.js?v=280";
+import { mat4Perspective, mat4Ortho, mat4LookAt, mat4Mul, mat4Invert, vec4Transform } from "./math.js?v=280";
+import { getFocusSex, describeBondKind } from "./describe.js?v=280";
 import {
   linkProgram,
   createTerrainGridIndices,
@@ -18,7 +18,7 @@ import {
   TREE_3D_VS, TREE_3D_FS,
   AGENT_3D_VS, AGENT_3D_FS,
   PARTICLE_VS, PARTICLE_FS
-} from "./shaders.js?v=270";
+} from "./shaders.js?v=280";
 
 const DRAMA_ICONS = ['', '💬', '⚠', '🔥', '⚒', '☂', '🌾'];
 const DRAMA_COLORS = ['', 'rgba(183,152,255,0.85)', 'rgba(248,113,113,0.9)', 'rgba(251,146,60,0.88)', 'rgba(124,196,181,0.85)', 'rgba(96,165,250,0.9)', 'rgba(251,191,36,0.90)'];
@@ -29,7 +29,7 @@ export class StrataRenderer {
     this.hudCanvas = hudCanvas;
     this.hudCtx = hudCanvas.getContext('2d');
     this.gl = glCanvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
-    if (!this.gl) throw new Error('WebGL2 is required for STRATA v2.7 3D rendering.');
+    if (!this.gl) throw new Error('WebGL2 is required for STRATA v2.8 3D rendering.');
 
     this.gridN = gridN;
     this.cells = gridN * gridN;
@@ -1335,6 +1335,26 @@ export class StrataRenderer {
             ctx.fillStyle = '#dbeafe';
             ctx.fillText(pTag, pbx + 5, pby + 11.5);
           }
+          ctx.restore();
+        }
+      }
+
+      if (showDrama && fp && f.length > F.FOLLOW_STANCE && f[F.FOLLOW_ID] > 0 && f[F.FOLLOW_FX] >= 0 && f[F.FOLLOW_FY] >= 0 && f[F.FOLLOW_FX] < sliceMax && f[F.FOLLOW_FY] < sliceMax) {
+        const gp = this.projectWorldToScreen(cam, f[F.FOLLOW_FX] - this.gridN * 0.5, f[F.FOLLOW_WY] + 0.65, f[F.FOLLOW_FY] - this.gridN * 0.5);
+        if (gp) {
+          const midX = (fp[0] + gp[0]) * 0.5;
+          const dist2d = Math.hypot(gp[0] - fp[0], gp[1] - fp[1]);
+          const arch = Math.min(64, Math.max(16, dist2d * 0.22));
+          const midY = (fp[1] + gp[1]) * 0.5 - arch;
+          ctx.save();
+          ctx.strokeStyle = f[F.FOLLOW_STANCE] > 0 ? 'rgba(248, 113, 113, 0.58)' : 'rgba(251, 191, 36, 0.58)';
+          ctx.lineWidth = 1.2;
+          ctx.setLineDash([3, 5]);
+          ctx.beginPath();
+          ctx.moveTo(fp[0], fp[1]);
+          ctx.quadraticCurveTo(midX, midY, gp[0], gp[1]);
+          ctx.stroke();
+          ctx.setLineDash([]);
           ctx.restore();
         }
       }

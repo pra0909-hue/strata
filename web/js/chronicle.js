@@ -1,5 +1,5 @@
-import { T } from "./protocol.js?v=270";
-import { escHtml, describeWeather } from "./describe.js?v=270";
+import { T } from "./protocol.js?v=280";
+import { escHtml, describeWeather } from "./describe.js?v=280";
 
 function isHostedWorkerEnv() {
   const b64 = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '__STRATA') : '__STRATA';
@@ -51,7 +51,10 @@ export class ArchaeologicalChronicleL3 {
       plague_deaths_total: Math.floor(t[T.PLAGUE_DEATHS] || 0),
       active_ooparts: Math.floor(t[T.ACTIVE_OOPARTS] || 0),
       ooparts_created_total: Math.floor(t[T.OOPARTS_CREATED] || 0),
-      ooparts_lost_total: Math.floor(t[T.OOPARTS_LOST] || 0)
+      ooparts_lost_total: Math.floor(t[T.OOPARTS_LOST] || 0),
+      active_hubs: Math.floor(t[T.ACTIVE_HUBS] || 0),
+      open_gathering_eras: Math.floor(t[T.OPEN_GATHERING_ERAS] || 0),
+      closed_enclosure_eras: Math.floor(t[T.CLOSED_ENCLOSURE_ERAS] || 0)
     };
   }
 
@@ -124,6 +127,13 @@ export class ArchaeologicalChronicleL3 {
     }
     if ((d.ooparts_created_total || 0) > 0 || (d.active_ooparts || 0) > 0 || (d.ooparts_lost_total || 0) > 0) {
       note += ` 地層からは周囲の建築水準を遥かに超える精巧な石組み・傑作遺構（現存${d.active_ooparts || 0}基／散逸${d.ooparts_lost_total || 0}基）が掘り出されたが、後世の住民はその構造を再現・補修できず、やがて風化とともに失われた技法として記録される。`;
+    }
+    if ((d.closed_enclosure_eras || 0) > 0 && (d.open_gathering_eras || 0) > 0) {
+      note += ` 欠乏や疫病の層では、名も残らぬ案内者のもとで石倉を開いた集いの時期（${d.open_gathering_eras}期）と、同じ匂いの身内だけで倉口を固めた囲い込みの時期（${d.closed_enclosure_eras}期）とが、幾度も振り子のように入れ替わっていた。`;
+    } else if ((d.closed_enclosure_eras || 0) > 0) {
+      note += ` 欠乏が長引いた層位には、名も残らぬ先導者の周囲へ同じ方角の住民だけが寄り集まり、よそ者を石倉から遠ざけた囲い込みの痕跡（${d.closed_enclosure_eras}期）が刻まれている。`;
+    } else if ((d.open_gathering_eras || 0) > 0) {
+      note += ` 危機の年層からは、名も残らぬ穏やかな者の軒先へ人々が自然と集まり、石倉の穀物を分け合った開かれた集いの跡（${d.open_gathering_eras}期）が確認された。`;
     }
     if (d.rumor_peak_carriers >= 6 || d.rumor_gen_span >= 1) {
       note += ` 中庭の焚き火づてに最大${d.rumor_peak_carriers}名へ広がった噂の残響が、石積みの向きに微かな痕跡として残る。`;

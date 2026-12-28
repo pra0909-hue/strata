@@ -8,7 +8,7 @@ use crate::world::{
 };
 
 const SNAPSHOT_MAGIC: &[u8; 8] = b"STRATA01";
-const SNAPSHOT_VERSION: u32 = 6;
+const SNAPSHOT_VERSION: u32 = 7;
 
 #[inline]
 fn put_u8(out: &mut Vec<u8>, v: u8) {
@@ -177,6 +177,10 @@ impl StrataWorld {
         put_u32(&mut out, self.gifted_born_total);
         put_u32(&mut out, self.ooparts_created_total);
         put_u32(&mut out, self.ooparts_lost_total);
+        put_u32(&mut out, self.open_gathering_eras);
+        put_u32(&mut out, self.closed_enclosure_eras);
+        put_u32(&mut out, self.era_open_counted_year);
+        put_u32(&mut out, self.era_closed_counted_year);
 
         // Ephemeral vortices
         put_u32(&mut out, self.vortices.len() as u32);
@@ -307,6 +311,9 @@ impl StrataWorld {
             put_f32(&mut out, ag.acquired_immunity);
             put_u16(&mut out, ag.strain_seen);
             put_u8(&mut out, ag.stress_cause);
+            put_u32(&mut out, ag.follow_id);
+            put_f32(&mut out, ag.follow_strength);
+            put_f32(&mut out, ag.followers_ema);
         }
 
         out
@@ -458,6 +465,17 @@ impl StrataWorld {
             w.gifted_born_total = 0;
             w.ooparts_created_total = 0;
             w.ooparts_lost_total = 0;
+        }
+        if version >= 7 {
+            w.open_gathering_eras = get_u32(data, &mut pos).ok_or(3u32)?;
+            w.closed_enclosure_eras = get_u32(data, &mut pos).ok_or(3u32)?;
+            w.era_open_counted_year = get_u32(data, &mut pos).ok_or(3u32)?;
+            w.era_closed_counted_year = get_u32(data, &mut pos).ok_or(3u32)?;
+        } else {
+            w.open_gathering_eras = 0;
+            w.closed_enclosure_eras = 0;
+            w.era_open_counted_year = 0;
+            w.era_closed_counted_year = 0;
         }
 
         let v_len = get_u32(data, &mut pos).ok_or(3u32)?;
@@ -689,6 +707,15 @@ impl StrataWorld {
                 } else {
                     (0.50f32, 95.0f32, 0.0f32, 0u8, 0u16, 0.0f32, 0u16, 0u8)
                 };
+            let (follow_id, follow_strength, followers_ema) = if version >= 7 {
+                (
+                    get_u32(data, &mut pos).ok_or(3u32)?,
+                    get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.0, 1.0),
+                    get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.0, 256.0),
+                )
+            } else {
+                (0u32, 0.0f32, 0.0f32)
+            };
 
             let mut ag = Agent {
                 id,
@@ -741,11 +768,15 @@ impl StrataWorld {
                 acquired_immunity,
                 strain_seen,
                 stress_cause,
+                follow_id,
+                follow_strength,
+                followers_ema,
             };
             ag.role_tag = saved_role.unwrap_or_else(|| compute_role_tag(&ag));
             w.agents.push(ag);
         }
 
+        w.rebuild_follow_caches();
         w.recompute_land_banks();
         w.sync_bridge_arches();
         w.sync_render_buffers();

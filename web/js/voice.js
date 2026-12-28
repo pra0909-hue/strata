@@ -1,4 +1,4 @@
-import { OH } from "./protocol.js?v=270";
+import { OH } from "./protocol.js?v=280";
 
 export const ROLE_META = Object.freeze([
   { id: 0, label: '路地歩み', color: '#94a3b8', work: '路地を巡って様子を見る', partnerPhrase: '歩幅を合わせる', sensory: '石畳の乾き具合', shortNote: '風の抜け道や人の流れを覚えてる' },
@@ -97,6 +97,7 @@ export function generateOfflineResidentReply(userMessage, p) {
   }
 
   const msg = userMessage || '';
+  const askAtmosphere = /空気|集まっ|主|導き|囲い|よそ者|派閥|先導|ついて行/.test(msg);
   const askIllness = /病|熱|咳|風邪|疫|流行り|感染|うつる|悪寒|看病/.test(msg);
   const askCraft = /不思議|技|工夫|精巧|傑作|失われ|直せ|直ら|仕組み|匠|変わった.*石|昔の.*石/.test(msg);
   const askFood = /食べ|飯|めし|ご飯|ごはん|食事|腹|おなか|お腹|空腹|飢|魚|木の実|畑|収穫|倉|食料/.test(msg);
@@ -114,6 +115,77 @@ export function generateOfflineResidentReply(userMessage, p) {
       : `かつての${p.bond_kind_label}だった#${p.bond_partner_id}`)
     : '';
   const forestBit = p.near_forest >= 2 ? `すぐ脇に${p.near_forest}区画ほど雑木林が揺れてる${v.yo}。` : p.near_forest === 1 ? `近くに木立がある${v.neV}。` : '';
+
+  if (askAtmosphere) {
+    const hubTier = Math.floor(p.hub_tier || 0);
+    const hubStance = Math.floor(p.hub_stance || 0);
+    const followId = Math.floor(p.following_id || 0);
+    const followStance = Math.floor(p.follow_stance || 0);
+    const openEras = Math.floor(p.open_gathering_eras || 0);
+    const closedEras = Math.floor(p.closed_enclosure_eras || 0);
+    let reply;
+    let delusion;
+    let wb;
+    if (hubTier >= 1 && hubStance > 0) {
+      reply = g === 'child'
+        ? `べつに独り占めじゃない${v.yo}。みんなお腹すいてて大変だから、いつもの顔ぶれで先に分けてるだけ${v.d}。`
+        : g === 'elder'
+        ? (isMale
+          ? `わしは何も囲っておらん。倉が尽きたら元も子もないから、気心の知れた者から順に守っておるだけじゃ。`
+          : `別にいじわるで断ってるわけじゃないよ。先が読めない年なんだから、身内から先に守るのは仕方ないねぇ。`)
+        : `別に誰かを締め出したいわけじゃない${v.yo}。足りないときに誰でも入れたら、結局みんな共倒れになる。まずは同じ路地の者から守るだけ${v.d}。`;
+      delusion = '倉を守っているだけなのに、よそから冷たい目で見られている気がする';
+      wb = { valence: -0.06, arousal: 0.34, scent_delta: 0.01, fear_delta: 0.06 };
+    } else if (hubTier >= 1 && hubStance <= 0) {
+      reply = g === 'child'
+        ? `えっ、みんな${v.p}のそばに来てるだけ${v.d}！ 引っ張ってるわけじゃないけど、一緒にいた方が安心するみたい${v.d}。`
+        : g === 'elder'
+        ? (isMale
+          ? `導いておるつもりなどないわい。ただ慌てず焚き火を囲んでおったら、自然と人が寄ってくるだけじゃ。`
+          : `あたしはいつも通りここにいるだけだよ。みんな落ち着きたいんだろうねぇ、来たい者は来るといいよ。`)
+        : `先導してるつもりなんてない${v.yo}。いつも通り${roleLabel}の仕事をしてたら、いつの間にか人が集まるようになっただけ${v.d}。`;
+      delusion = '集まってきた人たちの期待に少し気が引き締まった';
+      wb = { valence: 0.14, arousal: 0.28, scent_delta: 0.05, fear_delta: 0.0 };
+    } else if (followId > 0 && followStance > 0) {
+      reply = g === 'child'
+        ? `今は#${followId}の近くにいると安心する${v.nda}。あっちの石倉、よそから来た人はちょっと入りにくそう${v.d}。`
+        : g === 'elder'
+        ? (isMale
+          ? `最近は#${followId}の軒先に寄っておるわい。少しきつく線引きしておるが、慌ただしい年じゃから無理もないのう。`
+          : `ここのところは#${followId}のそばで様子を見てるよ。少し閉じた空気だけど、ひとりよりはずっと心強いねぇ。`)
+        : `最近は#${followId}の近くにいるようにしてる${v.yo}。少し身内びいきが過ぎる気もする。でも物騒な時季は頼れる所がある方が安心${v.d}。`;
+      delusion = '今の寄り合いから外れたら食べ物を分け合えない気がした';
+      wb = { valence: -0.02, arousal: 0.30, scent_delta: 0.02, fear_delta: 0.05 };
+    } else if (followId > 0) {
+      reply = g === 'child'
+        ? `#${followId}のまわりは静かで、なんだかホッとする${v.nda}。困ったときはついそっちへ歩いちゃう${v.yo}。`
+        : g === 'elder'
+        ? (isMale
+          ? `この頃は#${followId}のそばでひと息ついておる。余計なことを言わぬ者ほど、こういう時は落ち着くものじゃ。`
+          : `最近は#${followId}の軒先に自然と足が向くよ。穏やかな人のそばだと、雨の音も少し優しく聞こえるねぇ。`)
+        : `自然と#${followId}のそばへ足が向く${v.nda}。特別な決まりがあるわけじゃない。でもあそこにいると街の空気が落ち着いて感じる${v.yo}。`;
+      delusion = '穏やかな人のそばへ集まる気配を誰かが覗いている気がする';
+      wb = { valence: 0.12, arousal: 0.24, scent_delta: 0.04, fear_delta: 0.0 };
+    } else if (closedEras > 0 && openEras > 0) {
+      reply = `この街の空気は季節や作柄ですぐ変わる${v.yo}。穏やかな人のまわりに集まる時期もあれば、身内だけで石倉を固める時期もある${v.neV}。`;
+      delusion = '街の集まりの空気の揺らぎを気にかける声が混ざった';
+      wb = { valence: 0.02, arousal: 0.26, scent_delta: 0.03, fear_delta: 0.02 };
+    } else if (closedEras > 0) {
+      reply = `食べ物や体調が怪しくなると、同じ路地の者だけで固まってしまうことがある${v.neV}。今は${place}で自分のペースで歩いてる${v.yo}。`;
+      delusion = 'よそ者扱いされた時の空気を誰かが思い出させた';
+      wb = { valence: -0.04, arousal: 0.28, scent_delta: 0.02, fear_delta: 0.04 };
+    } else {
+      reply = `今はこれといって誰かの下に固まってるわけじゃない${v.neV}。${place}でもみんな自分の${roleLabel}の歩幅や焚き火の調子で動いてる${v.yo}。`;
+      delusion = '街の集まり具合を気にする不思議な声だった';
+      wb = { valence: 0.06, arousal: 0.22, scent_delta: 0.03, fear_delta: 0.0 };
+    }
+    return {
+      reply,
+      inner_delusion: delusion,
+      writeback: wb,
+      source: 'uzu-offline-L3'
+    };
+  }
 
   if (askIllness) {
     const hs = Math.floor(p.health_state || 0);
@@ -342,13 +414,15 @@ const TOPIC_LABELS = Object.freeze([
   '縁の挨拶',
   '路地の噂',
   '夜の炉端',
-  '日々の暮らし'
+  '日々の暮らし',
+  '集いの気配',
+  '囲い込みの空気'
 ]);
 
 // Crisp 10–22 char overheard exchanges with natural age/sex & 11-role texture.
 // Strictly zero numeric cognition / exceptional-talent labels.
 export function generateOverheardExchange(oh, variantSeed = 0) {
-  const topic = Math.max(1, Math.min(9, Math.floor(oh[OH.TOPIC] || 9)));
+  const topic = Math.max(1, Math.min(11, Math.floor(oh[OH.TOPIC] || 9)));
   const urgent = oh[OH.URGENT] > 0.5;
   const aId = Math.floor(oh[OH.A_ID] || 0);
   const bId = Math.floor(oh[OH.B_ID] || 0);
@@ -451,6 +525,18 @@ export function generateOverheardExchange(oh, variantSeed = 0) {
     [aLine, bLine] = pick([
       ['焚き火があるとやっぱり違うな', '夜は石が冷えるから助かるよ'],
       ['もうこんな時間か、静かだな', '明日の朝も早そうだ、休もう']
+    ]);
+  } else if (topic === 10) {
+    [aLine, bLine] = pick([
+      ['あっちの軒先、落ち着いてるな', '困った時はみんな寄るらしい'],
+      ['誰が決めたわけでもないのにな', '慌てない人のそばは安心する'],
+      ['石倉も気持ちよく開けてるぞ', 'ありがてえ、冬を越せそうだ']
+    ]);
+  } else if (topic === 11) {
+    [aLine, bLine] = pick([
+      ['向こうの倉、また渋られたぞ', 'いつもの顔ぶれだけらしいな'],
+      ['同じ路地の者で固めすぎだろ', '足りない年なんだ、仕方ないさ'],
+      ['よそ者扱いされるのは嫌だな', '落ち着けばまた開くはずだ']
     ]);
   } else {
     [aLine, bLine] = pick([

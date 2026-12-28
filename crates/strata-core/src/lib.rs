@@ -773,9 +773,114 @@ mod tests {
             let topic = w.overheard_packed[1] as u32;
             let a_id = w.overheard_packed[3] as u32;
             let b_id = w.overheard_packed[12] as u32;
-            assert!((1..=9).contains(&topic));
+            assert!((1..=11).contains(&topic));
             assert_ne!(a_id, b_id);
         }
         assert!(w.matter_error < 1e-8);
+    }
+
+    #[test]
+    fn test_crisis_followership_enclosure_stability_and_100yr_multiseed_stress() {
+        // Part A: 5 seeds x 100 years on 64x64
+        let seeds = [4201u32, 5150, 7777, 1337, 9001];
+        let mut total_open_eras = 0u32;
+        let mut total_closed_eras = 0u32;
+        let mut total_calm_low_peaks = 0u32;
+
+        for &seed in &seeds {
+            let mut w = StrataWorld::new(seed, 64);
+            let max_allowed_peak = ((w.max_pop as f64) * 0.14).ceil() as u32;
+            let mut seed_max_peak = 0u32;
+            let mut seed_calm_low = 0u32;
+            for _s in 0..(100 * 4) {
+                w.step_n(60);
+                if w.peak_hub_followers > seed_max_peak {
+                    seed_max_peak = w.peak_hub_followers;
+                }
+                let hungry_ratio = (w.hungry_citizens as f32) / (w.agents.len().max(1) as f32);
+                if w.season != 4
+                    && hungry_ratio < 0.08
+                    && w.catastrophe.is_none()
+                    && w.peak_hub_followers <= 5
+                {
+                    seed_calm_low += 1;
+                }
+                assert!(
+                    seed_max_peak <= max_allowed_peak,
+                    "Black-hole hub on seed={seed}: peak={seed_max_peak} > max_allowed={max_allowed_peak}"
+                );
+            }
+            println!(
+                "v2.8 stress seed={seed} Y{} pop={}/{} peak={} open_eras={} closed_eras={} calm_low={} mass_err={:.3e}",
+                w.year, w.agents.len(), w.max_pop, seed_max_peak, w.open_gathering_eras, w.closed_enclosure_eras, seed_calm_low, w.matter_error
+            );
+            assert!(w.agents.len() >= w.min_pop, "seed={seed} below min_pop");
+            assert!(
+                w.agents.len() >= w.max_pop / 2,
+                "seed={seed} collapsed below half max_pop: {}/{}",
+                w.agents.len(),
+                w.max_pop
+            );
+            assert!(w.matter_error < 1e-8, "seed={seed} matter_error={}", w.matter_error);
+            total_open_eras += w.open_gathering_eras;
+            total_closed_eras += w.closed_enclosure_eras;
+            total_calm_low_peaks += seed_calm_low;
+        }
+        println!(
+            "v2.8 stress totals: open_eras={total_open_eras} closed_eras={total_closed_eras} calm_low={total_calm_low_peaks}"
+        );
+        assert!(total_open_eras >= 1, "Expected >=1 open gathering era across 500 city-years");
+        assert!(total_closed_eras >= 1, "Expected >=1 closed enclosure era across 500 city-years");
+        assert!(total_calm_low_peaks >= 1, "Expected peacetime followership dissolution");
+
+        // Part B: Immediate dissolution upon anchor mortality
+        {
+            let mut w = StrataWorld::new(4201, 64);
+            w.step_n(20);
+            let anchor_id = w.agents[0].id;
+            let follower_ids: Vec<u32> = w.agents.iter().skip(1).take(6).map(|a| a.id).collect();
+            for ag in &mut w.agents {
+                if follower_ids.contains(&ag.id) {
+                    ag.follow_id = anchor_id;
+                    ag.follow_strength = 0.80;
+                }
+            }
+            w.agents.retain(|a| a.id != anchor_id);
+            w.step_n(1);
+            for ag in &w.agents {
+                if follower_ids.contains(&ag.id) {
+                    assert_eq!(ag.follow_id, 0, "Follower #{} did not dissolve after anchor died", ag.id);
+                    assert_eq!(ag.follow_strength, 0.0);
+                }
+            }
+        }
+
+        // Part C: 128x128 25-year verification + v7 snapshot bit-exact continuation
+        let mut w = StrataWorld::new(4201, 128);
+        w.step_n(25 * 4 * 60);
+        println!(
+            "v2.8 128x128 Y{} pop={} hubs={} peak={} open={} closed={} mass_err={:.3e}",
+            w.year, w.agents.len(), w.active_hub_count, w.peak_hub_followers, w.open_gathering_eras, w.closed_enclosure_eras, w.matter_error
+        );
+        assert!(w.matter_error < 1e-8);
+        assert_eq!(w.telemetry_packed[50] as u32, w.active_hub_count);
+        assert_eq!(w.telemetry_packed[51] as u32, w.peak_hub_followers);
+        assert_eq!(w.telemetry_packed[52] as u32, w.open_gathering_eras);
+        assert_eq!(w.telemetry_packed[53] as u32, w.closed_enclosure_eras);
+
+        let snap = w.save_snapshot();
+        let mut restored = StrataWorld::load_snapshot(&snap).expect("v7 snapshot load failed");
+        assert_eq!(restored.open_gathering_eras, w.open_gathering_eras);
+        assert_eq!(restored.closed_enclosure_eras, w.closed_enclosure_eras);
+        assert_eq!(restored.era_open_counted_year, w.era_open_counted_year);
+        assert_eq!(restored.era_closed_counted_year, w.era_closed_counted_year);
+        assert_eq!(restored.agents.len(), w.agents.len());
+        w.step_n(30);
+        restored.step_n(30);
+        assert_eq!(restored.srp.state_matrix, w.srp.state_matrix);
+        assert_eq!(restored.open_gathering_eras, w.open_gathering_eras);
+        assert_eq!(restored.closed_enclosure_eras, w.closed_enclosure_eras);
+        assert_eq!(restored.peak_hub_followers, w.peak_hub_followers);
+        assert!(restored.matter_error < 1e-8);
     }
 }

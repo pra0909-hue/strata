@@ -24,14 +24,27 @@ pub const COMPACT_TREE_STRIDE: usize = 8;
 pub const DRAMA_STRIDE: usize = 5;
 pub const MAX_DRAMA_MARKERS: usize = 24;
 pub const AGENT_STRIDE: usize = 8;
-pub const TELEMETRY_LEN: usize = 50;
-pub const FOCUS_LEN: usize = 76;
+pub const TELEMETRY_LEN: usize = 54;
+pub const FOCUS_LEN: usize = 84;
 pub const ROLE_COUNT: usize = 11;
 pub const ROSTER_STRIDE: usize = 12;
 pub const MAX_ROSTER_ROWS: usize = 80;
 pub const OVERHEARD_LEN: usize = 24;
+pub const FOLLOW_HT_LEN: usize = 8192;
+pub const FOLLOW_HT_MASK: usize = FOLLOW_HT_LEN - 1;
+pub const MAX_ACTIVE_HUBS: usize = 8;
 pub const EMBED_DIM: usize = 24;
 pub const SIM_SECONDS_PER_YEAR: f64 = 365.0 * 86_400.0;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub struct ActiveHub {
+    pub id: u32,
+    pub x: usize,
+    pub y: usize,
+    pub dialect: f32,
+    pub enclose_bias: f32,
+    pub followers_ema: f32,
+}
 
 /// Deterministic 50/50 biological sex assignment (`0 = female`, `1 = male`) that
 /// does not consume simulation PRNG streams and remains backward-compatible with v1 snapshots.
@@ -142,7 +155,7 @@ pub struct Agent {
     pub bond_partner_id: u32,
     pub bond_kind: u8, // 0=none, 1=kin, 2=craft_mate, 3=hearth_neighbor
     pub bond_strength: f32,
-    pub role_tag: u8,    // 0=wanderer, 1=mason, 2=bridge_walker, 3=ruin_scavenger, 4=hearth_keeper, 5=visionary_artisan
+    pub role_tag: u8,    // 0..=10 emergent lived roles
     pub social_icon: u8, // ephemeral: 0=none, 1=rumor, 2=alert, 3=hearth, 4=co_build, 5=rain_shelter, 6=granary_share
     pub satiety: f32,    // 0.0..=1.0 organic food fullness (strictly decoupled from mineral f64 mass)
     pub last_meal_kind: u8, // 0=none, 1=river_fish, 2=forest_fruit, 3=courtyard_crop, 4=granary_grain
@@ -153,6 +166,10 @@ pub struct Agent {
     pub acquired_immunity: f32, // 0.0..=0.95 decaying strain-biased immunity
     pub strain_seen: u16,
     pub stress_cause: u8,       // 0=none, 1=hunger, 2=illness, 3=catastrophe/scar, 4=crowd/weather
+    // v2.8.0 internal crisis followership asymmetry (zero villain/hero flags, never shown as numeric charisma)
+    pub follow_id: u32,
+    pub follow_strength: f32,
+    pub followers_ema: f32,
 }
 
 impl Agent {
@@ -383,6 +400,21 @@ pub struct StrataWorld {
     pub roster_total_matched: u32,
     pub overheard_packed: [f64; OVERHEARD_LEN],
     pub agent_pos_scratch: [f32; 4],
+
+    // v2.8.0 Zero-alloc crisis followership & soft scarcity enclosure
+    pub(crate) agent_ht_id: Vec<u32>,
+    pub(crate) agent_ht_followers: Vec<u16>,
+    pub(crate) agent_ht_meta: Vec<u32>,
+    pub(crate) cell_anchor_id: Vec<u32>,
+    pub(crate) cell_anchor_score: Vec<f32>,
+    pub(crate) cell_anchor_follow: Vec<u32>,
+    pub active_hubs: [ActiveHub; MAX_ACTIVE_HUBS],
+    pub active_hub_count: u32,
+    pub peak_hub_followers: u32,
+    pub open_gathering_eras: u32,
+    pub closed_enclosure_eras: u32,
+    pub(crate) era_open_counted_year: u32,
+    pub(crate) era_closed_counted_year: u32,
 }
 
 impl StrataWorld {
@@ -556,6 +588,19 @@ impl StrataWorld {
             roster_total_matched: 0,
             overheard_packed: [0.0; OVERHEARD_LEN],
             agent_pos_scratch: [0.0; 4],
+            agent_ht_id: vec![0; FOLLOW_HT_LEN],
+            agent_ht_followers: vec![0; FOLLOW_HT_LEN],
+            agent_ht_meta: vec![0; FOLLOW_HT_LEN],
+            cell_anchor_id: vec![0; cells],
+            cell_anchor_score: vec![0.0; cells],
+            cell_anchor_follow: vec![0; cells],
+            active_hubs: [ActiveHub::default(); MAX_ACTIVE_HUBS],
+            active_hub_count: 0,
+            peak_hub_followers: 0,
+            open_gathering_eras: 0,
+            closed_enclosure_eras: 0,
+            era_open_counted_year: 0,
+            era_closed_counted_year: 0,
         };
 
         w.generate_basin();
@@ -564,6 +609,148 @@ impl StrataWorld {
         w.update_asal_telemetry();
         w.sync_render_buffers();
         w
+    }
+
+    #[inline]
+    pub(super) fn compute_enclose_bias(ag: &Agent) -> f32 {
+        ((ag.dna.g_scar as f32 - 0.35) * 1.15
+            - ag.rumor_tone * ag.rumor_strength * 0.90
+            - (ag.dna.crowd_pref as f32) * 0.50
+            - if ag.effective_cognition() >= 150.0 { 0.25 } else { 0.0 })
+            .clamp(-1.0, 1.0)
+    }
+
+    #[inline]
+    pub(super) fn ht_slot(&self, id: u32) -> Option<usize> {
+        if id == 0 {
+            return None;
+        }
+        let base = ((id.wrapping_mul(2_654_435_761) >> 19) as usize) & FOLLOW_HT_MASK;
+        for probe in 0..32 {
+            let s = (base + probe) & FOLLOW_HT_MASK;
+            let k = self.agent_ht_id[s];
+            if k == id {
+                return Some(s);
+            }
+            if k == 0 {
+                return None;
+            }
+        }
+        None
+    }
+
+    #[inline]
+    pub(super) fn ht_insert_agent(
+        &mut self,
+        id: u32,
+        x: usize,
+        y: usize,
+        dialect: f32,
+        enclose_bias: f32,
+    ) {
+        if id == 0 {
+            return;
+        }
+        let dq = (((dialect.clamp(-1.0, 1.0) + 1.0) * 127.5).round() as u32).min(255);
+        let eq = (((enclose_bias.clamp(-1.0, 1.0) + 1.0) * 127.5).round() as u32).min(255);
+        let meta = (x.min(255) as u32) | ((y.min(255) as u32) << 8) | (dq << 16) | (eq << 24);
+        let base = ((id.wrapping_mul(2_654_435_761) >> 19) as usize) & FOLLOW_HT_MASK;
+        for probe in 0..32 {
+            let s = (base + probe) & FOLLOW_HT_MASK;
+            let k = self.agent_ht_id[s];
+            if k == 0 || k == id {
+                self.agent_ht_id[s] = id;
+                self.agent_ht_meta[s] = meta;
+                return;
+            }
+        }
+    }
+
+    #[inline]
+    pub(super) fn ht_decode_meta(meta: u32) -> (usize, usize, f32, f32) {
+        let x = (meta & 0xFF) as usize;
+        let y = ((meta >> 8) & 0xFF) as usize;
+        let dialect = (((meta >> 16) & 0xFF) as f32) / 127.5 - 1.0;
+        let enclose_bias = (((meta >> 24) & 0xFF) as f32) / 127.5 - 1.0;
+        (x, y, dialect, enclose_bias)
+    }
+
+    #[inline]
+    pub(super) fn crisis_level(&self) -> f32 {
+        let pop = self.agents.len().max(1) as f32;
+        let hungry_ratio = (self.hungry_citizens as f32) / pop;
+        let sick_ratio = (self.infected_count as f32) / pop;
+        let cat_boost = if self.catastrophe.is_some() { 0.75_f32 } else { 0.0 };
+        let winter_scarcity = if self.season == 4 && hungry_ratio >= 0.10 { 0.22 } else { 0.0 };
+        let bridge_shock = if self.bridges_collapsed_total > 0 && self.closed_bridges <= 1 {
+            0.25
+        } else {
+            0.0
+        };
+        (cat_boost
+            + (hungry_ratio - 0.12).max(0.0) * 3.0
+            + (sick_ratio - 0.012).max(0.0) * 10.0
+            + winter_scarcity
+            + bridge_shock)
+            .clamp(0.0, 1.0)
+    }
+
+    /// Deterministically rebuilds the live agent hash table and sorted top `active_hubs`
+    /// from restored `agents` so snapshot continuation stays bit-exact before the next macro tick.
+    pub(super) fn rebuild_follow_caches(&mut self) {
+        self.agent_ht_id.fill(0);
+        self.agent_ht_followers.fill(0);
+        self.agent_ht_meta.fill(0);
+        self.cell_anchor_id.fill(0);
+        self.cell_anchor_score.fill(0.0);
+        self.cell_anchor_follow.fill(0);
+        for i in 0..self.agents.len() {
+            let (id, x, y, dialect, eb) = {
+                let ag = &self.agents[i];
+                (ag.id, ag.x, ag.y, ag.dna.dialect, Self::compute_enclose_bias(ag))
+            };
+            self.ht_insert_agent(id, x, y, dialect, eb);
+        }
+        for i in 0..self.agents.len() {
+            let fid = self.agents[i].follow_id;
+            if fid != 0 && fid != self.agents[i].id {
+                if let Some(slot) = self.ht_slot(fid) {
+                    self.agent_ht_followers[slot] = self.agent_ht_followers[slot].saturating_add(1);
+                }
+            }
+        }
+        self.active_hubs = [ActiveHub::default(); MAX_ACTIVE_HUBS];
+        let mut h_len = 0usize;
+        let mut peak = 0u32;
+        for ag in &self.agents {
+            let p_round = ag.followers_ema.round() as u32;
+            if p_round > peak {
+                peak = p_round;
+            }
+            if ag.followers_ema >= 5.0 && ag.health_state != 2 {
+                let hub = ActiveHub {
+                    id: ag.id,
+                    x: ag.x,
+                    y: ag.y,
+                    dialect: ag.dna.dialect,
+                    enclose_bias: Self::compute_enclose_bias(ag),
+                    followers_ema: ag.followers_ema,
+                };
+                if h_len < MAX_ACTIVE_HUBS {
+                    self.active_hubs[h_len] = hub;
+                    h_len += 1;
+                } else if hub.followers_ema > self.active_hubs[MAX_ACTIVE_HUBS - 1].followers_ema {
+                    self.active_hubs[MAX_ACTIVE_HUBS - 1] = hub;
+                }
+                let mut k = h_len - 1;
+                while k > 0 && self.active_hubs[k].followers_ema > self.active_hubs[k - 1].followers_ema {
+                    self.active_hubs.swap(k, k - 1);
+                    k -= 1;
+                }
+            }
+        }
+        self.active_hub_count = h_len as u32;
+        self.peak_hub_followers = peak;
     }
 
     #[inline]
@@ -822,6 +1009,9 @@ impl StrataWorld {
                 acquired_immunity: 0.0,
                 strain_seen: 0,
                 stress_cause: 0,
+                follow_id: 0,
+                follow_strength: 0.0,
+                followers_ema: 0.0,
             });
             if let Some(last) = self.agents.last_mut() {
                 last.role_tag = compute_role_tag(last);
@@ -897,6 +1087,9 @@ impl StrataWorld {
             acquired_immunity: 0.4,
             strain_seen: 0,
             stress_cause: 0,
+            follow_id: 0,
+            follow_strength: 0.0,
+            followers_ema: 0.0,
         };
         ag.role_tag = compute_role_tag(&ag);
         self.agents.push(ag);

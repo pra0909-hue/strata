@@ -183,6 +183,9 @@ impl StrataWorld {
                     acquired_immunity: 0.0,
                     strain_seen: 0,
                     stress_cause: 0,
+                    follow_id: 0,
+                    follow_strength: 0.0,
+                    followers_ema: 0.0,
                 });
                 if ag.bond_strength < 0.45 {
                     ag.bond_partner_id = id;
@@ -198,8 +201,8 @@ impl StrataWorld {
             let (parent_opt, p_id, l_id, r_id, r_tone, r_str) = if !survivors.is_empty() {
                 let pick = self.evo_rng.range_usize(0, survivors.len());
                 let p = &survivors[pick];
-                let inherited = if p.rumor_strength > 0.18 && p.rumor_id != 0 {
-                    (p.rumor_id, p.rumor_tone, p.rumor_strength * 0.58)
+                let inherited = if p.rumor_strength > 0.16 && p.rumor_id != 0 {
+                    (p.rumor_id, p.rumor_tone, p.rumor_strength * 0.50)
                 } else {
                     (0, 0.0, 0.0)
                 };
@@ -252,6 +255,9 @@ impl StrataWorld {
                 acquired_immunity: 0.0,
                 strain_seen: 0,
                 stress_cause: 0,
+                follow_id: 0,
+                follow_strength: 0.0,
+                followers_ema: 0.0,
             };
             new_ag.role_tag = compute_role_tag(&new_ag);
             survivors.push(new_ag);

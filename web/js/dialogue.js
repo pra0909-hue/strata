@@ -1,4 +1,4 @@
-import { T, F, EV, CAUSE_LABELS } from "./protocol.js?v=270";
+import { T, F, EV, CAUSE_LABELS } from "./protocol.js?v=280";
 import {
   escHtml,
   formatDayClock,
@@ -17,8 +17,8 @@ import {
   describeMealKind,
   describeSatiety,
   decodeRecentSensations
-} from "./describe.js?v=270";
-import { generateOfflineResidentReply } from "./voice.js?v=270";
+} from "./describe.js?v=280";
+import { generateOfflineResidentReply } from "./voice.js?v=280";
 
 function isHostedWorkerEnv() {
   const b64 = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '__STRATA') : '__STRATA';
@@ -267,7 +267,13 @@ export class ResidentDialogueUZU {
       near_ooparts: f.length > F.NEAR_OOPARTS ? Math.floor(f[F.NEAR_OOPARTS]) : 0,
       near_lost_ooparts: f.length > F.NEAR_LOST_OOPARTS ? Math.floor(f[F.NEAR_LOST_OOPARTS]) : 0,
       active_ooparts: Math.floor(t[T.ACTIVE_OOPARTS] || 0),
-      ooparts_lost_total: Math.floor(t[T.OOPARTS_LOST] || 0)
+      ooparts_lost_total: Math.floor(t[T.OOPARTS_LOST] || 0),
+      hub_tier: f.length > F.HUB_TIER ? Math.floor(f[F.HUB_TIER]) : 0,
+      hub_stance: f.length > F.HUB_STANCE ? Math.floor(f[F.HUB_STANCE]) : 0,
+      following_id: f.length > F.FOLLOW_ID ? Math.floor(f[F.FOLLOW_ID]) : 0,
+      follow_stance: f.length > F.FOLLOW_STANCE ? Math.floor(f[F.FOLLOW_STANCE]) : 0,
+      open_gathering_eras: Math.floor(t[T.OPEN_GATHERING_ERAS] || 0),
+      closed_enclosure_eras: Math.floor(t[T.CLOSED_ENCLOSURE_ERAS] || 0)
     };
   }
 

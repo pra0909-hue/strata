@@ -1,4 +1,4 @@
-import { T, F, ROLE_COUNT, ROSTER_STRIDE, OVERHEARD_LEN, R, OH } from "./protocol.js?v=270";
+import { T, F, ROLE_COUNT, ROSTER_STRIDE, OVERHEARD_LEN, R, OH } from "./protocol.js?v=280";
 import {
   escHtml,
   formatDayClock,
@@ -12,14 +12,14 @@ import {
   describePlace,
   describeMoodTag,
   describeMealKind
-} from "./describe.js?v=270";
-import { ROLE_META, OverhearScheduler } from "./voice.js?v=270";
-import { StrataVault, base64ToBytes } from "./vault.js?v=270";
-import { StrataArchiveTracker } from "./archive.js?v=270";
-import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=270";
-import { ResidentDialogueUZU } from "./dialogue.js?v=270";
-import { StrataSoundscape } from "./audio.js?v=270";
-import { StrataRenderer } from "./renderer.js?v=270";
+} from "./describe.js?v=280";
+import { ROLE_META, OverhearScheduler } from "./voice.js?v=280";
+import { StrataVault, base64ToBytes } from "./vault.js?v=280";
+import { StrataArchiveTracker } from "./archive.js?v=280";
+import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=280";
+import { ResidentDialogueUZU } from "./dialogue.js?v=280";
+import { StrataSoundscape } from "./audio.js?v=280";
+import { StrataRenderer } from "./renderer.js?v=280";
 
 async function loadStrataWasm() {
   const inline = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '') : '';
@@ -27,7 +27,7 @@ async function loadStrataWasm() {
   if (inline && !inline.startsWith('__STRATA')) {
     bytes = base64ToBytes(inline);
   } else {
-    const resp = await fetch('./strata_core.wasm?v=270');
+    const resp = await fetch('./strata_core.wasm?v=280');
     if (!resp.ok) throw new Error(`strata_core.wasm HTTP ${resp.status}`);
     bytes = new Uint8Array(await resp.arrayBuffer());
   }
@@ -104,6 +104,7 @@ async function boot() {
   const ROSTER_PAGE_SIZE = 80;
   let rosterOffset = 0;
   let rosterLastRefreshMs = 0;
+  let rosterHovered = false;
 
   function getTelemetry() {
     return new Float64Array(wasm.memory.buffer, wasm.world_telemetry_ptr(worldPtr), wasm.world_telemetry_len());
@@ -301,7 +302,7 @@ async function boot() {
     const barsEl = document.getElementById('rosterRoleBars');
     if (!listEl || !barsEl) return;
     const now = performance.now();
-    if (!force && now - rosterLastRefreshMs < 1500) return;
+    if (!force && (rosterHovered || now - rosterLastRefreshMs < 1500)) return;
     rosterLastRefreshMs = now;
 
     const roleSel = document.getElementById('rosterRoleSelect');
@@ -818,6 +819,11 @@ async function boot() {
       if (pid > 0) focusResidentById(pid);
     });
   }
+  const rosterListEl = document.getElementById('rosterList');
+  if (rosterListEl) {
+    rosterListEl.addEventListener('mouseenter', () => { rosterHovered = true; });
+    rosterListEl.addEventListener('mouseleave', () => { rosterHovered = false; });
+  }
   ['rosterRoleSelect', 'rosterAgeSelect', 'rosterSexSelect', 'rosterCondSelect'].forEach(id => {
     const el = document.getElementById(id);
     if (el) el.addEventListener('change', () => { rosterOffset = 0; refreshRoster(true); });
@@ -1254,7 +1260,7 @@ async function boot() {
       sHtml += `<div class="bar-row"><span class="bar-name">${srpNames[i]}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${srp[i]>=0?'#7cc4b5':'#e09160'};"></div></div><span class="bar-num">${srp[i]>=0?'+':''}${srp[i].toFixed(2)}</span></div>`;
     }
     document.getElementById('srpBars').innerHTML = sHtml;
-    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[T.GUARD_VERDICT])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[T.GUARD_BLOCKED])} · STRATA v2.7`;
+    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[T.GUARD_VERDICT])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[T.GUARD_BLOCKED])} · STRATA v2.8`;
     if (selectedTile) updateInspector();
     const rosterPanel = document.getElementById('panelRoster');
     if (rosterPanel && rosterPanel.classList.contains('active')) {

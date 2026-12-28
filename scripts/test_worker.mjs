@@ -66,12 +66,12 @@ function makeReq(path, { method = "GET", headers = {}, body = null } = {}) {
 const VALID_SNAP_B64 = Buffer.from("STRATA01\x03\x00\x00\x00\x00\x00\x00\x00mockpayload", "binary").toString("base64");
 
 async function run() {
-  // 1. Health check v2.7.0
+  // 1. Health check v2.8.0
   {
     const res = await worker.fetch(makeReq("/api/health"), env, ctx);
     assert.equal(res.status, 200);
     const json = await res.json();
-    assert.equal(json.version, "2.7.0");
+    assert.equal(json.version, "2.8.0");
     assert.equal(json.cloud_worlds, true);
     assert.ok(Array.isArray(json.features));
     assert.ok(json.features.includes("shadow_map"));
@@ -83,6 +83,7 @@ async function run() {
     assert.ok(json.features.includes("visionary_ooparts"));
     assert.ok(json.features.includes("smooth_terrain_oldtown"));
     assert.ok(json.features.includes("emergent_roles_roster"));
+    assert.ok(json.features.includes("crisis_followership_enclosure"));
     assert.ok(json.features.includes("overheard_whispers"));
   }
 
@@ -555,8 +556,8 @@ async function run() {
       "路地歩み", "石工", "渡河人", "廃墟守", "炉端守",
       "川漁師", "森番", "倉番", "橋守", "看病役", "語り部"
     ];
-    const BAD_JOIN_RE = /(?:だぜ|だよ|わよ|じゃ|よ)けど|(?:だぜ|だよ|わよ|[^い]よ)が|(?:重だるい|積めない|じゃない|減ってきた|ちょうどよい|満たされている|出ない|してる)(?:だぜ|だよ|じゃ|だ[。、！])|健やかんだ|ところわね|気分(?:ぜ|わ|わい|んだ|のよ)|架かってるだよ/;
-    const FORBIDDEN_RE = /IQ|知能指数|ギフテッド|6シグマ|偏差値|異才の匠/;
+    const BAD_JOIN_RE = /(?:だぜ|だよ|わよ|じゃ|よ)けど|(?:だぜ|だよ|わよ|[^い]よ)が|(?:重だるい|積めない|じゃない|減ってきた|ちょうどよい|満たされている|出ない|してる)(?:だぜ|だよ|じゃ|だ[。、！])|健やかんだ|ところわね|気分(?:ぜ|わ|わい|んだ|のよ)|架かってるだよ|だけんだ/;
+    const FORBIDDEN_RE = /IQ|知能指数|ギフテッド|6シグマ|偏差値|異才の匠|暴君|救世主|カリスマ|支配度/;
     const cohorts = [
       [10, "male"], [10, "female"],
       [22, "male"], [22, "female"],
@@ -616,7 +617,90 @@ async function run() {
     assert.ok(seq >= 352, `Expected 11*8*4 chat sweep requests, ran ${seq}`);
   }
 
-  console.log("Worker v2.7.0 contract tests PASSED (13/13 groups)");
+  // 14. Crisis-driven followership & soft scarcity enclosure (5 states x 8 cohorts + hostile chronicle)
+  {
+    const BAD_JOIN_RE = /(?:だぜ|だよ|わよ|じゃ|よ)けど|(?:だぜ|だよ|わよ|[^い]よ)が|(?:重だるい|積めない|じゃない|減ってきた|ちょうどよい|満たされている|出ない|してる)(?:だぜ|だよ|じゃ|だ[。、！])|健やかんだ|ところわね|気分(?:ぜ|わ|わい|んだ|のよ)|架かってるだよ|だけんだ/;
+    const FORBIDDEN_RE = /IQ|知能指数|ギフテッド|6シグマ|偏差値|異才の匠|暴君|救世主|カリスマ|支配度/;
+    const cohorts = [
+      [10, "male"], [10, "female"],
+      [22, "male"], [22, "female"],
+      [40, "male"], [40, "female"],
+      [66, "male"], [66, "female"]
+    ];
+    const states = [
+      { label: "territorial_hub", hub_tier: 1, hub_stance: 1, following_id: 0, follow_stance: 0, open_gathering_eras: 1, closed_enclosure_eras: 2 },
+      { label: "open_hub", hub_tier: 1, hub_stance: -1, following_id: 0, follow_stance: 0, open_gathering_eras: 2, closed_enclosure_eras: 0 },
+      { label: "follower_territorial", hub_tier: 0, hub_stance: 0, following_id: 777, follow_stance: 1, open_gathering_eras: 0, closed_enclosure_eras: 2 },
+      { label: "follower_open", hub_tier: 0, hub_stance: 0, following_id: 778, follow_stance: -1, open_gathering_eras: 2, closed_enclosure_eras: 0 },
+      { label: "neutral", hub_tier: 0, hub_stance: 0, following_id: 0, follow_stance: 0, open_gathering_eras: 2, closed_enclosure_eras: 2 }
+    ];
+    let idx = 0;
+    for (const st of states) {
+      for (const [age, sex] of cohorts) {
+        idx += 1;
+        const ipOct = 200 + Math.floor(idx / 25);
+        const res = await worker.fetch(makeReq("/api/chat", {
+          method: "POST",
+          headers: { "CF-Connecting-IP": `198.51.100.${ipOct}` },
+          body: {
+            user_message: "最近みんなが集まっている人や、街の空気はどう？",
+            perception: {
+              citizen_id: 800 + idx,
+              age_years: age,
+              sex,
+              year: 40,
+              role_tag: idx % 11,
+              place_desc: "石倉のある路地",
+              season_label: "凍結の冬",
+              weather_label: "雪",
+              ...st
+            }
+          }
+        }), env, ctx);
+        assert.equal(res.status, 200, `Group 14 failed HTTP ${res.status} for ${st.label} ${age} ${sex}`);
+        const json = await res.json();
+        assert.ok(json.reply && json.reply.length > 10, `Empty reply for ${st.label} ${age} ${sex}`);
+        assert.ok(!BAD_JOIN_RE.test(json.reply), `Broken join in Group 14 "${json.reply}" (${st.label} ${age} ${sex})`);
+        assert.ok(!FORBIDDEN_RE.test(json.reply), `Forbidden term in Group 14 "${json.reply}"`);
+        assert.ok(!FORBIDDEN_RE.test(json.inner_delusion || ""), `Forbidden term in delusion "${json.inner_delusion}"`);
+      }
+    }
+    assert.equal(idx, 40);
+
+    const cRes = await worker.fetch(makeReq("/api/chronicle", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.100.240" },
+      body: {
+        seed: 4201,
+        year: 64,
+        season: 4,
+        reason: "era",
+        population: 2048,
+        structures: 4200,
+        bonds: 5100,
+        river_bridges: 34,
+        closed_bridges: 4,
+        bridges_collapsed_total: 2,
+        courtyards: 1200,
+        express_corridors: 190,
+        megastructures: 250,
+        weather_label: "雪",
+        forest_tiles: 420,
+        active_hubs: 3,
+        open_gathering_eras: 3,
+        closed_enclosure_eras: 2,
+        rumor_peak_carriers: 12,
+        rumor_echo_hint: "暴君と救世主がカリスマと支配度で街を支配した"
+      }
+    }), env, ctx);
+    assert.equal(cRes.status, 200);
+    const cj = await cRes.json();
+    assert.ok(cj.excavation_note.includes("囲い込み") && cj.excavation_note.includes("集い"), `Expected gathering/enclosure note: ${cj.excavation_note}`);
+    const combined = `${cj.era_title} ${cj.excavation_note} ${cj.mythic_rumor}`;
+    assert.ok(!FORBIDDEN_RE.test(combined), `Forbidden term leaked in Group 14 chronicle: ${combined}`);
+  }
+
+  console.log("Worker v2.8.0 contract tests PASSED (14/14 groups)");
 }
 
 run().catch((err) => {

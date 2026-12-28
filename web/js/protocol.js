@@ -1,7 +1,7 @@
 // Single source of truth for WASM linear buffer indices (matches crates/strata-core/src/world/pack.rs).
 
-export const TELEMETRY_LEN = 50;
-export const FOCUS_LEN = 76;
+export const TELEMETRY_LEN = 54;
+export const FOCUS_LEN = 84;
 export const ROLE_COUNT = 11;
 export const ROSTER_STRIDE = 12;
 export const OVERHEARD_LEN = 24;
@@ -57,6 +57,10 @@ export const T = Object.freeze({
   ACTIVE_OOPARTS: 47,
   OOPARTS_CREATED: 48,
   OOPARTS_LOST: 49,
+  ACTIVE_HUBS: 50,
+  PEAK_HUB_FOLLOWERS: 51,
+  OPEN_GATHERING_ERAS: 52,
+  CLOSED_ENCLOSURE_ERAS: 53,
 });
 
 export const F = Object.freeze({
@@ -136,6 +140,14 @@ export const F = Object.freeze({
   MIND_TIER: 73,
   NEAR_OOPARTS: 74,
   NEAR_LOST_OOPARTS: 75,
+  FOLLOW_ID: 76,
+  FOLLOW_STRENGTH: 77,
+  HUB_TIER: 78,
+  HUB_STANCE: 79,
+  FOLLOW_FX: 80,
+  FOLLOW_FY: 81,
+  FOLLOW_WY: 82,
+  FOLLOW_STANCE: 83,
 });
 
 export const EV = Object.freeze({
@@ -158,6 +170,8 @@ export const EV = Object.freeze({
   SAW_SICK: 1 << 19,
   CRAFTED_MASTERWORK: 1 << 20,
   FAILED_REPAIR: 1 << 21,
+  ENCLOSURE_FRICTION: 1 << 22,
+  GUIDED_GATHERING: 1 << 23,
 });
 
 export const CAUSE_LABELS = Object.freeze(['', '老衰', '飢え', '大崩落', '疫病']);

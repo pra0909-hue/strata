@@ -407,6 +407,10 @@ impl StrataWorld {
             ooparts_c as f64,
             self.ooparts_created_total as f64,
             self.ooparts_lost_total as f64,
+            self.active_hub_count as f64,
+            self.peak_hub_followers as f64,
+            self.open_gathering_eras as f64,
+            self.closed_enclosure_eras as f64,
         ];
         self.food_total_supply = food_sum;
         self.granary_count = granaries;
@@ -428,6 +432,9 @@ impl StrataWorld {
         self.focus_packed[64] = -1.0;
         self.focus_packed[65] = -1.0;
         self.focus_packed[66] = -1.0;
+        self.focus_packed[80] = -1.0;
+        self.focus_packed[81] = -1.0;
+        self.focus_packed[82] = -1.0;
         if self.focused_agent_id == 0 {
             self.overheard_packed.fill(0.0);
             return;
@@ -503,6 +510,10 @@ impl StrataWorld {
         let mut partner_fx = -1.0_f64;
         let mut partner_fy = -1.0_f64;
         let mut partner_wy = -1.0_f64;
+        let mut follow_fx = -1.0_f64;
+        let mut follow_fy = -1.0_f64;
+        let mut follow_wy = -1.0_f64;
+        let mut follow_stance = 0.0_f64;
         for other in &self.agents {
             if other.id == ag.bond_partner_id && ag.bond_partner_id != 0 {
                 partner_age = other.age_years as f64;
@@ -515,6 +526,18 @@ impl StrataWorld {
                 let ps = self.strata_matter[pi];
                 let plift = if pw <= 0.68 { (ps * 0.55).min(1.8) } else { 0.0 };
                 partner_wy = pe * 5.2 + plift + if self.struct_alive[pi] == 2 { 0.92 } else { 0.35 };
+            }
+            if other.id == ag.follow_id && ag.follow_id != 0 {
+                follow_fx = other.fx as f64;
+                follow_fy = other.fy as f64;
+                let fi = other.y * n + other.x;
+                let fe = self.elevation[fi] as f64;
+                let fw = self.water[fi] as f64;
+                let fs = self.strata_matter[fi];
+                let flift = if fw <= 0.68 { (fs * 0.55).min(1.8) } else { 0.0 };
+                follow_wy = fe * 5.2 + flift + if self.struct_alive[fi] == 2 { 0.92 } else { 0.35 };
+                let eb = Self::compute_enclose_bias(other);
+                follow_stance = if eb <= -0.15 { -1.0 } else if eb >= 0.22 { 1.0 } else { 0.0 };
             }
             if other.id != ag.id && other.x.abs_diff(ag.x) <= 3 && other.y.abs_diff(ag.y) <= 3 {
                 near_people += 1;
@@ -546,6 +569,21 @@ impl StrataWorld {
         let focus_mind_tier = if eff_cog >= 150.0 {
             2.0
         } else if eff_cog >= 122.0 {
+            1.0
+        } else {
+            0.0
+        };
+        let hub_tier = if ag.followers_ema >= 12.0 {
+            2.0
+        } else if ag.followers_ema >= 5.0 {
+            1.0
+        } else {
+            0.0
+        };
+        let my_eb = Self::compute_enclose_bias(ag);
+        let hub_stance = if my_eb <= -0.15 {
+            -1.0
+        } else if my_eb >= 0.22 {
             1.0
         } else {
             0.0
@@ -627,6 +665,14 @@ impl StrataWorld {
         self.focus_packed[73] = focus_mind_tier;
         self.focus_packed[74] = near_ooparts as f64;
         self.focus_packed[75] = near_lost_ooparts as f64;
+        self.focus_packed[76] = ag.follow_id as f64;
+        self.focus_packed[77] = ag.follow_strength as f64;
+        self.focus_packed[78] = hub_tier;
+        self.focus_packed[79] = hub_stance;
+        self.focus_packed[80] = follow_fx;
+        self.focus_packed[81] = follow_fy;
+        self.focus_packed[82] = follow_wy;
+        self.focus_packed[83] = follow_stance;
         self.sync_overheard_pair(ag_idx);
     }
 
@@ -834,6 +880,36 @@ impl StrataWorld {
 
                 let oopart_near = is_near_oopart(a.x, a.y) || is_near_oopart(b.x, b.y);
                 let has_master = a.effective_cognition() >= 150.0 || b.effective_cognition() >= 150.0;
+                let scarcity_now = ((self.hungry_citizens as f32) / (self.agents.len().max(1) as f32)) >= 0.10
+                    || self.season == 4;
+                let mut near_closed_hub = (a.followers_ema >= 5.0 && Self::compute_enclose_bias(a) >= 0.22)
+                    || (b.followers_ema >= 5.0 && Self::compute_enclose_bias(b) >= 0.22);
+                let mut near_open_hub = (a.followers_ema >= 5.0 && Self::compute_enclose_bias(a) <= -0.15)
+                    || (b.followers_ema >= 5.0 && Self::compute_enclose_bias(b) <= -0.15);
+                if scarcity_now && !near_closed_hub {
+                    for hub in &self.active_hubs[..self.active_hub_count as usize] {
+                        if hub.enclose_bias >= 0.22
+                            && (a.x.abs_diff(hub.x) + a.y.abs_diff(hub.y) <= 4
+                                || b.x.abs_diff(hub.x) + b.y.abs_diff(hub.y) <= 4)
+                        {
+                            near_closed_hub = true;
+                            break;
+                        }
+                    }
+                }
+                if !near_open_hub {
+                    for ag_f in [a, b] {
+                        if ag_f.follow_id != 0 && ag_f.follow_strength >= 0.25 {
+                            if let Some(s) = self.ht_slot(ag_f.follow_id) {
+                                let (_, _, _, eb) = Self::ht_decode_meta(self.agent_ht_meta[s]);
+                                if eb <= -0.15 {
+                                    near_open_hub = true;
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                }
                 let (topic, urgent, base_score) = if oopart_near || has_master {
                     (1u8, 1.0_f64, 3.2_f32)
                 } else if a.health_state == 1
@@ -844,6 +920,10 @@ impl StrataWorld {
                         && self.infected_count >= 6)
                 {
                     (2u8, 1.0_f64, 3.0_f32)
+                } else if near_closed_hub && scarcity_now {
+                    (11u8, 1.0_f64, 2.9_f32)
+                } else if near_open_hub {
+                    (10u8, 1.0_f64, 2.8_f32)
                 } else if weather_active {
                     let urg = if self.weather_kind == 2 || self.weather_kind == 3 { 1.0 } else { 0.0 };
                     (3u8, urg, 2.5_f32)

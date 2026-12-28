@@ -1,4 +1,4 @@
-import { F, EV } from "./protocol.js?v=270";
+import { F, EV } from "./protocol.js?v=280";
 export function escHtml(s) {
   return String(s || '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 }
@@ -165,5 +165,7 @@ export function decodeRecentSensations(mask) {
   if (m & (EV.ENTERED_COURTYARD)) out.push('壁に囲まれた中庭の空洞へ入った');
   if (m & (EV.UNDER_MEGA)) out.push('見上げるような高い尖塔の影をくぐった');
   if (m & (EV.SCAR_HESITATE)) out.push('焦げた匂いに足がすくんでためらった');
+  if (m & (EV.ENCLOSURE_FRICTION)) out.push('倉や路地の囲いでよそ者扱いされ、分け前を渋られた');
+  if (m & (EV.GUIDED_GATHERING)) out.push('人の集まる軒先で落ち着いて分け前を受け取れた');
   return out;
 }
