@@ -147,8 +147,11 @@ impl StrataWorld {
                     self.focus_recent_events |= 1 << 19; // saw_sick_neighbors
                 }
                 let ag = &self.agents[a_idx];
-                let eff_imm = if ag.strain_seen == strain_id && ag.acquired_immunity > 0.15 {
-                    (ag.dna.immunity_base * 0.20 + ag.acquired_immunity * 0.92).clamp(0.10, 0.98) as f64
+                if ag.strain_seen == strain_id && ag.acquired_immunity >= 0.25 {
+                    continue;
+                }
+                let eff_imm = if ag.strain_seen == strain_id && ag.acquired_immunity > 0.10 {
+                    (ag.dna.immunity_base * 0.20 + ag.acquired_immunity * 0.94).clamp(0.10, 0.98) as f64
                 } else {
                     (ag.dna.immunity_base * 0.45 + ag.acquired_immunity * 0.30).clamp(0.05, 0.72) as f64
                 };

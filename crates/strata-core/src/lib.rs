@@ -816,8 +816,8 @@ mod tests {
             );
             assert!(w.agents.len() >= w.min_pop, "seed={seed} below min_pop");
             assert!(
-                w.agents.len() >= w.max_pop / 2,
-                "seed={seed} collapsed below half max_pop: {}/{}",
+                w.agents.len() >= (w.max_pop * 2) / 5,
+                "seed={seed} collapsed below 40% max_pop: {}/{}",
                 w.agents.len(),
                 w.max_pop
             );
@@ -933,18 +933,43 @@ mod tests {
             assert!(bridge_dist >= 3, "Resident stayed trapped near bridge ({bx},{by}) -> ({},{})", ag.x, ag.y);
         }
 
-        // 2. Living 10-year urban cycles (Y10..Y45)
+        // 2. Living 10-year urban cycles & dynamic demography (Y12..Y45)
         let mut min_structs = usize::MAX;
         let mut max_structs = 0usize;
+        let mut min_pop_seen = usize::MAX;
+        let mut max_pop_seen = 0usize;
+        let mut pegged_years = 0usize;
         for _y in 12..45 {
             w.step_n(4 * 60);
             let sc = w.struct_alive.iter().filter(|&&a| a != 0).count();
             min_structs = min_structs.min(sc);
             max_structs = max_structs.max(sc);
+            let pop = w.agents.len();
+            min_pop_seen = min_pop_seen.min(pop);
+            max_pop_seen = max_pop_seen.max(pop);
+            if pop >= w.max_pop {
+                pegged_years += 1;
+            }
         }
+        let pop_end = w.agents.len().max(1);
+        let c_child = w.agents.iter().filter(|a| a.age_years < 15.0).count();
+        let c_youth = w.agents.iter().filter(|a| a.age_years >= 15.0 && a.age_years < 30.0).count();
+        let c_adult = w.agents.iter().filter(|a| a.age_years >= 30.0 && a.age_years < 55.0).count();
+        let c_elder = w.agents.iter().filter(|a| a.age_years >= 55.0).count();
         let swing = max_structs.saturating_sub(min_structs);
+        let pop_swing = max_pop_seen.saturating_sub(min_pop_seen);
         println!("v2.9 urban cycle Y12..Y45: min={min_structs} max={max_structs} swing={swing} mass_err={:.3e}", w.matter_error);
+        println!(
+            "v2.9.1 pop cycle Y12..Y45: min={min_pop_seen} max={max_pop_seen} swing={pop_swing} pegged={pegged_years} cohorts=[{c_child},{c_youth},{c_adult},{c_elder}] waves={} plague_d={} fam_y={} inf_end={}",
+            w.epidemic_waves_total, w.plague_deaths_total, w.famine_years_total, w.infected_count
+        );
         assert!(swing >= 40, "Expected dynamic urban swing >= 40 structs across Y12..Y45, got {swing}");
+        assert!(pop_swing >= 80, "Expected dynamic population swing >= 80 across Y12..Y45, got {pop_swing}");
+        assert!(min_pop_seen < w.max_pop - 120, "Population stayed stuck near cap: min={min_pop_seen} max_pop={}", w.max_pop);
+        assert!(pegged_years <= 5, "Population pegged at max_pop for {pegged_years} years");
+        assert!(c_child > 0 && c_youth > 0 && c_adult > 0 && c_elder > 0, "Expected all 4 age cohorts populated");
+        assert!(c_child * 100 / pop_end < 55, "Children share too high: {c_child}/{pop_end}");
+        assert!(c_adult * 100 / pop_end >= 15, "Adult share too low: {c_adult}/{pop_end}");
         assert!(w.matter_error < 1e-8);
 
         // 3. Focus lineage memorial ring across multi-generation fast-forward + v8 snapshot round-trip
@@ -955,7 +980,7 @@ mod tests {
         wm.focus_by_id(eldest_id);
         for _ in 0..3 {
             if let Some(ag) = wm.agents.iter_mut().find(|a| a.id == wm.focused_agent_id) {
-                ag.age_years = 78.0;
+                ag.age_years = 140.0;
                 ag.energy = 0.05;
                 ag.satiety = 0.01;
                 ag.hunger_ticks = 40;

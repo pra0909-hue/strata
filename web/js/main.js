@@ -1,4 +1,4 @@
-import { T, F, M, ROLE_COUNT, ROSTER_STRIDE, OVERHEARD_LEN, MEMORIAL_STRIDE, R, OH } from "./protocol.js?v=290";
+import { T, F, M, ROLE_COUNT, ROSTER_STRIDE, OVERHEARD_LEN, MEMORIAL_STRIDE, R, OH } from "./protocol.js?v=291";
 import {
   escHtml,
   formatDayClock,
@@ -13,14 +13,14 @@ import {
   describePlace,
   describeMoodTag,
   describeMealKind
-} from "./describe.js?v=290";
-import { ROLE_META, OverhearScheduler } from "./voice.js?v=290";
-import { StrataVault, base64ToBytes } from "./vault.js?v=290";
-import { StrataArchiveTracker } from "./archive.js?v=290";
-import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=290";
-import { ResidentDialogueUZU } from "./dialogue.js?v=290";
-import { StrataSoundscape } from "./audio.js?v=290";
-import { StrataRenderer } from "./renderer.js?v=290";
+} from "./describe.js?v=291";
+import { ROLE_META, OverhearScheduler } from "./voice.js?v=291";
+import { StrataVault, base64ToBytes } from "./vault.js?v=291";
+import { StrataArchiveTracker } from "./archive.js?v=291";
+import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=291";
+import { ResidentDialogueUZU } from "./dialogue.js?v=291";
+import { StrataSoundscape } from "./audio.js?v=291";
+import { StrataRenderer } from "./renderer.js?v=291";
 
 async function loadStrataWasm() {
   const inline = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '') : '';
@@ -28,7 +28,7 @@ async function loadStrataWasm() {
   if (inline && !inline.startsWith('__STRATA')) {
     bytes = base64ToBytes(inline);
   } else {
-    const resp = await fetch('./strata_core.wasm?v=290');
+    const resp = await fetch('./strata_core.wasm?v=291');
     if (!resp.ok) throw new Error(`strata_core.wasm HTTP ${resp.status}`);
     bytes = new Uint8Array(await resp.arrayBuffer());
   }
@@ -1067,6 +1067,7 @@ async function boot() {
     updateOverhearTicker(null, false);
     const tBefore = getTelemetry();
     const y0 = Math.floor(tBefore[T.YEAR]);
+    const p0 = Math.floor(tBefore[T.POP]);
     const s0 = Math.floor(tBefore[T.STRUCTS]);
     const m0 = Math.floor(tBefore[T.MEGASTRUCTURES] || 0);
     const b0 = Math.floor(tBefore[T.CLOSED_BRIDGES] || 0);
@@ -1089,13 +1090,14 @@ async function boot() {
     }
     const fmtDelta = (v) => (v > 0 ? `+${v}` : v < 0 ? `${v}` : '±0');
     const y1 = Math.floor(t[T.YEAR]);
+    const dP = Math.floor(t[T.POP]) - p0;
     const dS = Math.floor(t[T.STRUCTS]) - s0;
     const dM = Math.floor(t[T.MEGASTRUCTURES] || 0) - m0;
     const dB = Math.floor(t[T.CLOSED_BRIDGES] || 0) - b0;
     const dF = Math.floor(t[T.FOREST_TILES] || 0) - f0;
     const newMemCount = mems.filter(m => m.seq > memBefore).length;
     const memNote = newMemCount > 0 ? ` · 家系の別れ${newMemCount}人` : '';
-    showToast(`10年経過 (Y${String(y0).padStart(3,'0')}→Y${String(y1).padStart(3,'0')}): 構造${fmtDelta(dS)} / 尖塔${fmtDelta(dM)} / 橋${fmtDelta(dB)} / 森${fmtDelta(dF)}${memNote}`, 5600);
+    showToast(`10年経過 (Y${String(y0).padStart(3,'0')}→Y${String(y1).padStart(3,'0')}): 人口${fmtDelta(dP)} / 構造${fmtDelta(dS)} / 尖塔${fmtDelta(dM)} / 橋${fmtDelta(dB)} / 森${fmtDelta(dF)}${memNote}`, 5600);
     overhear.reset(performance.now());
     lastTickerKey = '';
     updateUI();
@@ -1312,7 +1314,7 @@ async function boot() {
       sHtml += `<div class="bar-row"><span class="bar-name">${srpNames[i]}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${srp[i]>=0?'#7cc4b5':'#e09160'};"></div></div><span class="bar-num">${srp[i]>=0?'+':''}${srp[i].toFixed(2)}</span></div>`;
     }
     document.getElementById('srpBars').innerHTML = sHtml;
-    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[T.GUARD_VERDICT])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[T.GUARD_BLOCKED])} · STRATA v2.9`;
+    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[T.GUARD_VERDICT])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[T.GUARD_BLOCKED])} · STRATA v2.9.1`;
     if (selectedTile) updateInspector();
     const rosterPanel = document.getElementById('panelRoster');
     if (rosterPanel && rosterPanel.classList.contains('active')) {

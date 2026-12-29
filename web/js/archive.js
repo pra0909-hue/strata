@@ -1,5 +1,5 @@
-import { T, F, CAUSE_LABELS } from "./protocol.js?v=290";
-import { escHtml, describeDialect, getFocusSex, describeSex, describeRole, describeMemorialPlace, describeHeirRelation } from "./describe.js?v=290";
+import { T, F, CAUSE_LABELS } from "./protocol.js?v=291";
+import { escHtml, describeDialect, getFocusSex, describeSex, describeRole, describeMemorialPlace, describeHeirRelation } from "./describe.js?v=291";
 
 export class StrataArchiveTracker {
   constructor() {
@@ -187,6 +187,7 @@ export class StrataArchiveTracker {
     this.lastSampleYear = y;
     this.eraHistory.push({
       y,
+      pop: Math.floor(t[T.POP] || 0),
       structs: Math.floor(t[T.STRUCTS] || 0),
       megas: Math.floor(t[T.MEGASTRUCTURES] || 0),
       sigma: Number((t[T.DIALECT_DIV] || 0).toFixed(3))
@@ -286,6 +287,9 @@ export class StrataArchiveTracker {
       });
       ctx.stroke();
     };
+    if (data.some(d => d.pop > 0)) {
+      drawLine(d => Math.min(1, (d.pop || 0) / 2048), '#f29e74');
+    }
     drawLine(d => d.structs / maxS, '#7cc4b5');
     drawLine(d => d.megas / maxM, '#b798ff');
     drawLine(d => Math.min(1, d.sigma / 0.8), '#f0c26e');

@@ -469,7 +469,8 @@ impl StrataWorld {
             )
         };
         let arrived = kind != 0 && ax.abs_diff(gx) + ay.abs_diff(gy) <= 2;
-        if kind != 0 && ttl > 1 && !arrived {
+        let urgent_hunger = satiety < 0.36 && kind != 1;
+        if kind != 0 && ttl > 1 && !arrived && !urgent_hunger {
             self.agents[a_idx].goal_ttl = ttl - 1;
             return;
         }
@@ -539,7 +540,7 @@ impl StrataWorld {
             let (min_d, max_d) = if want_kind == 4 && night > 0.55 {
                 (8isize, 22isize)
             } else if want_kind == 1 {
-                (10isize, 30isize)
+                (3isize, 22isize)
             } else if want_kind == 5 {
                 (14isize, 44isize)
             } else {
@@ -559,7 +560,7 @@ impl StrataWorld {
                     fallback = Some((tx, ty));
                 }
                 let ok = match want_kind {
-                    1 => self.granary_food[ti] > 0.20 || self.tile_food[ti] > 0.35,
+                    1 => self.granary_food[ti] > 0.12 || self.tile_food[ti] > 0.14,
                     3 => self.forest[ti] > 0.25 || self.near_river_land[ti] == 1,
                     4 => self.struct_topo[ti] == 1 || self.struct_alive[ti] == 1,
                     _ => true,

@@ -1,4 +1,4 @@
-import { OH } from "./protocol.js?v=290";
+import { OH } from "./protocol.js?v=291";
 
 export const ROLE_META = Object.freeze([
   { id: 0, label: '路地歩み', color: '#94a3b8', work: '路地を巡って様子を見る', partnerPhrase: '歩幅を合わせる', sensory: '石畳の乾き具合', shortNote: '風の抜け道や人の流れを覚えてる' },

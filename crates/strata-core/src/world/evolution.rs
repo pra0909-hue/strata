@@ -19,10 +19,18 @@ impl StrataWorld {
 
         let mut scar_sum = 0.0f64;
         let mut trail_sum = 0.0f64;
+        let mut struct_count = 0usize;
+        let mut granary_cells = 0usize;
 
         for i in 0..self.cells {
             scar_sum += self.shared_scar[i] as f64;
             trail_sum += self.trails[i] as f64;
+            if self.struct_alive[i] != 0 {
+                struct_count += 1;
+            }
+            if self.granary_food[i] > 0.35 {
+                granary_cells += 1;
+            }
             let st_scent = if self.struct_alive[i] != 0 {
                 self.struct_p[i] * 0.08 + self.struct_r[i] * 0.10 + (self.struct_bonds[i] as f32) * 0.025
             } else {
@@ -51,7 +59,7 @@ impl StrataWorld {
         self.srp.record_event(ep, q & 15, false);
         self.srp.evaluate(ep);
 
-        // Generational Evolution (strict population cap max_pop, human-scale ~60-78yr lifespan)
+        // Generational Evolution (v2.9.1 dynamic carrying-capacity demography beneath max_pop)
         let focused_id = self.focused_agent_id;
         let in_cat = self.catastrophe.is_some();
         let hungry_now = self.agents.iter().filter(|a| a.satiety < 0.32).count();
@@ -64,6 +72,20 @@ impl StrataWorld {
         self.agents.sort_by(|a, b| b.energy.total_cmp(&a.energy));
         let mut survivors = Vec::with_capacity(self.max_pop);
         let total_before = self.agents.len();
+        let era_boom = ((self.year as f64) * 0.19 + self.planet_mineral_shift * 3.1).sin();
+        let boom01 = (0.5 + 0.5 * era_boom).clamp(0.0, 1.0);
+        let shelter_ratio = ((struct_count as f64) / ((self.cells as f64) * 0.20)).clamp(0.40, 1.05);
+        let food_health = (1.0 - (hungry_ratio as f64) * 1.25).clamp(0.52, 1.05);
+        let granary_bonus = ((granary_cells as f64) / ((self.cells as f64) * 0.0022)).clamp(0.0, 0.12);
+        let crisis_drag = if in_cat { 0.84 } else { 1.0 }
+            * (1.0 - ((self.infected_count as f64) / (total_before.max(1) as f64)) * 0.65).clamp(0.72, 1.0);
+        let cap_frac = (0.48 + 0.30 * shelter_ratio * food_health + 0.16 * boom01 + granary_bonus)
+            * crisis_drag;
+        let carrying_cap = ((self.max_pop as f64) * cap_frac.clamp(0.48, 0.93))
+            .round()
+            .clamp((self.min_pop + 16) as f64, (self.max_pop.saturating_sub(1)) as f64) as usize;
+        let over_cap_ratio = ((total_before as f64) / (carrying_cap.max(1) as f64) - 1.0).clamp(0.0, 0.85);
+
         for (i, mut ag) in self.agents.drain(..).enumerate() {
             // Weak immunity slowly wanes each season (~4.5yr half-life)
             ag.acquired_immunity *= 0.96;
@@ -79,13 +101,14 @@ impl StrataWorld {
             }
             ag.role_tag = compute_role_tag(&ag);
 
-            let old_pen = if ag.age_years > 56.0 {
-                ((ag.age_years - 56.0) as f64) * 0.016
+            let old_pen = if ag.age_years > 60.0 {
+                ((ag.age_years - 60.0) as f64) * 0.013
             } else {
                 0.0
             };
             let rem = total_before - i - 1;
-            let die_starve = ag.energy <= 0.10 || (ag.satiety <= 0.02 && ag.hunger_ticks >= 28);
+            let die_starve = (ag.energy <= 0.05 && ag.satiety < 0.25)
+                || (ag.satiety <= 0.02 && ag.hunger_ticks >= 24);
             let die_age = self.evo_rng.next_f64() < old_pen;
             let die_plague = ag.health_state == 2
                 && self.evo_rng.next_f64()
@@ -93,16 +116,20 @@ impl StrataWorld {
                         * if ag.satiety < 0.35 { 1.55 } else { 1.0 }
                         * if ag.age_years > 58.0 || ag.age_years < 8.0 { 1.4 } else { 1.0 }
                         * (1.0 - (ag.dna.immunity_base as f64) * 0.45));
-            if (die_starve || die_age || die_plague) && (survivors.len() + rem >= self.min_pop) {
+            let die_cat = in_cat && ag.energy < 0.42 && self.evo_rng.next_f64() < 0.08;
+            let die_strain = over_cap_ratio > 0.03
+                && (ag.satiety < 0.55 || ag.energy < 0.65 || ag.age_years > 50.0)
+                && self.evo_rng.next_f64() < (over_cap_ratio * 0.032);
+            if (die_starve || die_age || die_plague || die_cat || die_strain) && (survivors.len() + rem >= self.min_pop) {
                 if die_plague {
                     self.plague_deaths_total = self.plague_deaths_total.saturating_add(1);
                 }
                 if focused_id != 0 && ag.id == focused_id {
-                    let cause = if in_cat {
+                    let cause = if in_cat || die_cat {
                         3
                     } else if die_plague {
                         4
-                    } else if die_starve {
+                    } else if die_starve || (die_strain && ag.satiety < 0.48) {
                         2
                     } else {
                         1
@@ -127,25 +154,46 @@ impl StrataWorld {
             survivors.push(ag);
         }
 
-        let mut slots = self.max_pop.saturating_sub(survivors.len());
-        let mut babies = Vec::with_capacity(slots);
+        let pop_ratio = (survivors.len() as f64) / (carrying_cap.max(1) as f64);
+        let headroom = (1.06 - pop_ratio).clamp(0.0, 1.0);
+        let mut birth_prob = 0.005 + 0.14 * headroom;
+        if in_cat {
+            birth_prob *= 0.25;
+        } else if hungry_ratio > 0.16 {
+            birth_prob *= 0.45;
+        } else if self.season == 4 {
+            birth_prob *= 0.72;
+        }
+        let max_season_births = ((survivors.len() as f64) * 0.026).ceil().max(4.0) as usize;
+        let mut slots = self.max_pop.saturating_sub(survivors.len()).min(max_season_births);
+        let mut babies = Vec::with_capacity(slots + 1);
         let focus_has_child = focused_id != 0
             && survivors.iter().any(|c| c.parent_id == focused_id);
 
+        let survivors_len = survivors.len();
         for ag in &mut survivors {
-            if slots == 0 {
+            if slots == 0 && (focused_id == 0 || focus_has_child) {
                 break;
             }
             let focused_elder_heir = focused_id != 0
                 && ag.id == focused_id
                 && !focus_has_child
-                && ag.age_years > 38.0
-                && ag.energy > 0.55;
-            let can_reproduce = (ag.health_state == 0 && ag.energy > 0.90 && ag.satiety > 0.42 && self.evo_rng.next_f64() < 0.46)
+                && ag.age_years >= 30.0
+                && ag.age_years <= 55.0
+                && ag.energy > 0.52;
+            if slots == 0 && !(focused_elder_heir && survivors_len + babies.len() < self.max_pop) {
+                continue;
+            }
+            let fertile_adult = ag.age_years >= 18.0
+                && ag.age_years <= 44.0
+                && ag.health_state == 0
+                && ag.energy > 0.62
+                && ag.satiety > 0.48;
+            let can_reproduce = (slots > 0 && fertile_adult && self.evo_rng.next_f64() < birth_prob)
                 || (focused_elder_heir && self.evo_rng.next_f64() < 0.35);
 
             if can_reproduce {
-                ag.energy *= 0.56;
+                ag.energy = (ag.energy - 0.18).max(0.45);
                 let parent_dna = ag.dna.clone();
                 let child_dna = self.create_genome(Some(&parent_dna));
                 let gut = self.l1_rng.range_f64(-0.2, 0.2);
@@ -210,7 +258,9 @@ impl StrataWorld {
                     ag.bond_kind = 1;
                     ag.bond_strength = 0.72;
                 }
-                slots -= 1;
+                if slots > 0 {
+                    slots -= 1;
+                }
             }
         }
         survivors.extend(babies);

@@ -1,4 +1,4 @@
-import { T, F, EV, CAUSE_LABELS } from "./protocol.js?v=290";
+import { T, F, EV, CAUSE_LABELS } from "./protocol.js?v=291";
 import {
   escHtml,
   formatDayClock,
@@ -20,8 +20,8 @@ import {
   describeMealKind,
   describeSatiety,
   decodeRecentSensations
-} from "./describe.js?v=290";
-import { generateOfflineResidentReply } from "./voice.js?v=290";
+} from "./describe.js?v=291";
+import { generateOfflineResidentReply } from "./voice.js?v=291";
 
 const ALLOWED_MODELS = new Set(['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']);
 

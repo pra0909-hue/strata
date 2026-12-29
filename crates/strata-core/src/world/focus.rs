@@ -157,6 +157,8 @@ impl StrataWorld {
         };
         self.focus_pick_nonce = self.focus_pick_nonce.wrapping_add(1);
         let nonce = self.focus_pick_nonce;
+        let target_coh = (nonce & 3) as u8;
+        let target_sex = ((nonce >> 2) & 1) as u8;
         let prev_info = self
             .agents
             .iter()
@@ -179,6 +181,8 @@ impl StrataWorld {
                 + (self.trails[ci] as f64) * 0.45
                 + (self.strata_matter[ci].min(2.0)) * 0.55
                 - (self.occ_scratch[ci].saturating_sub(3) as f64) * 0.22;
+            if cohort(ag.age_years) == target_coh { score += 3.2; }
+            if ag.sex == target_sex { score += 2.4; }
             if let Some((p_sex, p_coh, px, py)) = prev_info {
                 if ag.sex != p_sex { score += 1.3; }
                 if cohort(ag.age_years) != p_coh { score += 1.5; }
@@ -197,7 +201,7 @@ impl StrataWorld {
             h = h.wrapping_mul(0x7FEB_352D);
             h ^= h >> 15;
             let jitter = ((h & 0xFFFF) as f64) / 65535.0;
-            score += jitter * 5.2;
+            score += jitter * 6.5;
             if score > best_score {
                 best_score = score;
                 best_i = i;

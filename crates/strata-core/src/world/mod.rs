@@ -472,7 +472,7 @@ impl StrataWorld {
         let n = grid_size.clamp(16, 256);
         let cells = n * n;
         let max_pop = (cells / 8).clamp(72, 2048);
-        let min_pop = (max_pop / 3).clamp(28, 640);
+        let min_pop = (max_pop / 5).clamp(24, 380);
 
         let mut env_rng = Mulberry32::new(seed ^ 0x1357_9BDF);
         let l1_rng = Mulberry32::new(seed ^ 0x2468_ACE0);
@@ -1027,7 +1027,7 @@ impl StrataWorld {
             dna.dialect = (bank_bias + self.evo_rng.range_f64(-0.18, 0.18) as f32).clamp(-1.0, 1.0);
             let gut = self.l1_rng.range_f64(-0.25, 0.25);
             let energy = self.agent_rng.range_f64(0.62, 0.92);
-            let age_years = self.agent_rng.range_f64(9.0, 65.0) as f32;
+            let age_years = self.agent_rng.range_f64(4.0, 66.0) as f32;
             let walk_phase = self.agent_rng.next_f64() as f32;
             let id = self.next_agent_id;
             self.next_agent_id += 1;
