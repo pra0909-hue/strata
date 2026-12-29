@@ -1,5 +1,5 @@
 /**
- * STRATA v2.8.0 Cloudflare Worker
+ * STRATA v2.9.0 Cloudflare Worker
  * - Serves modular zero-dependency WebGL2 + Rust/WASM assets (env.ASSETS or edge-cached GitHub fallback)
  * - Per-IP sliding-window rate limiting (chat, chronicle, cloud publish, cloud report)
  * - POST /api/chronicle       : Ultra-low-frequency L3 Archaeological Excavation Note (gathering/enclosure eras + granaries + epidemics + OOPArts + bridges + floods + weather + rumors)
@@ -346,25 +346,34 @@ function synthesizeDeterministicChronicle(d) {
   };
 }
 
-const DEFAULT_GEMINI_MODEL = "gemini-helium";
+const DEFAULT_GEMINI_MODEL = "gemini-4-hydrogen";
 const ALLOWED_BYOK_MODELS = new Set([
-  "gemini-helium",
+  "gemini-4-hydrogen",
+  "gemini-3.8-flash",
   "gemini-3.5-flash-lite",
   "gemini-4-neon",
-  "gemini-4-carbon"
+  "gemini-4-carbon",
+  "gemini-4-argon"
 ]);
 
+function normalizeGeminiModel(name) {
+  const m = String(name || "").trim();
+  if (m === "gemini-helium") return DEFAULT_GEMINI_MODEL;
+  return m;
+}
+
 function resolveGeminiModel(env, requestedModel) {
-  if (requestedModel && ALLOWED_BYOK_MODELS.has(requestedModel)) {
-    return requestedModel;
+  const reqNorm = normalizeGeminiModel(requestedModel);
+  if (reqNorm && ALLOWED_BYOK_MODELS.has(reqNorm)) {
+    return reqNorm;
   }
-  const envModel = String(env.LLM_MODEL || "").trim();
+  const envModel = normalizeGeminiModel(env.LLM_MODEL);
   if (envModel) return envModel;
   return DEFAULT_GEMINI_MODEL;
 }
 
 function resolveThinkingLevel(model, preferred) {
-  if (preferred === "MINIMAL" && model !== "gemini-helium" && model !== "gemini-3.5-flash-lite") {
+  if (preferred === "MINIMAL" && model !== "gemini-3.5-flash-lite") {
     return "LOW";
   }
   return preferred;
@@ -494,6 +503,8 @@ function getVoiceProfile(ageYears, sex) {
       group, sex: "male", sexLabel: "男性", groupLabel: "子ども（男の子）",
       pronoun: "ぼく", you: "きみ",
       styleHint: "一人称「ぼく」。素直で好奇心が強く、背の低い子ども目線（石積みの高さや大人の動きを見上げる）。語尾は「〜だよ」「〜んだ」「〜ね」「〜かな？」。",
+      horizonHint: "あそび、ともだち、ごはんやおやつ、高い石のかべ、橋をわたる冒険、あつい/さむい/おなかがすいた等、子どもの目線の世界だけで話す。",
+      kanjiRule: "小学1〜3年までのやさしい漢字とひらがなだけを使う。難しい熟語（崩落・尖塔・備蓄・穀物・流行り病・精巧・往来・作柄・囲い込み・気配・遺構・継承・警戒・瓦礫・石畳・軒先など）は絶対に使わない。",
       d: "だよ", nda: "んだ", neV: "ね", neN: "だね", yo: "よ", na: "なあ", ka: "かな", kedo: "なんだけど、",
       sigh: "うーん……", huh: "えっ、なに？", listen: "……うん、聞こえてるよ！"
     },
@@ -501,6 +512,8 @@ function getVoiceProfile(ageYears, sex) {
       group, sex: "female", sexLabel: "女性", groupLabel: "子ども（女の子）",
       pronoun: "わたし", you: "あなた",
       styleHint: "一人称「わたし」。無邪気で感覚が鋭く、匂いや音や光によく気づく子ども目線。語尾は「〜だよ」「〜の」「〜ね」「〜かな？」。",
+      horizonHint: "あそび、ともだち、ごはん、お花や木のみ、橋のむこう、においや音、あつい/さむい等、子どもの目線の世界だけで話す。",
+      kanjiRule: "小学1〜3年までのやさしい漢字とひらがなだけを使う。難しい熟語（崩落・尖塔・備蓄・穀物・流行り病・精巧・往来・作柄・囲い込み・気配・遺構・継承・警戒・瓦礫・石畳・軒先など）は絶対に使わない。",
       d: "だよ", nda: "の", neV: "ね", neN: "だね", yo: "よ", na: "なぁ", ka: "かな", kedo: "なんだけど、",
       sigh: "うぅ……", huh: "えっ、だあれ？", listen: "……うん、聞こえてるよ。"
     },
@@ -508,6 +521,8 @@ function getVoiceProfile(ageYears, sex) {
       group, sex: "male", sexLabel: "男性", groupLabel: "若者（青年）",
       pronoun: "俺", you: "あんた",
       styleHint: "一人称「俺」。勢いがあり率直で少しぶっきらぼうな若い男性口調。語尾は「〜だぜ」「〜んだぜ」「〜な」「〜かよ」。",
+      horizonHint: "対岸への移動や旅、街の噂、仕事や腕試し、仲間との関係など、若者らしい好奇心と行動範囲で話す。",
+      kanjiRule: "自然な大人の口語日本語を使う。",
       d: "だぜ", nda: "んだぜ", neV: "な", neN: "だな", yo: "ぜ", na: "な", ka: "かよ", kedo: "なんだけど、",
       sigh: "ったく……", huh: "なんだよ、", listen: "……ああ、聞こえてるぜ。"
     },
@@ -515,6 +530,8 @@ function getVoiceProfile(ageYears, sex) {
       group, sex: "female", sexLabel: "女性", groupLabel: "若者（若い女性）",
       pronoun: "あたし", you: "あんた",
       styleHint: "一人称「あたし」。快活で少し勝気、でも周囲の空気や噂には敏感な若い女性口調。語尾は「〜よ」「〜のよ」「〜よね」。",
+      horizonHint: "対岸の様子、街の噂や人付き合いの空気、手仕事やこれからどう暮らすかなど、若者らしい好奇心と敏感さで話す。",
+      kanjiRule: "自然な大人の口語日本語を使う。",
       d: "よ", nda: "のよ", neV: "よね", neN: "よね", yo: "よ", na: "ね", ka: "よ", kedo: "なんだけど、",
       sigh: "はぁ……", huh: "なに、急に？", listen: "……ええ、聞こえてるわよ。"
     },
@@ -522,6 +539,8 @@ function getVoiceProfile(ageYears, sex) {
       group, sex: "male", sexLabel: "男性", groupLabel: "壮年（男性）",
       pronoun: "俺", you: "あんた",
       styleHint: "一人称「俺」。現実的で生活感と職人気質のある壮年男性口調。語尾は「〜だ」「〜んだ」「〜な」「〜だろう」。",
+      horizonHint: "日々の仕事、石倉や食料のやりくり、家族や隣人、痛んだ壁や橋の手入れなど、生活を支える現実的な目線で話す。",
+      kanjiRule: "自然な大人の口語日本語を使う。",
       d: "だ", nda: "んだ", neV: "な", neN: "だな", yo: "よ", na: "な", ka: "か", kedo: "なんだが、",
       sigh: "ふぅ……", huh: "なんだ、", listen: "……ああ、聞こえてるよ。"
     },
@@ -529,6 +548,8 @@ function getVoiceProfile(ageYears, sex) {
       group, sex: "female", sexLabel: "女性", groupLabel: "壮年（女性）",
       pronoun: "私", you: "あなた",
       styleHint: "一人称「私」。落ち着いて芯があり、街の暮らしや人の流れをよく見ている壮年女性口調。語尾は「〜よ」「〜のよ」「〜わね」「〜かしら」。",
+      horizonHint: "日々の暮らし、石倉と食料、ご近所の様子、季節ごとの手間や家の傷みなど、街を支える落ち着いた目線で話す。",
+      kanjiRule: "自然な大人の口語日本語を使う。",
       d: "よ", nda: "のよ", neV: "わね", neN: "ね", yo: "わ", na: "ね", ka: "かしら", kedo: "なんだけど、",
       sigh: "ふぅ……", huh: "まあ、どなた？", listen: "……ええ、聞こえているわ。"
     },
@@ -536,6 +557,8 @@ function getVoiceProfile(ageYears, sex) {
       group, sex: "male", sexLabel: "男性", groupLabel: "高齢（長老・男性）",
       pronoun: "わし", you: "おぬし",
       styleHint: "一人称「わし」。長い歳月と何層もの崩落を見てきた重みと達観のある高齢男性口調。語尾は「〜じゃ」「〜のじゃ」「〜のう」「〜わい」。",
+      horizonHint: "何十年にもわたる崩落、落ちて消えた橋、埋もれた古い石層、入れ替わっていく若者たちを静かに見守る目線で話す。",
+      kanjiRule: "年長者らしい落ち着いた自然な日本語を使う。",
       d: "じゃ", nda: "のじゃ", neV: "のう", neN: "じゃのう", yo: "わい", na: "のう", ka: "かのう", kedo: "じゃが、",
       sigh: "やれやれ……", huh: "むっ、何者じゃ。", listen: "……うむ、ちゃんと聞こえておるぞ。"
     },
@@ -543,6 +566,8 @@ function getVoiceProfile(ageYears, sex) {
       group, sex: "female", sexLabel: "女性", groupLabel: "高齢（長老・女性）",
       pronoun: "あたし", you: "あんた",
       styleHint: "一人称「あたし」。穏やかで含蓄があり、長い暮らしの知恵と静かな諦観が滲む高齢女性口調。語尾は「〜だよ」「〜のさ」「〜ねぇ」「〜もんだよ」。",
+      horizonHint: "何十年も見てきた街の盛衰、消えた橋や古い石、世代が入れ替わる暮らしの知恵を穏やかに語る。",
+      kanjiRule: "年長者らしい落ち着いた自然な日本語を使う。",
       d: "だよ", nda: "のさ", neV: "ねぇ", neN: "だねぇ", yo: "よ", na: "ねぇ", ka: "かねぇ", kedo: "なんだけどね、",
       sigh: "やれやれ……", huh: "おやまあ、", listen: "……ああ、ちゃんと聞こえてるよ。"
     }
@@ -565,7 +590,7 @@ function validateChatRequest(raw) {
       }))
     : [];
 
-  const reqModel = typeof raw.model === "string" ? raw.model.trim() : "";
+  const reqModel = normalizeGeminiModel(typeof raw.model === "string" ? raw.model : "");
   const citizenId = clampInt(p.citizen_id, 1, 99999999, 1);
   const ageYears = clampFloat(p.age_years, 0, 150, 24);
   const sex = normalizeSex(p.sex, citizenId);
@@ -574,6 +599,7 @@ function validateChatRequest(raw) {
     user_message: userMessage,
     byok_key: typeof raw.api_key === "string" ? raw.api_key.trim().slice(0, 180) : "",
     requested_model: ALLOWED_BYOK_MODELS.has(reqModel) ? reqModel : "",
+    past_conversation_summary: typeof raw.past_conversation_summary === "string" ? sanitizeJargon(raw.past_conversation_summary.trim().slice(0, 160)) : "",
     chat_history: history,
     perception: {
       citizen_id: citizenId,
@@ -656,7 +682,11 @@ function validateChatRequest(raw) {
       following_id: clampInt(p.following_id, 0, 99999999, 0),
       follow_stance: clampInt(p.follow_stance, -1, 1, 0),
       open_gathering_eras: clampInt(p.open_gathering_eras, 0, 10000, 0),
-      closed_enclosure_eras: clampInt(p.closed_enclosure_eras, 0, 10000, 0)
+      closed_enclosure_eras: clampInt(p.closed_enclosure_eras, 0, 10000, 0),
+      age_label: sanitizeJargon(String(p.age_label || "").slice(0, 24)),
+      goal_kind: clampInt(p.goal_kind, 0, 5, 0),
+      goal_dist: clampInt(p.goal_dist, 0, 256, 0),
+      goal_label: sanitizeJargon(String(p.goal_label || "").slice(0, 60))
     }
   };
 }
@@ -696,14 +726,124 @@ function describePartnerSnippet(p) {
   return `かつての${p.bond_kind_label}だった#${p.bond_partner_id}`;
 }
 
+const CHILD_WORD_MAP = [
+  ["東岸・赤土切妻屋根の地区", "川のひがしの赤いかわらのおうち"],
+  ["西岸・藍石板屋根の地区", "川のにしのあおい石のやね"],
+  ["両岸の様式が混ざる石畳地区", "川のまんなかあたり"],
+  ["川霧が立ち上るアーチ架橋の上", "川の上の石の橋"],
+  ["四方を壁に支えられた高層尖塔の足元", "とっても高い石のとうの下"],
+  ["往来が速い直線回廊の石畳", "まっすぐな大きいみち"],
+  ["焚き火が揺れる囲い中庭のそば", "たきびのあるかべの中のにわ"],
+  ["壁に囲まれて風が止んだ湿った中庭", "かべにかこまれたにわ"],
+  ["高い尖塔群に挟まれた古い石組の軒先", "高いとうにはさまれたおうちの前"],
+  ["人が積み上げた石組の軒下", "石のおうちののきした"],
+  ["川を跨ぐ橋のたもと", "橋のそば"],
+  ["囲い中庭へ抜ける狭い路地", "にわにつづくほそいみち"],
+  ["冷たい湿気が漂う川岸の踏み分け道", "つめたい川のそばのみち"],
+  ["焦げた匂いの残る古い窪地の縁", "こげたにおいのするくぼち"],
+  ["過去の瓦礫が厚く埋まった高台の獣道", "むかしの石がいっぱいのおかの道"],
+  ["踏み固められた自然街路の途中", "みんなが歩く石のみち"],
+  ["石倉の備蓄穀物", "おくらのおこめやむぎ"],
+  ["備蓄穀物", "おこめやむぎ"],
+  ["備蓄", "ためたごはん"],
+  ["穀物", "おこめやむぎ"],
+  ["石倉", "おくら"],
+  ["路地", "みち"],
+  ["中庭", "にわ"],
+  ["石畳", "石のみち"],
+  ["石組み", "石のかべ"],
+  ["石組", "石のかべ"],
+  ["石造り", "石のおうち"],
+  ["軒先", "おうちの前"],
+  ["軒下", "やねの下"],
+  ["流行り病", "あついねつ"],
+  ["疫病", "あついねつ"],
+  ["飢饉", "ごはんが足りない年"],
+  ["精巧", "とってもきれい"],
+  ["往来", "行きき"],
+  ["作柄", "はたけのでき"],
+  ["囲い込み", "しめだし"],
+  ["身内びいき", "なかよしだけ"],
+  ["共倒れ", "みんながたいへん"],
+  ["崩落", "くずれ"],
+  ["崩壊", "くずれ"],
+  ["大洪水", "おおみず"],
+  ["増水期", "雨の多いきせつ"],
+  ["増水", "川がふえること"],
+  ["濃霧の夏", "きりの夏"],
+  ["濃霧", "きり"],
+  ["快晴", "はれ"],
+  ["嵐", "あらし"],
+  ["凍結の冬", "さむい冬"],
+  ["乾風の秋", "かぜの秋"],
+  ["尖塔", "高いとう"],
+  ["瓦礫", "われた石"],
+  ["橋脚", "橋のあし"],
+  ["欄干", "橋のてすり"],
+  ["気配", "かんじ"],
+  ["澱んで", "たまって"],
+  ["澱", "もやもや"],
+  ["緊迫", "ドキドキ"],
+  ["湿潤", "じめじめ"],
+  ["遺構", "ふるい石"],
+  ["補修", "なおすこと"],
+  ["継承", "ひきつぐこと"],
+  ["境界", "さかいめ"],
+  ["警戒", "こわがる"],
+  ["物騒", "こわい"],
+  ["切妻", "さんかくやね"],
+  ["藍石板", "あおい石のやね"],
+  ["腹の底に疲れが", "おなかが重くて"],
+  ["高熱と咳で息が荒く、立っているだけでもつらい", "すごくあつくて、せきがでてつらい"],
+  ["悪寒がして体が重く、熱が出かけている気がする", "さむくて、ねつがでそう"],
+  ["熱は引いたばかりだが病み上がりでまだ本調子ではない", "ねつは下がったけど、まだちょっとだるい"],
+  ["腹が減って力が入らず、食べ物のことばかり気になる", "おなかがぺこぺこで、ごはんのことばっかり考えちゃう"],
+  ["空腹と疲労で足元がふらつき、余裕がない", "おなかがすいて、もうあるくのがたいへん"],
+  ["胸の奥がざわつき、周囲の物音に神経が尖っている", "むねがドキドキして、いろんな音がこわい"],
+  ["やや体が重だるく、慎重に周囲を窺っている", "ちょっと体がだるくて、まわりを見てる"],
+  ["心が晴れやかで、風や石の手触りを穏やかに味わっている", "きぶんがよくて、風がとってもきもちいい"],
+  ["気持ちが落ち着いていて足取りが軽い", "なんだかたのしくて、かるく歩ける"],
+  ["良くも悪くも平常で、淡々と過ごしている", "ふつうで、元気にしてる"],
+  ["空腹で少し力が出ない", "おなかがすいてちからが出ない"],
+  ["そろそろ腹が減ってきた", "そろそろおなかがすいてきた"],
+  ["しっかり食べて腹が満たされている", "いっぱい食べておなかいっぱい"],
+  ["腹具合はちょうどよい", "おなかはちょうどいい"],
+  ["中庭の畑の収穫", "にわのはたけのやさい"],
+  ["森の木の実と山菜", "もりの木のみ"],
+  ["川辺の魚", "川のさかな"],
+  ["雑木林", "はやし"],
+  ["油断できない", "気をつけないといけない"],
+  ["熱病", "あついねつ"],
+  ["窪地", "くぼみ"],
+  ["焦げ臭さ", "こげたにおい"],
+  ["轟音", "大きい音"],
+  ["反響", "やまびこ"],
+  ["湿度", "じめじめ"]
+];
+
+function simplifyTextForChild(str) {
+  let out = String(str || "");
+  for (const [hard, easy] of CHILD_WORD_MAP) {
+    if (out.includes(hard)) out = out.split(hard).join(easy);
+  }
+  return out;
+}
+
+function simplifyRoleForChild(roleTag, fallback) {
+  const labels = ["みちを歩く人", "石をつむ人", "川をわたる人", "ふるい石の見回り", "たきびの番", "さかなつり", "もりの見回り", "おくらの番", "橋の見回り", "かんびょう", "お話する人"];
+  return labels[Math.floor(roleTag || 0)] || simplifyTextForChild(fallback || "みちを歩く人");
+}
+
 function synthesizeLocalResidentReply(req) {
   const p = req.perception;
   const msg = req.user_message;
   const age = Math.floor(p.age_years);
   const v = getVoiceProfile(age, p.sex);
   const isMale = v.sex === "male";
+  const isChild = v.group === "child";
   const roleLex = getRoleLexicon(p.role_tag, p.role_label);
-  const roleLabel = p.role_label || roleLex.label;
+  const roleLabel = isChild ? simplifyRoleForChild(p.role_tag, p.role_label) : (p.role_label || roleLex.label);
+  const goalLabel = p.goal_label ? (isChild ? simplifyTextForChild(p.goal_label) : p.goal_label) : "";
 
   const isIrritable = p.gut_tone < -0.22 || p.energy < 0.35;
   const isCalm = p.gut_tone > 0.22 && p.energy > 0.55;
@@ -722,7 +862,7 @@ function synthesizeLocalResidentReply(req) {
     if (v.group === "child") {
       reply = isMale
         ? `……うわっ、今はむりだよ！${cat}がすぐそこまで来てる、足元の石がガタガタ揺れてるんだ！`
-        : `……やだ、今は話しかけないで！${cat}がすぐそこまで来てるの、壁が崩れそうでこわいよ！`;
+        : `……やだ、今は話しかけないで！${cat}がすぐそこまで来てるの、壁がくずれそうでこわいよ！`;
     } else if (v.group === "elder") {
       reply = isMale
         ? `……今は口を利いておる場合じゃない！${cat}が迫っておる、昔よりずっと激しい揺れじゃ！`
@@ -736,8 +876,9 @@ function synthesizeLocalResidentReply(req) {
         ? `……今は手が離せん！${cat}がすぐそこまで来てるんだ、${p.place_desc}の奥が崩れ始めてる！`
         : `……今は構っていられないわ！${cat}が迫ってるの、${p.place_desc}の壁が傾き始めてるわ！`;
     }
+    const safeCatReply = isChild ? simplifyTextForChild(sanitizeJargon(reply)) : sanitizeJargon(reply);
     return {
-      reply: sanitizeJargon(reply),
+      reply: safeCatReply,
       inner_delusion: sanitizeJargon("崩落の轟音の中で奇妙な声が響いていた気がしたが、生き延びるだけで精一杯だった"),
       writeback: { valence: -0.4, arousal: 0.95, scent_delta: 0.0, fear_delta: 0.14 },
       source: "uzu-local-L3"
@@ -762,41 +903,46 @@ function synthesizeLocalResidentReply(req) {
         ? `……なんだ、その声は。${p.ancestor_legacy}と聞いていたが、まさか俺の代にも届くとはな。もう${p.year}年目の${p.time_of_day_label}、今は${p.place_desc}にいる。`
         : `……あら、今だれか呼んだかしら。昔、${p.ancestor_legacy}と聞いていたけれど、本当に私の耳にも届くのね。今は${p.place_desc}にいるわ。`;
     }
+    const safeInhReply = isChild ? simplifyTextForChild(sanitizeJargon(reply)) : sanitizeJargon(reply);
     return {
-      reply: sanitizeJargon(reply),
+      reply: safeInhReply,
       inner_delusion: sanitizeJargon("先代が言い残していた『風の声』が自分の代にも降りてきた"),
       writeback: { valence: isIrritable ? -0.15 : 0.2, arousal: 0.55, scent_delta: 0.06, fear_delta: isCautious ? 0.08 : 0.02 },
       source: "uzu-local-L3"
     };
   }
 
-  if (p.time_gap_years >= 2.0) {
-    const yrs = Math.round(p.time_gap_years);
+  if (p.time_gap_years >= 0.9) {
+    const yrs = Math.max(1, Math.round(p.time_gap_years));
+    const errandBit = goalLabel
+      ? (isChild ? `今は${goalLabel}へ向かってるとこだよ。` : `今は${goalLabel}へ向かっているところ${v.d}。`)
+      : "";
     const towerChange = p.nearby_megas > 0
-      ? `高い尖塔が${p.nearby_megas}本も空へ伸びて影を落としてる`
+      ? (isChild ? `高いとうが${p.nearby_megas}本も空にのびてる` : `高い尖塔が${p.nearby_megas}本も空へ伸びて影を落としてる`)
       : p.nearby_bridges > 0
-      ? `川の上まで張り出し橋が伸びて対岸の匂いまで届くようになった`
-      : `古い石の隙間にまた新しい壁が勝手に積み上がってる`;
+      ? (isChild ? `川の上の橋がむこうまでつづいてる` : `川の上まで張り出し橋が伸びて対岸の匂いまで届くようになった`)
+      : (isChild ? `おうちのかべもすっかりかわった` : `古い石の隙間にまた新しい壁が勝手に積み上がってる`);
 
     if (v.group === "child") {
       reply = isMale
-        ? `……わっ、${yrs}年ぶり！？ ぼく、もう${age}歳になったんだよ！ 今は${p.place_desc}にいるんだけど、${towerChange}んだ。`
-        : `……あっ、その声${yrs}年ぶりだよね！ わたしもう${age}歳になったんだよ。${p.place_desc}のほうも${towerChange}みたい！`;
+        ? `……わっ、${yrs}年ぶり！？ ぼく、前よりせがのびて${age}歳になったんだ！ ${p.place_desc}のあたりも${towerChange}ね。${errandBit}`
+        : `……あっ、その声${yrs}年ぶりだよね！ わたしもう${age}歳になったんだよ。${p.place_desc}のほうも${towerChange}みたい！${errandBit}`;
     } else if (v.group === "elder") {
       reply = isMale
-        ? `……おお、${yrs}年ぶりかのう。わしもすっかり${age}歳じゃ。今は${p.place_desc}におるが、${towerChange}わい。人の一生より石の巡りの方が早いのう。`
-        : `……おや、${yrs}年ぶりかねぇ。あれからあたしも${age}歳になったよ。今は${p.place_desc}にいるけど、${towerChange}ねぇ。街は誰の指図もなしに姿を変えていくもんだよ。`;
+        ? `……おお、${yrs}年ぶりかのう。わしもすっかり${age}歳じゃ。今は${p.place_desc}におるが、${towerChange}わい。${errandBit}人の一生より石の巡りの方が早いのう。`
+        : `……おや、${yrs}年ぶりかねぇ。あれからあたしも${age}歳になったよ。今は${p.place_desc}にいるけど、${towerChange}ねぇ。${errandBit}街は誰の指図もなしに姿を変えていくもんだよ。`;
     } else if (v.group === "youth") {
       reply = isMale
-        ? `……おい、${yrs}年ぶりかよ！ あれから俺も${age}歳になったぜ。今は${p.place_desc}にいるんだが、${towerChange}し、昔とはすっかり別物だな。`
-        : `……ちょっと、${yrs}年ぶりじゃない！ あれからあたしも${age}歳になったのよ。今は${p.place_desc}にいるんだけど、${towerChange}わ。街が変わるのって早いわよね。`;
+        ? `……おい、${yrs}年ぶりかよ！ あれから俺も${age}歳になったぜ。今は${p.place_desc}にいるんだが、${towerChange}し、昔とはすっかり別物だな。${errandBit}`
+        : `……ちょっと、${yrs}年ぶりじゃない！ あれからあたしも${age}歳になったのよ。今は${p.place_desc}にいるんだけど、${towerChange}わ。${errandBit}街が変わるのって早いわよね。`;
     } else {
       reply = isMale
-        ? `……その声、${yrs}年ぶりか。あれから俺も${age}歳になったよ。今は${p.place_desc}にいるんだが、${towerChange}。街は誰の指図もなしに形を変えていくな。`
-        : `……まあ、${yrs}年ぶりね。あれから私も${age}歳になったわ。今は${p.place_desc}にいるけれど、${towerChange}のよ。人の手より早く街の方が育っていくわね。`;
+        ? `……その声、${yrs}年ぶりか。あれから俺も${age}歳になったよ。今は${p.place_desc}にいるんだが、${towerChange}。${errandBit}街は誰の指図もなしに形を変えていくな。`
+        : `……まあ、${yrs}年ぶりね。あれから私も${age}歳になったわ。今は${p.place_desc}にいるけれど、${towerChange}のよ。${errandBit}人の手より早く街の方が育っていくわね。`;
     }
+    const safeGapReply = isChild ? simplifyTextForChild(sanitizeJargon(reply)) : sanitizeJargon(reply);
     return {
-      reply: sanitizeJargon(reply),
+      reply: safeGapReply,
       inner_delusion: sanitizeJargon(`${yrs}年ぶりに同じ声が戻ってきたが、街の石組みの方がずっと早く変わっている`),
       writeback: { valence: isIrritable ? -0.1 : 0.18, arousal: 0.45, scent_delta: 0.08, fear_delta: isIrritable ? 0.05 : -0.02 },
       source: "uzu-local-L3"
@@ -1281,7 +1427,10 @@ function synthesizeLocalResidentReply(req) {
           ? `不思議なものじゃ、${v.you}の声だけは壁の反響と違う響き方をするわい。`
           : `不思議だねぇ、${v.you}の声だけは壁の反響と違う響き方をするよ。`)
         : `不思議と、${v.you}の声だけは壁の反射と違う響き方をする${v.neV}。`);
-      reply = `${v.listen}${recent}${weatherBit}${nightNote}${p.time_of_day_label}の${p.place_desc}（${p.dialect_label}）で${p.action_state}ところ${v.d}。${tail}`;
+      const errandTail = goalLabel
+        ? (isChild ? `今は${goalLabel}へ行くところ${v.d}。` : `今は${goalLabel}へ向かっているところ${v.d}。`)
+        : "";
+      reply = `${v.listen}${recent}${weatherBit}${nightNote}${p.time_of_day_label}の${p.place_desc}（${p.dialect_label}）で${p.action_state}ところ${v.d}。${errandTail}${tail}`;
       scentDelta = isWarm ? 0.08 : 0.04;
       valence = isWarm ? 0.22 : 0.08;
       innerDelusion = p.carrying_rumor && p.rumor_echo_hint
@@ -1290,8 +1439,9 @@ function synthesizeLocalResidentReply(req) {
     }
   }
 
+  const finalReply = isChild ? simplifyTextForChild(sanitizeJargon(reply)) : sanitizeJargon(reply);
   return {
-    reply: sanitizeJargon(reply),
+    reply: finalReply,
     inner_delusion: sanitizeJargon(innerDelusion),
     writeback: {
       valence: clampFloat(valence, -1, 1, 0),
@@ -1320,13 +1470,15 @@ async function generateResidentChatWithGemini(req, env) {
     "【厳守ルール（人格創発・事後作話・年齢/性別/社会関係/天候の自然な語り分け）】",
     "1. 専門理論用語・システム用語（川底、L0〜L3、SRP、WASM、シミュレーション、パラメータ、エージェント、NPC、AI、IQ、知能指数、ギフテッド、6シグマ、偏差値、異才の匠、暴君、救世主、カリスマ、支配度等）は絶対に使わない。",
     "2. 親切なAIアシスタント口調・迎合・優等生的なまとめ（「お手伝いします」「素晴らしいですね」等）を厳禁とする。",
-    "3. 性別（sex_label）・年齢（age_years）・年代区分（age_group_label）・口調指針（speech_style_hint）を必ず反映し、生身の人間らしい自然な口語で演じ分ける。",
-    "4. 天候（weather_label）・近くの森（near_forest）・食事や満腹感（food_and_meal）・健康や流行り病（health_and_epidemic）・不思議な石組みや技の伝承（craft_and_relics）・街の集まり方や囲い込みの空気（community_atmosphere）・自分の役割（role_label）・縁のある相手（bond_partner_id / bond_kind_label / bond_partner_age / bond_partner_alive）が話題や状況に関わる場合は自然に織り込む。",
+    "3. 性別（sex_label）・年齢（age_years）・年代区分（age_group_label）・口調指針（speech_style_hint）・年代の視界（age_group_horizon）を必ず反映し、生身の人間らしい自然な口語で演じ分ける。",
+    "4. 天候（weather_label）・近くの森（near_forest）・移動先（current_errand）・食事や満腹感（food_and_meal）・健康や流行り病（health_and_epidemic）・不思議な石組みや技の伝承（craft_and_relics）・街の集まり方や囲い込みの空気（community_atmosphere）・自分の役割（role_label）・縁のある相手（bond_partner_id / bond_kind_label / bond_partner_age / bond_partner_alive）が話題や状況に関わる場合は自然に織り込む。",
     "5. 体調が不調・疲労・発熱なら、相手の優しい言葉さえ少し疑ったりそっけなく曲解してよい。",
     "6. in_catastrophe が true のときは崩壊・逃走の切迫感を最優先し、相手の言葉で落ち着かない。",
-    "7. time_gap_years >= 2 なら経過した年月と自分の年齢・成長や老い・周囲の街並みの変化に必ず触れる。",
+    "7. time_gap_years >= 0.9 なら経過した年月と自分の年齢・成長や老い・周囲の街並みの変化に必ず触れる。",
     "8. just_inherited が true なら、先代から聞いた『風の声』の噂を受け継いだ子孫として反応する。",
-    "9. replyは55〜145文字の自然な日本語の台詞、inner_delusionは45文字以内の胸の内の勝手な思い込み、scent_deltaとfear_deltaは-0.18〜0.18の範囲で返す。"
+    "9. replyは55〜145文字の自然な日本語の台詞、inner_delusionは45文字以内の胸の内の勝手な思い込み、scent_deltaとfear_deltaは-0.18〜0.18の範囲で返す。",
+    "10. time_gap_years >= 0.08 または past_conversation_summary が存在する場合、「何度も同じことを言わないで」「さっきも聞いた」などと相手を責めず、今の体調・天候・年齢・街の変化に沿って新鮮に答える。",
+    "11. age_group が \"child\"（14歳以下）のときは、小学1〜3年程度のやさしい漢字とひらがなだけを使い（崩落・尖塔・備蓄・穀物・流行り病・精巧・往来・作柄・囲い込み・気配・遺構・継承・警戒・瓦礫・石畳・軒先などの難しい熟語は厳禁）、子どもらしい素朴な目線だけで語る。"
   ].join("\n");
 
   const craftDisposition = p.mind_tier >= 2
@@ -1348,12 +1500,16 @@ async function generateResidentChatWithGemini(req, env) {
   const userPayload = {
     current_world_and_body: {
       age_years: Math.floor(p.age_years),
+      age_label: p.age_label || v.groupLabel,
       sex: v.sex,
       sex_label: v.sexLabel,
       age_group: v.group,
       age_group_label: v.groupLabel,
+      age_group_horizon: v.horizonHint,
+      kanji_constraint: v.kanjiRule,
       speech_style_hint: v.styleHint,
       role_label: p.role_label,
+      current_errand: p.goal_label || null,
       weather_label: p.weather_label,
       near_forest_tiles: p.near_forest,
       food_and_meal: {
@@ -1426,6 +1582,7 @@ async function generateResidentChatWithGemini(req, env) {
       city_rumor_carriers: p.city_rumor_carriers,
       rumor_echo_hint: p.rumor_echo_hint
     },
+    past_conversation_summary: req.past_conversation_summary || null,
     recent_dialogue: req.chat_history,
     incoming_voice_from_wind: req.user_message
   };
@@ -1501,12 +1658,12 @@ export default {
       return Response.json({
         status: "ok",
         service: "strata-city",
-        version: "2.8.0",
+        version: "2.9.0",
         default_model: resolveGeminiModel(env, null),
         asset_ref: env.ASSET_GIT_REF || "main",
         llm_configured: Boolean(env.GEMINI_API_KEY),
         cloud_worlds: Boolean(env.WORLDS_KV),
-        features: ["shadow_map", "somatic_homeostasis", "cloud_gallery_moderation", "arch_bridges_and_floods", "organic_food_granaries", "epidemic_immunity", "visionary_ooparts", "smooth_terrain_oldtown", "emergent_roles_roster", "overheard_whispers", "crisis_followership_enclosure"]
+        features: ["shadow_map", "somatic_homeostasis", "cloud_gallery_moderation", "arch_bridges_and_floods", "organic_food_granaries", "epidemic_immunity", "visionary_ooparts", "smooth_terrain_oldtown", "emergent_roles_roster", "overheard_whispers", "crisis_followership_enclosure", "purposeful_travel_living_cycles_memorials"]
       });
     }
 

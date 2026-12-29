@@ -1,4 +1,4 @@
-import { T, F, EV, CAUSE_LABELS } from "./protocol.js?v=280";
+import { T, F, EV, CAUSE_LABELS } from "./protocol.js?v=290";
 import {
   escHtml,
   formatDayClock,
@@ -10,6 +10,9 @@ import {
   describeRumorTone,
   getFocusSex,
   describeAgeCohort,
+  describeGoalKind,
+  describeMemorialPlace,
+  describeHeirRelation,
   describePlace,
   describeSomatic,
   describeHealth,
@@ -17,8 +20,20 @@ import {
   describeMealKind,
   describeSatiety,
   decodeRecentSensations
-} from "./describe.js?v=280";
-import { generateOfflineResidentReply } from "./voice.js?v=280";
+} from "./describe.js?v=290";
+import { generateOfflineResidentReply } from "./voice.js?v=290";
+
+const ALLOWED_MODELS = new Set(['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']);
+
+function normalizeClientModel(m) {
+  if (m === 'gemini-helium') return 'gemini-4-hydrogen';
+  if (ALLOWED_MODELS.has(m)) return m;
+  return 'gemini-4-hydrogen';
+}
+
+function calcSimDays(year, day, daySec) {
+  return (Math.floor(year || 1) * 365) + (Math.max(1, Math.floor(day || 1)) - 1) + (Number(daySec || 0) / 86400);
+}
 
 function isHostedWorkerEnv() {
   const b64 = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '__STRATA') : '__STRATA';
@@ -33,6 +48,8 @@ export class ResidentDialogueUZU {
     this.inFlight = false;
     this.currentCitizenId = 0;
     this.currentHops = 0;
+    this.lastSeenMemorialSeq = 0;
+    this.historyCutoffSimDays = 0;
     this.lastSpokenYear = 0;
     this.lastSpokenDay = 0;
     this.lastSpokenSec = 0;
@@ -41,17 +58,22 @@ export class ResidentDialogueUZU {
     this.lastVortexEvapSeen = false;
     this.lastSource = 'uzu-local-L3';
     this.apiKey = '';
-    this.model = 'gemini-helium';
+    this.model = 'gemini-4-hydrogen';
     try {
       this.apiKey = localStorage.getItem('strata_gemini_key') || '';
       const savedModel = localStorage.getItem('strata_gemini_model');
-      if (savedModel === 'gemini-helium' || savedModel === 'gemini-3.5-flash-lite') this.model = savedModel;
+      if (savedModel) {
+        this.model = normalizeClientModel(savedModel);
+        if (savedModel === 'gemini-helium') {
+          localStorage.setItem('strata_gemini_model', this.model);
+        }
+      }
     } catch (_) {}
   }
 
   setApiKey(k, model) {
     this.apiKey = (k || '').trim();
-    if (model === 'gemini-helium' || model === 'gemini-3.5-flash-lite') this.model = model;
+    if (model) this.model = normalizeClientModel(model);
     try {
       if (this.apiKey) localStorage.setItem('strata_gemini_key', this.apiKey);
       else localStorage.removeItem('strata_gemini_key');
@@ -69,10 +91,12 @@ export class ResidentDialogueUZU {
 
   exportState() {
     return {
-      messages: this.messages.slice(-36),
+      messages: this.messages.slice(-40),
       prevDelusion: this.prevDelusion,
       currentCitizenId: this.currentCitizenId,
       currentHops: this.currentHops,
+      lastSeenMemorialSeq: this.lastSeenMemorialSeq,
+      historyCutoffSimDays: this.historyCutoffSimDays,
       lastSpokenYear: this.lastSpokenYear,
       lastSpokenDay: this.lastSpokenDay,
       lastSpokenSec: this.lastSpokenSec,
@@ -83,10 +107,12 @@ export class ResidentDialogueUZU {
 
   importState(s) {
     if (!s || typeof s !== 'object') return;
-    this.messages = Array.isArray(s.messages) ? s.messages.slice(-36) : [];
+    this.messages = Array.isArray(s.messages) ? s.messages.slice(-40) : [];
     this.prevDelusion = String(s.prevDelusion || '');
     this.currentCitizenId = Number(s.currentCitizenId || 0);
     this.currentHops = Number(s.currentHops || 0);
+    this.lastSeenMemorialSeq = Number(s.lastSeenMemorialSeq || 0);
+    this.historyCutoffSimDays = Number(s.historyCutoffSimDays || 0);
     this.lastSpokenYear = Number(s.lastSpokenYear || 0);
     this.lastSpokenDay = Number(s.lastSpokenDay || 0);
     this.lastSpokenSec = Number(s.lastSpokenSec || 0);
@@ -99,6 +125,8 @@ export class ResidentDialogueUZU {
   bindNewResident(f, t) {
     this.currentCitizenId = Math.floor(f[F.ID]);
     this.currentHops = Math.floor(f[F.GEN_HOPS]);
+    this.lastSeenMemorialSeq = 0;
+    this.historyCutoffSimDays = calcSimDays(t[T.YEAR], f[F.DAY_OF_YEAR] || 1, f[F.DAY_SECONDS] || 0);
     this.prevDelusion = '';
     this.messages = [];
     this.hasSpoken = false;
@@ -116,6 +144,8 @@ export class ResidentDialogueUZU {
 
   onClear() {
     this.currentCitizenId = 0;
+    this.lastSeenMemorialSeq = 0;
+    this.historyCutoffSimDays = 0;
     this.messages = [];
     this.prevDelusion = '';
     this.hasSpoken = false;
@@ -124,15 +154,42 @@ export class ResidentDialogueUZU {
 
   pushSystem(text) {
     this.messages.push({ role: 'sys', text });
-    if (this.messages.length > 40) this.messages.shift();
+    if (this.messages.length > 48) this.messages.shift();
     this.render();
   }
 
-  syncWithCore(f, t) {
+  pushMemorial(m) {
+    const causeWord = CAUSE_LABELS[m.cause] || '老衰';
+    const placeWord = describeMemorialPlace(m.place);
+    const heirWord = describeHeirRelation(m.heirRel);
+    const sexLabel = m.sex === 1 ? '男性' : '女性';
+    const roleLabel = describeRole(m.role);
+    const title = `第${m.gen}世代 · #${m.id}（${sexLabel}・${roleLabel}）`;
+    const span = `Y${m.birthYear || Math.max(1, m.deathYear - Math.floor(m.age))}–Y${m.deathYear}（享年${Math.floor(m.age)}歳・${causeWord}）`;
+    const detail = `最期の地: ${placeWord} · 石積み ${m.builds}回${m.collapses > 0 ? ` · 崩落経験 ${m.collapses}回` : ''}${m.heirId ? ` → ${heirWord} #${m.heirId} へ継承` : ''}`;
+    this.messages.push({ role: 'memorial', title, span, detail });
+    if (this.messages.length > 48) this.messages.shift();
+    this.render();
+  }
+
+  syncWithCore(f, t, memorials = []) {
     if (f[F.ACTIVE] < 0.5) return;
     const id = Math.floor(f[F.ID]);
     const hops = Math.floor(f[F.GEN_HOPS]);
     const evMask = Math.floor(f[F.RECENT_EVENTS] || 0);
+    const unseen = Array.isArray(memorials)
+      ? memorials.filter(m => m && m.seq > this.lastSeenMemorialSeq).sort((a, b) => a.seq - b.seq)
+      : [];
+
+    if (unseen.length > 0) {
+      const oldDel = this.prevDelusion;
+      for (const m of unseen) {
+        this.lastSeenMemorialSeq = Math.max(this.lastSeenMemorialSeq, m.seq);
+        if (this.archive) this.archive.recordMemorial(m, oldDel);
+        this.pushMemorial(m);
+      }
+      this.prevDelusion = `先代が語り残した「風の声」の噂が気にかかっている`;
+    }
 
     if (this.currentCitizenId !== 0 && id !== this.currentCitizenId && hops > this.currentHops) {
       const causeWord = CAUSE_LABELS[Math.floor(f[F.ANCESTOR_CAUSE])] || '寿命';
@@ -140,10 +197,17 @@ export class ResidentDialogueUZU {
       this.currentCitizenId = id;
       this.currentHops = hops;
       this.pendingInheritanceNotice = true;
+      this.historyCutoffSimDays = calcSimDays(t[T.YEAR], f[F.DAY_OF_YEAR] || 1, f[F.DAY_SECONDS] || 0);
       const oldDel = this.prevDelusion;
-      this.prevDelusion = `先代（${Math.floor(f[F.ANCESTOR_AGE])}歳没）が語り残した「風の声」の噂が気にかかっている`;
+      if (unseen.length === 0) {
+        this.prevDelusion = `先代（${Math.floor(f[F.ANCESTOR_AGE])}歳没）が語り残した「風の声」の噂が気にかかっている`;
+      }
       if (this.archive) this.archive.recordLineageHop(f, t, oldDel);
-      this.pushSystem(`先代（${Math.floor(f[F.ANCESTOR_AGE])}歳・${causeWord}で他界、石積み${Math.floor(f[F.ANCESTOR_BUILDS])}基）から直系の子孫 #${id}（${describeAgeCohort(f[F.AGE_YEARS], sex)}・${Math.floor(f[F.AGE_YEARS])}歳・第${Math.floor(f[F.GEN])}世代）へ継承されました`);
+      if (unseen.length === 0) {
+        this.pushSystem(`先代（${Math.floor(f[F.ANCESTOR_AGE])}歳・${causeWord}で他界、石積み${Math.floor(f[F.ANCESTOR_BUILDS])}基）から子孫 #${id}（${describeAgeCohort(f[F.AGE_YEARS], sex)}・${Math.floor(f[F.AGE_YEARS])}歳・第${Math.floor(f[F.GEN])}世代）へ継承されました`);
+      } else {
+        this.pushSystem(`現在の観測対象: #${id}（${describeAgeCohort(f[F.AGE_YEARS], sex)}・${Math.floor(f[F.AGE_YEARS])}歳・第${Math.floor(f[F.GEN])}世代）`);
+      }
     } else if (this.archive) {
       this.archive.updateCurrentNode(f, this.prevDelusion);
     }
@@ -172,7 +236,7 @@ export class ResidentDialogueUZU {
       const prevTotal = this.lastSpokenYear + (this.lastSpokenDay - 1) / 365 + this.lastSpokenSec / (365 * 86400);
       const curTotal = year + (day - 1) / 365 + daySec / (365 * 86400);
       timeGapYears = Math.max(0, curTotal - prevTotal);
-      if (timeGapYears >= 1.5) timeGapLabel = `${Math.round(timeGapYears)}年ぶり`;
+      if (timeGapYears >= 0.9) timeGapLabel = `${Math.max(1, Math.round(timeGapYears))}年ぶり`;
       else if (timeGapYears * 365 >= 1.5) timeGapLabel = `${Math.round(timeGapYears * 365)}日ぶり`;
       else if (timeGapYears * 365 * 24 >= 1.0) timeGapLabel = `${Math.round(timeGapYears * 365 * 24)}時間ぶり`;
       else timeGapLabel = '数秒前';
@@ -188,11 +252,15 @@ export class ResidentDialogueUZU {
     const sex = getFocusSex(f);
     const ageNum = Number(f[F.AGE_YEARS].toFixed(1));
     const ageGroup = ageNum < 15 ? 'child' : ageNum < 30 ? 'youth' : ageNum < 55 ? 'adult' : 'elder';
+    const ageLabel = describeAgeCohort(ageNum, sex);
     const partnerAge = f.length > F.PARTNER_AGE ? Math.floor(f[F.PARTNER_AGE]) : -1;
     const partnerSexRaw = f.length > F.PARTNER_SEX ? Math.floor(f[F.PARTNER_SEX]) : -1;
     const satietyVal = f.length > F.SATIETY ? f[F.SATIETY] : 0.65;
     const stressCause = f.length > F.STRESS_CAUSE ? Math.floor(f[F.STRESS_CAUSE]) : 0;
     const healthState = f.length > F.HEALTH_STATE ? Math.floor(f[F.HEALTH_STATE]) : 0;
+    const goalKind = f.length > F.GOAL_KIND ? Math.floor(f[F.GOAL_KIND] || 0) : 0;
+    const goalDist = f.length > F.GOAL_DIST ? Math.floor(f[F.GOAL_DIST] || 0) : 0;
+    const goalLabel = describeGoalKind(goalKind, goalDist);
 
     return {
       citizen_id: Math.floor(f[F.ID]),
@@ -202,12 +270,16 @@ export class ResidentDialogueUZU {
       age_years: ageNum,
       sex,
       age_group: ageGroup,
+      age_label: ageLabel,
       year,
       day_of_year: day,
       time_of_day_label: describeTimeOfDay(daySec),
       season_label: seasonNames[season] || '転換期',
       weather_label: describeWeather(Math.floor(t[T.WEATHER_KIND] || 0)),
       place_desc: describePlace(f),
+      goal_kind: goalKind,
+      goal_dist: goalDist,
+      goal_label: goalLabel,
       nearby_people: Math.floor(f[F.NEAR_PEOPLE]),
       nearby_megas: Math.floor(f[F.NEAR_MEGA]),
       nearby_courtyards: Math.floor(f[F.NEAR_COURTYARD]),
@@ -230,6 +302,7 @@ export class ResidentDialogueUZU {
       recent_sensations: decodeRecentSensations(f[F.RECENT_EVENTS]),
       time_gap_years: Number(timeGapYears.toFixed(2)),
       time_gap_label: timeGapLabel,
+      past_conversation_summary: '',
       ancestor_legacy: ancestorLegacy,
       prev_delusion: this.prevDelusion,
       in_catastrophe: t[T.CAT_ACTIVE] > 0.5,
@@ -287,12 +360,30 @@ export class ResidentDialogueUZU {
     this.inFlight = true;
 
     const perception = this.buildPerception(f, t);
-    const history = this.messages
-      .filter(m => m.role === 'user' || m.role === 'resident')
-      .slice(-6)
-      .map(m => ({ role: m.role, text: m.text }));
+    const curSimDays = calcSimDays(perception.year, perception.day_of_year, f[F.DAY_SECONDS] || 0);
+    // Keep only last 30 sim-days of conversation in short-term chat_history so 1-year-later repeats aren't scolded
+    const dialogMsgs = this.messages.filter(m =>
+      (m.role === 'user' || m.role === 'resident') &&
+      Number(m.simDays ?? 0) >= this.historyCutoffSimDays
+    );
+    const recentMsgs = dialogMsgs.filter(m => Number(m.simDays ?? curSimDays) >= curSimDays - 30);
+    const olderMsgs = dialogMsgs.filter(m => Number(m.simDays ?? curSimDays) < curSimDays - 30);
+    if (olderMsgs.length > 0 && perception.time_gap_years >= 0.9) {
+      const lastUser = olderMsgs.slice().reverse().find(m => m.role === 'user');
+      perception.past_conversation_summary = lastUser
+        ? `以前（約${Math.max(1, Math.round(perception.time_gap_years))}年前）に「${String(lastUser.text).slice(0, 28)}」のような言葉を聞いた微かな記憶があるが、長い月日が流れたため繰り返しとは感じない`
+        : `以前にも一度だけこの声を聞いた記憶があるが、長い月日が流れている`;
+    }
+    const history = recentMsgs.slice(-6).map(m => ({ role: m.role, text: m.text }));
 
-    this.messages.push({ role: 'user', text, meta: `Y${String(perception.year).padStart(3,'0')} ${formatDayClock(f[F.DAY_SECONDS] || 0)}` });
+    this.messages.push({
+      role: 'user',
+      text,
+      year: perception.year,
+      day: perception.day_of_year,
+      simDays: curSimDays,
+      meta: `Y${String(perception.year).padStart(3,'0')} ${formatDayClock(f[F.DAY_SECONDS] || 0)}`
+    });
     this.render();
 
     const btn = document.getElementById('btnChatSend');
@@ -356,9 +447,12 @@ export class ResidentDialogueUZU {
       role: 'resident',
       text: resData.reply,
       delusion: resData.inner_delusion || '',
+      year: perception.year,
+      day: perception.day_of_year,
+      simDays: curSimDays,
       meta: `#${perception.citizen_id} (${Math.floor(perception.age_years)}歳・${describeAgeCohort(perception.age_years, perception.sex)}) · ${this.lastSource}`
     });
-    if (this.messages.length > 44) this.messages.shift();
+    if (this.messages.length > 48) this.messages.shift();
     this.updateEngineLabel();
     this.render();
 
@@ -371,6 +465,12 @@ export class ResidentDialogueUZU {
     const el = document.getElementById('chatLog');
     if (!el) return;
     el.innerHTML = this.messages.map(m => {
+      if (m.role === 'memorial') {
+        return `<div class="chat-memorial">
+          <div class="chat-memorial-title"><span>🕯 ${escHtml(m.title || '')}</span><span style="font-family:monospace;font-size:9px;color:#f0c26e;">${escHtml(m.span || '')}</span></div>
+          <div class="chat-memorial-sub">${escHtml(m.detail || '')}</div>
+        </div>`;
+      }
       if (m.role === 'sys') return `<div class="chat-sys">${escHtml(m.text)}</div>`;
       if (m.role === 'user') {
         return `<div class="chat-msg user"><div class="chat-msg-meta"><span>風の声（あなた）</span><span>${escHtml(m.meta || '')}</span></div><div>${escHtml(m.text)}</div></div>`;

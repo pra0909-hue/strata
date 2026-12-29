@@ -1,4 +1,4 @@
-import { T, F, ROLE_COUNT, ROSTER_STRIDE, OVERHEARD_LEN, R, OH } from "./protocol.js?v=280";
+import { T, F, M, ROLE_COUNT, ROSTER_STRIDE, OVERHEARD_LEN, MEMORIAL_STRIDE, R, OH } from "./protocol.js?v=290";
 import {
   escHtml,
   formatDayClock,
@@ -9,17 +9,18 @@ import {
   describeDialect,
   getFocusSex,
   describeAgeCohort,
+  describeGoalKind,
   describePlace,
   describeMoodTag,
   describeMealKind
-} from "./describe.js?v=280";
-import { ROLE_META, OverhearScheduler } from "./voice.js?v=280";
-import { StrataVault, base64ToBytes } from "./vault.js?v=280";
-import { StrataArchiveTracker } from "./archive.js?v=280";
-import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=280";
-import { ResidentDialogueUZU } from "./dialogue.js?v=280";
-import { StrataSoundscape } from "./audio.js?v=280";
-import { StrataRenderer } from "./renderer.js?v=280";
+} from "./describe.js?v=290";
+import { ROLE_META, OverhearScheduler } from "./voice.js?v=290";
+import { StrataVault, base64ToBytes } from "./vault.js?v=290";
+import { StrataArchiveTracker } from "./archive.js?v=290";
+import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=290";
+import { ResidentDialogueUZU } from "./dialogue.js?v=290";
+import { StrataSoundscape } from "./audio.js?v=290";
+import { StrataRenderer } from "./renderer.js?v=290";
 
 async function loadStrataWasm() {
   const inline = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '') : '';
@@ -27,7 +28,7 @@ async function loadStrataWasm() {
   if (inline && !inline.startsWith('__STRATA')) {
     bytes = base64ToBytes(inline);
   } else {
-    const resp = await fetch('./strata_core.wasm?v=280');
+    const resp = await fetch('./strata_core.wasm?v=290');
     if (!resp.ok) throw new Error(`strata_core.wasm HTTP ${resp.status}`);
     bytes = new Uint8Array(await resp.arrayBuffer());
   }
@@ -121,6 +122,36 @@ async function boot() {
     if (!wasm.world_overheard_ptr) return null;
     const len = wasm.world_overheard_len ? wasm.world_overheard_len() : OVERHEARD_LEN;
     return new Float64Array(wasm.memory.buffer, wasm.world_overheard_ptr(worldPtr), len);
+  }
+  function getFocusMemorials() {
+    if (!wasm.world_focus_memorials_ptr || !wasm.world_focus_memorials_count) return [];
+    const cnt = wasm.world_focus_memorials_count(worldPtr);
+    if (!cnt) return [];
+    const stride = wasm.world_focus_memorial_stride ? wasm.world_focus_memorial_stride() : MEMORIAL_STRIDE;
+    const view = new Float64Array(wasm.memory.buffer, wasm.world_focus_memorials_ptr(worldPtr), cnt * stride);
+    const out = [];
+    for (let i = 0; i < cnt; i++) {
+      const o = i * stride;
+      const seq = Math.floor(view[o + M.SEQ] || 0);
+      if (seq <= 0) continue;
+      out.push({
+        seq,
+        id: Math.floor(view[o + M.ID] || 0),
+        sex: Math.floor(view[o + M.SEX] || 0),
+        role: Math.floor(view[o + M.ROLE] || 0),
+        gen: Math.floor(view[o + M.GEN] || 1),
+        birthYear: Math.floor(view[o + M.BIRTH_YEAR] || 1),
+        deathYear: Math.floor(view[o + M.DEATH_YEAR] || 1),
+        age: Number(view[o + M.AGE] || 0),
+        cause: Math.floor(view[o + M.CAUSE] || 1),
+        builds: Math.floor(view[o + M.BUILDS] || 0),
+        collapses: Math.floor(view[o + M.COLLAPSES] || 0),
+        place: Math.floor(view[o + M.PLACE] || 0),
+        heirId: Math.floor(view[o + M.HEIR_ID] || 0),
+        heirRel: Math.floor(view[o + M.HEIR_REL] || 0)
+      });
+    }
+    return out;
   }
 
   function buildMetaSnapshot() {
@@ -876,12 +907,12 @@ async function boot() {
   residentChat.updateEngineLabel();
   document.getElementById('btnToggleKey').addEventListener('click', () => keyBox.classList.toggle('open'));
   document.getElementById('btnSaveKey').addEventListener('click', () => {
-    residentChat.setApiKey(keyInput.value, modelSelect ? modelSelect.value : 'gemini-helium');
+    residentChat.setApiKey(keyInput.value, modelSelect ? modelSelect.value : 'gemini-4-hydrogen');
     keyBox.classList.remove('open');
   });
   document.getElementById('btnClearKey').addEventListener('click', () => {
     keyInput.value = '';
-    residentChat.setApiKey('', modelSelect ? modelSelect.value : 'gemini-helium');
+    residentChat.setApiKey('', modelSelect ? modelSelect.value : 'gemini-4-hydrogen');
     keyBox.classList.remove('open');
   });
 
@@ -1034,19 +1065,37 @@ async function boot() {
     overhear.reset(performance.now());
     lastTickerKey = '';
     updateOverhearTicker(null, false);
+    const tBefore = getTelemetry();
+    const y0 = Math.floor(tBefore[T.YEAR]);
+    const s0 = Math.floor(tBefore[T.STRUCTS]);
+    const m0 = Math.floor(tBefore[T.MEGASTRUCTURES] || 0);
+    const b0 = Math.floor(tBefore[T.CLOSED_BRIDGES] || 0);
+    const f0 = Math.floor(tBefore[T.FOREST_TILES] || 0);
+    const prevMems = getFocusMemorials();
+    const memBefore = prevMems.length ? prevMems[prevMems.length - 1].seq : 0;
     const prevId = focusActive ? Math.floor(getFocus()[F.ID]) : 0;
     await runChunkedTicks(10 * 4 * 60, null);
     uploadBuffers();
     const f = getFocus();
     const t = getTelemetry();
+    const mems = getFocusMemorials();
     archive.sampleYear(t);
     archive.syncRumorMetrics(t, f);
     if (focusActive && f[F.ACTIVE] > 0.5) {
-      residentChat.syncWithCore(f, t);
+      residentChat.syncWithCore(f, t, mems);
       if (Math.floor(f[F.ID]) === prevId) {
         residentChat.pushSystem(`10年が経過しました（YEAR ${String(Math.floor(t[T.YEAR])).padStart(3,'0')} · 住民 #${prevId} は ${Math.floor(f[F.AGE_YEARS])}歳に成長）`);
       }
     }
+    const fmtDelta = (v) => (v > 0 ? `+${v}` : v < 0 ? `${v}` : '±0');
+    const y1 = Math.floor(t[T.YEAR]);
+    const dS = Math.floor(t[T.STRUCTS]) - s0;
+    const dM = Math.floor(t[T.MEGASTRUCTURES] || 0) - m0;
+    const dB = Math.floor(t[T.CLOSED_BRIDGES] || 0) - b0;
+    const dF = Math.floor(t[T.FOREST_TILES] || 0) - f0;
+    const newMemCount = mems.filter(m => m.seq > memBefore).length;
+    const memNote = newMemCount > 0 ? ` · 家系の別れ${newMemCount}人` : '';
+    showToast(`10年経過 (Y${String(y0).padStart(3,'0')}→Y${String(y1).padStart(3,'0')}): 構造${fmtDelta(dS)} / 尖塔${fmtDelta(dM)} / 橋${fmtDelta(dB)} / 森${fmtDelta(dF)}${memNote}`, 5600);
     overhear.reset(performance.now());
     lastTickerKey = '';
     updateUI();
@@ -1177,7 +1226,7 @@ async function boot() {
     document.querySelectorAll('.tool-btn').forEach(b => { if (Number(b.dataset.tool) > 0) b.disabled = locked || t[T.PEBBLE_BUDGET] < 1; });
 
     if (focusActive && f[F.ACTIVE] > 0.5) {
-      residentChat.syncWithCore(f, t);
+      residentChat.syncWithCore(f, t, getFocusMemorials());
       const stIdx = Math.floor(f[F.STATE]);
       const fSex = getFocusSex(f);
       document.getElementById('focusTitle').textContent = `住民 #${Math.floor(f[F.ID])} · ${describeAgeCohort(f[F.AGE_YEARS], fSex)} · ${Math.floor(f[F.AGE_YEARS])}歳 · 第${Math.floor(f[F.GEN])}世代`;
@@ -1190,8 +1239,11 @@ async function boot() {
         moodEl.textContent = mood.label;
         moodEl.className = `mood-pill ${mood.cls}`;
       }
+      const goalHint = (f.length > F.GOAL_DIST && f[F.GOAL_KIND] > 0.5 && f[F.GOAL_DIST] > 2.5)
+        ? ` · 向かう先: ${describeGoalKind(f[F.GOAL_KIND])} (${Math.round(f[F.GOAL_DIST])}歩)`
+        : '';
       document.getElementById('focusEnvText').textContent =
-        `現在地: ${describePlace(f)}（周囲: 尖塔${Math.floor(f[F.NEAR_MEGA])} · 中庭${Math.floor(f[F.NEAR_COURTYARD])} · 橋${Math.floor(f[F.NEAR_BRIDGE])} · 木立${Math.floor(f[F.NEAR_FOREST] || 0)} · 近隣${Math.floor(f[F.NEAR_PEOPLE])}人）`;
+        `現在地: ${describePlace(f)}（周囲: 尖塔${Math.floor(f[F.NEAR_MEGA])} · 中庭${Math.floor(f[F.NEAR_COURTYARD])} · 橋${Math.floor(f[F.NEAR_BRIDGE])} · 木立${Math.floor(f[F.NEAR_FOREST] || 0)} · 近隣${Math.floor(f[F.NEAR_PEOPLE])}人）${goalHint}`;
       const hopTxt = f[F.GEN_HOPS] > 0.5 ? ` · 継承${Math.floor(f[F.GEN_HOPS])}代` : '';
       document.getElementById('focusLineageMeta').textContent = `家系 #${Math.floor(f[F.LINEAGE_ID])}${hopTxt} · 石積み ${Math.floor(f[F.BUILDS])}回`;
       const vTtl = f[F.VORTEX_TTL];
@@ -1260,7 +1312,7 @@ async function boot() {
       sHtml += `<div class="bar-row"><span class="bar-name">${srpNames[i]}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${srp[i]>=0?'#7cc4b5':'#e09160'};"></div></div><span class="bar-num">${srp[i]>=0?'+':''}${srp[i].toFixed(2)}</span></div>`;
     }
     document.getElementById('srpBars').innerHTML = sHtml;
-    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[T.GUARD_VERDICT])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[T.GUARD_BLOCKED])} · STRATA v2.8`;
+    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[T.GUARD_VERDICT])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[T.GUARD_BLOCKED])} · STRATA v2.9`;
     if (selectedTile) updateInspector();
     const rosterPanel = document.getElementById('panelRoster');
     if (rosterPanel && rosterPanel.classList.contains('active')) {

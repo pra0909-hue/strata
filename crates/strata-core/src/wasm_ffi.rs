@@ -345,3 +345,18 @@ pub unsafe extern "C" fn world_overheard_ptr(ptr: *const StrataWorld) -> *const 
 pub extern "C" fn world_overheard_len() -> u32 {
     crate::world::OVERHEARD_LEN as u32
 }
+
+#[no_mangle]
+pub unsafe extern "C" fn world_focus_memorials_ptr(ptr: *const StrataWorld) -> *const f64 {
+    ptr.as_ref().map(|w| w.focus_memorial_packed.as_ptr()).unwrap_or(core::ptr::null())
+}
+
+#[no_mangle]
+pub unsafe extern "C" fn world_focus_memorials_count(ptr: *const StrataWorld) -> u32 {
+    ptr.as_ref().map(|w| w.focus_memorial_len as u32).unwrap_or(0)
+}
+
+#[no_mangle]
+pub extern "C" fn world_focus_memorial_stride() -> u32 {
+    crate::world::MEMORIAL_STRIDE as u32
+}

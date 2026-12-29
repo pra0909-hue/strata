@@ -189,6 +189,30 @@ impl StrataWorld {
             }
         }
 
+        self.bridge_crossings = [(0u16, 0u16); MAX_BRIDGE_CROSSINGS];
+        let mut bc_len = 0usize;
+        for i in 0..cells {
+            if self.struct_alive[i] == 2 && self.bridge_closed[i] == 1 {
+                let bx = i % n;
+                let by = i / n;
+                let mut near = false;
+                for &(ex, ey) in &self.bridge_crossings[..bc_len] {
+                    if (ex as usize).abs_diff(bx) + (ey as usize).abs_diff(by) < 6 {
+                        near = true;
+                        break;
+                    }
+                }
+                if !near {
+                    self.bridge_crossings[bc_len] = (bx as u16, by as u16);
+                    bc_len += 1;
+                    if bc_len >= MAX_BRIDGE_CROSSINGS {
+                        break;
+                    }
+                }
+            }
+        }
+        self.bridge_crossing_count = bc_len;
+
         self.closed_bridges = closed_count;
         self.active_bridge_spans = active_spans;
     }

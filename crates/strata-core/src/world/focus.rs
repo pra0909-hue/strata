@@ -84,6 +84,10 @@ impl StrataWorld {
         self.focus_bias_fear = 0.0;
         self.focus_recent_events = 0;
         self.focus_counted_catastrophe_id = self.collapse_count;
+        self.focus_memorials = [FocusMemorial::default(); MAX_FOCUS_MEMORIALS];
+        self.focus_memorial_len = 0;
+        self.focus_memorial_seq = 0;
+        self.focus_memorial_packed.fill(0.0);
         let id = ag.id;
         self.sync_focus_packed();
         id
@@ -169,7 +173,7 @@ impl StrataWorld {
             let ci = ag.y * n + ag.x;
             let topo = self.struct_topo[ci];
             let alive = self.struct_alive[ci];
-            let mut score = (ag.structures_built as f64).min(20.0) * 0.30
+            let mut score = (ag.structures_built as f64).min(20.0) * 0.18
                 + (ag.dna.gen as f64) * 0.25
                 + if ag.age_years >= 9.0 && ag.age_years <= 74.0 { 1.4 } else { 0.4 }
                 + (self.trails[ci] as f64) * 0.45
@@ -185,13 +189,15 @@ impl StrataWorld {
             if topo == 1 { score += 1.6; }
             if topo == 2 { score += 1.1; }
             // Deterministic nonce-mixed tie-breaker so repeated clicks cycle across distinct neighborhoods & personas
-            let jitter = ((ag.id.wrapping_mul(2654435761)
-                ^ (self.tick as u32).wrapping_mul(1597334677)
-                ^ self.focused_agent_id.wrapping_mul(2246822519)
-                ^ nonce.wrapping_mul(0x9E37_79B9))
-                & 0xFFFF) as f64
-                / 65535.0;
-            score += jitter * 3.1;
+            let mut h = ag.id.wrapping_mul(2_654_435_761)
+                ^ (self.tick as u32).wrapping_mul(1_597_334_677)
+                ^ self.focused_agent_id.wrapping_mul(2_246_822_519)
+                ^ nonce.wrapping_mul(0x9E37_79B9);
+            h ^= h >> 16;
+            h = h.wrapping_mul(0x7FEB_352D);
+            h ^= h >> 15;
+            let jitter = ((h & 0xFFFF) as f64) / 65535.0;
+            score += jitter * 5.2;
             if score > best_score {
                 best_score = score;
                 best_i = i;
@@ -212,6 +218,10 @@ impl StrataWorld {
         self.focus_bias_scent = 0.0;
         self.focus_bias_fear = 0.0;
         self.focus_recent_events = 0;
+        self.focus_memorials = [FocusMemorial::default(); MAX_FOCUS_MEMORIALS];
+        self.focus_memorial_len = 0;
+        self.focus_memorial_seq = 0;
+        self.focus_memorial_packed.fill(0.0);
         self.focus_packed.fill(0.0);
         self.overheard_packed.fill(0.0);
     }
@@ -329,7 +339,7 @@ impl StrataWorld {
         let in_cat = self.catastrophe.is_some();
         let speed_ratio = if real_dt > 1e-6 { (sim_dt / real_dt).max(1.0) } else { 1.0 };
         let night_pace = if in_cat { 1.0 } else { 1.0 - 0.35 * night };
-        let visual_tiles_per_sec = (0.42 * night_pace * (1.0 + speed_ratio.ln() * 0.45)).min(2.6) as f32;
+        let visual_tiles_per_sec = (0.58 * night_pace * (1.0 + speed_ratio.ln() * 0.45)).min(2.8) as f32;
         let phase_inc = visual_tiles_per_sec * (real_dt as f32);
         let n = self.n;
         let dirs: [(isize, isize); 5] = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)];
@@ -419,7 +429,21 @@ impl StrataWorld {
                     .clamp(-1.0, 1.0);
             }
 
-            // Pick next adjacent tile using lightweight pymdp gradient + nocturnal hearth shelter pull
+            // v2.9.0 Purposeful errand destination & bridge anti-trapping
+            self.refresh_agent_goal(a_idx, night, in_cat);
+            let (goal_kind, goal_x, goal_y, last_dir) = {
+                let ag = &self.agents[a_idx];
+                (ag.goal_kind, ag.goal_x as usize, ag.goal_y as usize, ag.last_dir)
+            };
+            let waypoint = if goal_kind != 0 && !in_cat {
+                Some(self.nav_waypoint_for(ax, ay, goal_x, goal_y))
+            } else {
+                None
+            };
+            let on_bridge_now = self.struct_alive[cur_idx] == 2;
+            let rev_dir = opposite_dir(last_dir);
+
+            // Pick next adjacent tile using lightweight pymdp gradient + goal steering + nocturnal hearth shelter pull
             let g_scar = self.agents[a_idx].dna.g_scar;
             let gut_tone = self.agents[a_idx].gut_tone;
             let niche = self.agents[a_idx].dna.niche;
@@ -433,7 +457,9 @@ impl StrataWorld {
                 if nx_i < 0 || ny_i < 0 || nx_i >= n as isize || ny_i >= n as isize {
                     continue;
                 }
-                let ni = (ny_i as usize) * n + (nx_i as usize);
+                let nx = nx_i as usize;
+                let ny = ny_i as usize;
+                let ni = ny * n + nx;
                 let alive = self.struct_alive[ni];
                 if self.water[ni] > 0.68 && alive == 0 {
                     logits[d] = -7.0;
@@ -459,11 +485,63 @@ impl StrataWorld {
                 } else {
                     0.0
                 };
+                let mut bridge_flow = 0.0_f64;
+                if on_bridge_now {
+                    if d == 0 {
+                        bridge_flow = -0.75;
+                    } else if last_dir != 0 && d as u8 == last_dir {
+                        bridge_flow = 1.15;
+                    } else if alive != 2 && self.water[ni] <= 0.68 && (last_dir == 0 || d as u8 != rev_dir) {
+                        bridge_flow = 0.95;
+                    } else if last_dir != 0 && d as u8 == rev_dir {
+                        bridge_flow = -0.90;
+                    }
+                }
+                let inertia = if !on_bridge_now && last_dir != 0 {
+                    if d as u8 == last_dir {
+                        0.26
+                    } else if d as u8 == rev_dir {
+                        -0.55
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
+                };
+                let goal_steer = if let Some((wx, wy)) = waypoint {
+                    if d == 0 {
+                        -0.65
+                    } else {
+                        let d_cur = ax.abs_diff(wx) + ay.abs_diff(wy);
+                        let d_new = nx.abs_diff(wx) + ny.abs_diff(wy);
+                        if d_new < d_cur {
+                            1.50
+                        } else if d_new > d_cur {
+                            -0.45
+                        } else {
+                            0.0
+                        }
+                    }
+                } else {
+                    0.0
+                };
+                let place_bonus = if alive == 2 {
+                    if on_bridge_now { 0.0 } else { 0.35 }
+                } else if topo == 1 {
+                    0.35
+                } else if topo == 2 {
+                    0.38
+                } else {
+                    0.0
+                };
                 let mut val = niche[0] * (self.fertility[ni] as f64) * 1.6
                     + niche[1] * (self.strata_matter[ni].min(3.0) * 0.9 + (self.shared_scar[ni] as f64) * 1.1)
                     + niche[2] * (self.trails[ni] as f64) * 1.6
                     - 1.45 * g_scar * (self.shared_scar[ni] as f64)
-                    + if alive == 2 { 0.65 } else if topo == 1 { 0.55 } else if topo == 2 { 0.45 } else { 0.0 }
+                    + place_bonus
+                    + bridge_flow
+                    + inertia
+                    + goal_steer
                     + night_pull;
                 let mut scent = self.karma_scent[ni] as f64;
                 let mut fear = self.karma_fear[ni] as f64;
@@ -499,6 +577,9 @@ impl StrataWorld {
             let ni = ny * n + nx;
             self.agents[a_idx].target_x = nx;
             self.agents[a_idx].target_y = ny;
+            if chosen != 0 {
+                self.agents[a_idx].last_dir = chosen as u8;
+            }
             let alive_n = self.struct_alive[ni];
             let topo_n = self.struct_topo[ni];
             let staying_hearth = night > 0.45 && !in_cat && nx == ax && ny == ay && (alive_n == 1 || topo_n == 1);

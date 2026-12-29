@@ -4,13 +4,13 @@
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
 <link rel="icon" href="data:," />
-<title>STRATA v2.8 — 危機下追従・囲い込み創発 3D世界箱庭</title>
-<link rel="stylesheet" href="./css/strata.css?v=280" />
+<title>STRATA v2.9 — 目的ある旅・都市興亡・系譜碑・等身大の語り 3D世界箱庭</title>
+<link rel="stylesheet" href="./css/strata.css?v=290" />
 </head>
 <body>
 
 <div id="bootOverlay">
-  <div style="letter-spacing:0.16em;font-weight:700;font-size:15px;">STRATA v2.8 · GATHER × ENCLOSURE</div>
+  <div style="letter-spacing:0.16em;font-weight:700;font-size:15px;">STRATA v2.9 · JOURNEY × CYCLES × MEMORIAL</div>
   <div id="bootStatus" style="color:#8a95a6;font-size:11px;">Initializing 128×128 Living World Core...</div>
 </div>
 
@@ -20,8 +20,8 @@
 <div class="topbar">
   <div class="glass brand">
     <div class="brand-title">
-      STRATA v2.8
-      <span class="wasm-tag" id="engineBadge">10-PASS 3D · GATHER · ENCLOSURE</span>
+      STRATA v2.9
+      <span class="wasm-tag" id="engineBadge">10-PASS 3D · JOURNEY · MEMORIAL</span>
     </div>
     <div class="brand-meta">
       <span class="era-pill" id="clockLabel">YEAR 001 · D001 · 09:30:00</span>
@@ -121,7 +121,7 @@
 
 <aside id="drawer" class="glass">
   <div class="drawer-head">
-    <span>STRATA v2.8 · LIVING ARCHIVE</span>
+    <span>STRATA v2.9 · LIVING ARCHIVE</span>
     <span id="seedTag" style="font-family:monospace; color:var(--muted);">SEED 4201</span>
   </div>
   <div class="drawer-tabs">
@@ -173,10 +173,11 @@
       </div>
 
       <div class="key-box" id="keyBox">
-        <div class="hint">任意：Google AI Studio の API キーをブラウザ内のみに保存すると、最新モデル（既定: <strong>gemini-helium</strong>）で本格的な事後作話会話に切り替わります。</div>
+        <div class="hint">任意：Google AI Studio の API キーをブラウザ内のみに保存すると、最新モデル（既定: <strong>gemini-4-hydrogen</strong>・無料枠対応）で本格的な事後作話会話に切り替わります。</div>
         <select id="geminiModelSelect" class="chat-input" style="padding:4px 6px;font-size:10.5px;">
-          <option value="gemini-helium">gemini-helium（最新・推奨 / 無料枠対応）</option>
-          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite（最速・最安 / 無料枠対応）</option>
+          <option value="gemini-4-hydrogen">gemini-4-hydrogen（推奨・最新 / 無料枠対応）</option>
+          <option value="gemini-3.8-flash">gemini-3.8-flash（高速・バランス / 無料枠対応）</option>
+          <option value="gemini-3.5-flash-lite">gemini-3.5-flash-lite（最軽量・最安 / 無料枠対応）</option>
         </select>
         <div style="display:flex;gap:4px;">
           <input id="geminiKeyInput" class="chat-input" type="password" placeholder="AIza... (任意・localStorage保存)" />
@@ -337,7 +338,7 @@
     </div>
 
     <div class="hint" id="guardStats">
-      Markspace Guard: NORMAL · 遮断介入: 0 · STRATA v2.8
+      Markspace Guard: NORMAL · 遮断介入: 0 · STRATA v2.9
     </div>
   </div>
 
@@ -417,6 +418,6 @@
 </aside>
 
 <script>window.__STRATA_WASM_BASE64__ = "__STRATA_WASM_BASE64__";</script>
-<script type="module" src="./js/main.js?v=280"></script>
+<script type="module" src="./js/main.js?v=290"></script>
 </body>
 </html>

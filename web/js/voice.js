@@ -1,4 +1,4 @@
-import { OH } from "./protocol.js?v=280";
+import { OH } from "./protocol.js?v=290";
 
 export const ROLE_META = Object.freeze([
   { id: 0, label: '路地歩み', color: '#94a3b8', work: '路地を巡って様子を見る', partnerPhrase: '歩幅を合わせる', sensory: '石畳の乾き具合', shortNote: '風の抜け道や人の流れを覚えてる' },
@@ -17,6 +17,84 @@ export const ROLE_META = Object.freeze([
 export function getRoleMeta(roleTag) {
   const idx = Math.floor(roleTag || 0);
   return ROLE_META[idx] || ROLE_META[0];
+}
+
+// Simplify adult compounds into elementary kanji + hiragana for child speakers (<= 14 years)
+const CHILD_WORD_MAP = [
+  ['東岸・赤土切妻屋根の地区', '川のひがしの赤いかわらのおうち'],
+  ['西岸・藍石板屋根の地区', '川のにしのあおい石のやね'],
+  ['両岸の様式が混ざる石畳地区', '川のまんなかあたり'],
+  ['川霧が立ち上るアーチ架橋の上', '川の上の石の橋'],
+  ['四方を壁に支えられた高層尖塔の足元', 'とっても高い石のとうの下'],
+  ['往来が速い直線回廊の石畳', 'まっすぐな大きいみち'],
+  ['焚き火が揺れる囲い中庭のそば', 'たきびのあるかべの中のにわ'],
+  ['壁に囲まれて風が止んだ湿った中庭', 'かべにかこまれたにわ'],
+  ['高い尖塔群に挟まれた古い石組の軒先', '高いとうにはさまれたおうちの前'],
+  ['人が積み上げた石組の軒下', '石のおうちののきした'],
+  ['川を跨ぐ橋のたもと', '橋のそば'],
+  ['囲い中庭へ抜ける狭い路地', 'にわにつづくほそいみち'],
+  ['冷たい湿気が漂う川岸の踏み分け道', 'つめたい川のそばのみち'],
+  ['焦げた匂いの残る古い窪地の縁', 'こげたにおいのするくぼち'],
+  ['過去の瓦礫が厚く埋まった高台の獣道', 'むかしの石がいっぱいのおかの道'],
+  ['踏み固められた自然街路の途中', 'みんなが歩く石のみち'],
+  ['石倉の備蓄穀物', 'おくらのおこめやむぎ'],
+  ['備蓄穀物', 'おこめやむぎ'],
+  ['備蓄', 'ためたごはん'],
+  ['穀物', 'おこめやむぎ'],
+  ['流行り病', 'あついねつ'],
+  ['精巧', 'とってもきれい'],
+  ['往来', '行きき'],
+  ['作柄', 'はたけのでき'],
+  ['身内びいき', 'なかよしだけ'],
+  ['共倒れ', 'みんながたいへん'],
+  ['気配', 'かんじ'],
+  ['澱んで', 'たまって'],
+  ['澱', 'もやもや'],
+  ['緊迫', 'ドキドキ'],
+  ['湿潤', 'じめじめ'],
+  ['遺構', 'ふるい石'],
+  ['補修', 'なおすこと'],
+  ['継承', 'ひきつぐこと'],
+  ['境界', 'さかいめ'],
+  ['警戒', 'こわがる'],
+  ['物騒', 'こわい'],
+  ['切妻', 'さんかくやね'],
+  ['藍石板', 'あおい石のやね'],
+  ['腹の底に疲れが', 'おなかが重くて'],
+  ['高熱と咳で息が荒く、立っているだけでもつらい', 'すごくあつくて、せきがでてつらい'],
+  ['悪寒がして体が重く、熱が出かけている気がする', 'さむくて、ねつがでそう'],
+  ['熱は引いたばかりだが病み上がりでまだ本調子ではない', 'ねつは下がったけど、まだちょっとだるい'],
+  ['腹が減って力が入らず、食べ物のことばかり気になる', 'おなかがぺこぺこで、ごはんのことばっかり考えちゃう'],
+  ['空腹と疲労で足元がふらつき、余裕がない', 'おなかがすいて、もうあるくのがたいへん'],
+  ['胸の奥がざわつき、周囲の物音に神経が尖っている', 'むねがドキドキして、いろんな音がこわい'],
+  ['やや体が重だるく、慎重に周囲を窺っている', 'ちょっと体がだるくて、まわりを見てる'],
+  ['心が晴れやかで、風や石の手触りを穏やかに味わっている', 'きぶんがよくて、風がとってもきもちいい'],
+  ['気持ちが落ち着いていて足取りが軽い', 'なんだかたのしくて、かるく歩ける'],
+  ['良くも悪くも平常で、淡々と過ごしている', 'ふつうで、元気にしてる'],
+  ['空腹で少し力が出ない', 'おなかがすいてちからが出ない'],
+  ['そろそろ腹が減ってきた', 'そろそろおなかがすいてきた'],
+  ['しっかり食べて腹が満たされている', 'いっぱい食べておなかいっぱい'],
+  ['腹具合はちょうどよい', 'おなかはちょうどいい'],
+  ['中庭の畑の収穫', 'にわのはたけのやさい'],
+  ['森の木の実と山菜', 'もりの木のみ'],
+  ['川辺の魚', '川のさかな'],
+  ['凍結の冬', 'さむい冬'],
+  ['濃霧の夏', 'きりの夏'],
+  ['乾風の秋', 'かぜの秋'],
+  ['増水期', '雨の多いきせつ']
+];
+
+export function simplifyTextForChild(str) {
+  let out = String(str || '');
+  for (const [hard, easy] of CHILD_WORD_MAP) {
+    if (out.includes(hard)) out = out.split(hard).join(easy);
+  }
+  return out;
+}
+
+function simplifyRoleForChild(roleTag, fallback) {
+  const labels = ['みちを歩く人', '石をつむ人', '川をわたる人', 'ふるい石の見回り', 'たきびの番', 'さかなつり', 'もりの見回り', 'おくらの番', '橋の見回り', 'かんびょう', 'お話する人'];
+  return labels[Math.floor(roleTag || 0)] || simplifyTextForChild(fallback || 'みちを歩く人');
 }
 
 // Separate sentence-final endings from concessive bridges (`kedo`) so broken joins
@@ -44,34 +122,40 @@ export function generateOfflineResidentReply(userMessage, p) {
   const v = buildVoiceProfile(age, p.sex);
   const g = v.group;
   const isMale = v.isMale;
+  const isChild = g === 'child';
   const roleMeta = getRoleMeta(p.role_tag);
-  const roleLabel = p.role_label || roleMeta.label;
-  const place = p.place_desc || '石畳の路地';
+  const roleLabel = isChild ? simplifyRoleForChild(p.role_tag, p.role_label) : (p.role_label || roleMeta.label);
+  const place = isChild ? simplifyTextForChild(p.place_desc || 'みんなが歩く石のみち') : (p.place_desc || '石畳の路地');
   const weather = p.weather_label || '快晴';
-  const season = p.season_label || '巡りの季節';
+  const season = isChild ? simplifyTextForChild(p.season_label || '今のきせつ') : (p.season_label || '巡りの季節');
   const tod = p.time_of_day_label || '真昼';
-  const dialect = p.dialect_label || '両岸の様式が混ざる石畳地区';
+  const dialect = isChild ? simplifyTextForChild(p.dialect_label || '川のまんなかあたり') : (p.dialect_label || '両岸の様式が混ざる石畳地区');
+  const goalTxt = p.goal_label ? (isChild ? simplifyTextForChild(p.goal_label) : p.goal_label) : '';
+  const somatic = isChild ? simplifyTextForChild(p.somatic_state || 'ふつうで元気にしてる') : (p.somatic_state || '平常で過ごしている');
+  const goalSentence = goalTxt ? (isChild ? `今は${goalTxt}と向かってるとこ${v.d}。` : `今は${goalTxt}向かっているところ${v.d}。`) : '';
 
   if (p.in_catastrophe) {
-    const cat = p.catastrophe_label || '大崩落';
-    const reply = g === 'child'
-      ? (isMale ? `……うわっ、今はむりだよ！ ${cat}がすぐそこまで来てる、石がガタガタ揺れてるんだ！` : `……やだ、今は話しかけないで！ ${cat}がすぐそこまで来てるの、こわいよ！`)
+    const cat = isChild ? simplifyTextForChild(p.catastrophe_label || '大きいゆれ') : (p.catastrophe_label || '大崩落');
+    const reply = isChild
+      ? (isMale ? `……うわっ、今はむりだよ！ ${cat}がすぐそこまで来てる、石がガタガタゆれてるんだ！` : `……やだ、今は話しかけないで！ ${cat}がすぐそこまで来てるの、こわいよ！`)
       : g === 'elder'
       ? (isMale ? `……今は口を利いておる場合じゃない！ ${cat}が迫っておるぞ！` : `……今はだめだよ、${cat}がすぐそこまで来てるのさ！`)
       : (isMale ? `……今は話しかけるな！ ${cat}が迫ってるんだ、足元の石が軋んでる！` : `……今は無理よ！ ${cat}が迫ってるの、風上へ逃げないと！`);
     return {
       reply,
-      inner_delusion: '崩落の轟音の中で奇妙な声が響いていた',
+      inner_delusion: isChild ? 'おうちがゆれて、すごくこわかった' : '崩落の轟音の中で奇妙な声が響いていた',
       writeback: { valence: -0.4, arousal: 0.95, scent_delta: 0, fear_delta: 0.14 },
       source: 'uzu-offline-L3'
     };
   }
 
   if (p.just_inherited && p.ancestor_legacy) {
-    const reply = g === 'child'
-      ? `……えっ、まえの人から聞いた「風の声」なの？ ${v.p}、まだ${age}歳で${roleLabel}の真似ごとをしてる${v.yo}。今は${place}にいる${v.nda}。`
+    const reply = isChild
+      ? `……えっ、まえの人から聞いた「かぜのこえ」なの？ ${v.p}、まだ${age}歳で${roleLabel}のまねをしてる${v.yo}。今は${place}にいる${v.nda}。`
       : g === 'elder'
       ? (isMale ? `……ほぉ、先代が言い残した「風の声」がわしの代にも届くとはのう。もう${age}歳、${roleLabel}として${place}におるわい。` : `……おやまあ、先代が言ってた「風の声」が本当に届くとはねぇ。あたしも${age}歳、${place}で暮らしてるよ。`)
+      : g === 'youth'
+      ? `……えっ、先代から聞いた「風の声」ってこれ${isMale ? 'か' : 'かしら'}？ ${v.p}はまだ${age}歳、${place}で新しい毎日を追いかけてる${v.yo}。`
       : `……その声、先代から聞いた「風の声」${isMale ? 'か' : 'かしら'}？ ${v.p}は今年${age}歳、${roleLabel}として${place}を歩いてる${v.yo}。`;
     return {
       reply,
@@ -81,16 +165,18 @@ export function generateOfflineResidentReply(userMessage, p) {
     };
   }
 
-  if (p.time_gap_years >= 2) {
-    const yrs = Math.round(p.time_gap_years);
-    const reply = g === 'child'
-      ? `……わっ、${yrs}年ぶり！？ ${v.p}もう${age}歳になって、${roleLabel}も板についた${v.nda}！ ${place}の屋根並みも変わった${v.neV}。`
+  if (p.time_gap_years >= 0.9) {
+    const yrs = Math.max(1, Math.round(p.time_gap_years));
+    const reply = isChild
+      ? `……わっ、${yrs}年ぶり！？ ${v.p}、前よりせがのびて${age}歳になった${v.nda}！ ${place}のやねもかわった${v.neV}。${goalSentence}`
+      : g === 'youth'
+      ? `……おお、${yrs}年ぶり${isMale ? 'か' : 'ね'}！ ${v.p}も${age}歳になって、今は${roleLabel}で動き回ってる${v.d}。${goalSentence}`
       : g === 'elder'
-      ? (isMale ? `……おお、${yrs}年ぶりかのう。わしもすっかり${age}歳じゃ。${place}の景色も昔とは別物じゃよ。` : `……おや、${yrs}年ぶりかねぇ。あたしも${age}歳になったよ。${place}の屋根もすっかり変わったねぇ。`)
-      : `……${yrs}年ぶり${isMale ? 'か' : 'ね'}？ ${v.p}ももう${age}歳、今は${roleLabel}をしてる${v.d}。${place}の風景も別物になった${v.yo}。`;
+      ? (isMale ? `……おお、${yrs}年ぶりかのう。わしもすっかり${age}歳じゃ。${place}の眺めも、何十年と見てきた中ではまた別物じゃよ。` : `……おや、${yrs}年ぶりかねぇ。あたしも${age}歳になったよ。${place}の屋根もずいぶん入れ替わったねぇ。`)
+      : `……${yrs}年ぶり${isMale ? 'か' : 'ね'}？ ${v.p}も${age}歳、今は${roleLabel}で暮らしを支えてる${v.d}。${place}の町並みも変わった${v.yo}。`;
     return {
       reply,
-      inner_delusion: '何年も経ってから同じ声が戻ってきた',
+      inner_delusion: `${yrs}年ぶりに同じ声が戻ってきた`,
       writeback: { valence: 0.15, arousal: 0.4, scent_delta: 0.07, fear_delta: 0.0 },
       source: 'uzu-offline-L3'
     };
@@ -111,10 +197,14 @@ export function generateOfflineResidentReply(userMessage, p) {
 
   const partnerTxt = p.bond_partner_id && p.bond_kind_label
     ? (p.bond_partner_alive
-      ? `${p.bond_kind_label}の#${p.bond_partner_id}${p.bond_partner_age >= 0 ? `（${p.bond_partner_age}歳・${p.bond_partner_sex_label}）` : ''}`
-      : `かつての${p.bond_kind_label}だった#${p.bond_partner_id}`)
+      ? `${isChild ? 'なかよし' : p.bond_kind_label}の#${p.bond_partner_id}${p.bond_partner_age >= 0 ? `（${p.bond_partner_age}歳・${p.bond_partner_sex_label}）` : ''}`
+      : `まえにいた#${p.bond_partner_id}`)
     : '';
-  const forestBit = p.near_forest >= 2 ? `すぐ脇に${p.near_forest}区画ほど雑木林が揺れてる${v.yo}。` : p.near_forest === 1 ? `近くに木立がある${v.neV}。` : '';
+  const forestBit = p.near_forest >= 2
+    ? (isChild ? `すぐよこに木がいっぱいの林がある${v.yo}。` : `すぐ脇に${p.near_forest}区画ほど雑木林が揺れてる${v.yo}。`)
+    : p.near_forest === 1
+    ? (isChild ? `ちかくに木がある${v.neV}。` : `近くに木立がある${v.neV}。`)
+    : '';
 
   if (askAtmosphere) {
     const hubTier = Math.floor(p.hub_tier || 0);
@@ -127,18 +217,20 @@ export function generateOfflineResidentReply(userMessage, p) {
     let delusion;
     let wb;
     if (hubTier >= 1 && hubStance > 0) {
-      reply = g === 'child'
-        ? `べつに独り占めじゃない${v.yo}。みんなお腹すいてて大変だから、いつもの顔ぶれで先に分けてるだけ${v.d}。`
+      reply = isChild
+        ? `べつにひとりじめじゃない${v.yo}。みんなおなかがすいてるから、いつものともだちで先にくばってるだけ${v.d}。`
         : g === 'elder'
         ? (isMale
-          ? `わしは何も囲っておらん。倉が尽きたら元も子もないから、気心の知れた者から順に守っておるだけじゃ。`
-          : `別にいじわるで断ってるわけじゃないよ。先が読めない年なんだから、身内から先に守るのは仕方ないねぇ。`)
+          ? `わしは何も囲っておらん。倉が尽きたら元も子もないから、幾度も飢えをしのいだ者から順に守っておるだけじゃ。`
+          : `別にいじわるで断ってるわけじゃないよ。先が読めない年なんだから、身内から先に守るのは昔から仕方ないねぇ。`)
+        : g === 'youth'
+        ? `べつに追い出したいわけじゃない${v.yo}。俺たちも生きるのに必死で、まずは同じ路地の仲間を先に見てるだけ${v.d}。`
         : `別に誰かを締め出したいわけじゃない${v.yo}。足りないときに誰でも入れたら、結局みんな共倒れになる。まずは同じ路地の者から守るだけ${v.d}。`;
       delusion = '倉を守っているだけなのに、よそから冷たい目で見られている気がする';
       wb = { valence: -0.06, arousal: 0.34, scent_delta: 0.01, fear_delta: 0.06 };
     } else if (hubTier >= 1 && hubStance <= 0) {
-      reply = g === 'child'
-        ? `えっ、みんな${v.p}のそばに来てるだけ${v.d}！ 引っ張ってるわけじゃないけど、一緒にいた方が安心するみたい${v.d}。`
+      reply = isChild
+        ? `えっ、みんな${v.p}のそばにあそびに来てるだけ${v.d}！ いっしょにいた方がなんだかほっとするみたい${v.d}。`
         : g === 'elder'
         ? (isMale
           ? `導いておるつもりなどないわい。ただ慌てず焚き火を囲んでおったら、自然と人が寄ってくるだけじゃ。`
@@ -147,18 +239,20 @@ export function generateOfflineResidentReply(userMessage, p) {
       delusion = '集まってきた人たちの期待に少し気が引き締まった';
       wb = { valence: 0.14, arousal: 0.28, scent_delta: 0.05, fear_delta: 0.0 };
     } else if (followId > 0 && followStance > 0) {
-      reply = g === 'child'
-        ? `今は#${followId}の近くにいると安心する${v.nda}。あっちの石倉、よそから来た人はちょっと入りにくそう${v.d}。`
+      reply = isChild
+        ? `今は#${followId}の近くにいると安心する${v.nda}。あっちのおくらは、よその人はちょっと入りにくそう${v.d}。`
         : g === 'elder'
         ? (isMale
           ? `最近は#${followId}の軒先に寄っておるわい。少しきつく線引きしておるが、慌ただしい年じゃから無理もないのう。`
           : `ここのところは#${followId}のそばで様子を見てるよ。少し閉じた空気だけど、ひとりよりはずっと心強いねぇ。`)
+        : g === 'youth'
+        ? `最近は#${followId}のまわりで動くことが多い${v.yo}。ちょっと入りづらい空気だけど、今はひとりより安心${v.d}。`
         : `最近は#${followId}の近くにいるようにしてる${v.yo}。少し身内びいきが過ぎる気もする。でも物騒な時季は頼れる所がある方が安心${v.d}。`;
       delusion = '今の寄り合いから外れたら食べ物を分け合えない気がした';
       wb = { valence: -0.02, arousal: 0.30, scent_delta: 0.02, fear_delta: 0.05 };
     } else if (followId > 0) {
-      reply = g === 'child'
-        ? `#${followId}のまわりは静かで、なんだかホッとする${v.nda}。困ったときはついそっちへ歩いちゃう${v.yo}。`
+      reply = isChild
+        ? `#${followId}のそばはしずかで、なんだかホッとする${v.nda}。ついそっちへ歩いちゃう${v.yo}。`
         : g === 'elder'
         ? (isMale
           ? `この頃は#${followId}のそばでひと息ついておる。余計なことを言わぬ者ほど、こういう時は落ち着くものじゃ。`
@@ -167,15 +261,21 @@ export function generateOfflineResidentReply(userMessage, p) {
       delusion = '穏やかな人のそばへ集まる気配を誰かが覗いている気がする';
       wb = { valence: 0.12, arousal: 0.24, scent_delta: 0.04, fear_delta: 0.0 };
     } else if (closedEras > 0 && openEras > 0) {
-      reply = `この街の空気は季節や作柄ですぐ変わる${v.yo}。穏やかな人のまわりに集まる時期もあれば、身内だけで石倉を固める時期もある${v.neV}。`;
+      reply = isChild
+        ? `みんなでなかよくあつまる日もあれば、ちょっとよそよそしい日もある${v.neV}。${place}ではふつうに遊んでる${v.yo}。`
+        : `この街の空気は季節や作柄ですぐ変わる${v.yo}。穏やかな人のまわりに集まる時期もあれば、身内だけで石倉を固める時期もある${v.neV}。`;
       delusion = '街の集まりの空気の揺らぎを気にかける声が混ざった';
       wb = { valence: 0.02, arousal: 0.26, scent_delta: 0.03, fear_delta: 0.02 };
     } else if (closedEras > 0) {
-      reply = `食べ物や体調が怪しくなると、同じ路地の者だけで固まってしまうことがある${v.neV}。今は${place}で自分のペースで歩いてる${v.yo}。`;
+      reply = isChild
+        ? `ごはんがすくないと、みんな同じおうちのひとだけでかたまっちゃうみたい。今は${place}にいる${v.yo}。`
+        : `食べ物や体調が怪しくなると、同じ路地の者だけで固まってしまうことがある${v.neV}。今は${place}で自分のペースで歩いてる${v.yo}。`;
       delusion = 'よそ者扱いされた時の空気を誰かが思い出させた';
       wb = { valence: -0.04, arousal: 0.28, scent_delta: 0.02, fear_delta: 0.04 };
     } else {
-      reply = `今はこれといって誰かの下に固まってるわけじゃない${v.neV}。${place}でもみんな自分の${roleLabel}の歩幅や焚き火の調子で動いてる${v.yo}。`;
+      reply = isChild
+        ? `みんなバラバラに歩いてるよ。${place}でもそれぞれすきなことしてる${v.neV}。`
+        : `今はこれといって誰かの下に固まってるわけじゃない${v.neV}。${place}でもみんな自分の${roleLabel}の歩幅や焚き火の調子で動いてる${v.yo}。`;
       delusion = '街の集まり具合を気にする不思議な声だった';
       wb = { valence: 0.06, arousal: 0.22, scent_delta: 0.03, fear_delta: 0.0 };
     }
@@ -192,10 +292,20 @@ export function generateOfflineResidentReply(userMessage, p) {
     const inf = Math.floor(p.infected_count || 0);
     const nearSick = Math.floor(p.near_sick || 0);
     const waves = Math.floor(p.epidemic_waves_total || 0);
+    if (isChild) {
+      const hBit = hs === 2 ? `いま、すごくあつくてせきがでて、あるくのもつらい${v.nda}。` : hs === 1 ? `なんだかさむくて、ねつがでそう${v.d}。` : hs === 3 ? `ねつは下がったけど、まだちょっとだるい${v.yo}。` : `ぼくも…ううん、${v.p}は元気${v.d}！`;
+      const cBit = inf >= 12 ? `まちでも${inf}にんくらいねつがでてるみたい。${nearSick > 0 ? `ちかくにもしんどそうな人がいるよ。` : 'あぶないから、あまりくっつかないようにしてるよ。'}` : waves > 0 ? `まえにもねつがはやったことがあるから、つめたくしないようにしてる${v.neV}。` : `いまはまわりもみんな元気そう${v.d}！`;
+      return {
+        reply: `${hBit}${cBit}`,
+        inner_delusion: hs > 0 ? 'ねつのときにかぜのこえが聞こえた' : 'げんきかどうかきかれたよ',
+        writeback: { valence: hs > 0 || inf >= 12 ? -0.14 : 0.04, arousal: inf >= 12 ? 0.40 : 0.25, scent_delta: 0.0, fear_delta: hs > 0 || inf >= 12 ? 0.09 : 0.02 },
+        source: 'uzu-offline-L3'
+      };
+    }
     const healthSent = hs === 2
       ? `今は高熱と咳がつらくて、動くのもやっと${v.d}。`
       : hs === 1
-      ? `少し悪寒がして体が重だるい${g === 'child' ? v.nda : v.yo}。`
+      ? `少し悪寒がして体が重だるい${v.yo}。`
       : hs === 3
       ? `熱はやっと引いたばかりで、まだ本調子じゃない${v.yo}。`
       : roleMeta.id === 9
@@ -225,23 +335,25 @@ export function generateOfflineResidentReply(userMessage, p) {
     const lostOop = Math.floor(p.ooparts_lost_total || 0);
     let reply;
     if (mind >= 2) {
-      reply = g === 'child'
-        ? `石や木の噛み合わせって、ちょっと角度を逃がすだけでぐっと軽くなるんだ。でも周りに話しても、みんな首をかしげるだけ${v.d}。`
+      reply = isChild
+        ? `石や木ってね、ちょっとななめにするとかるくつめる${v.nda}！ でもみんなに話しても「へぇ？」って顔するだけ${v.d}。`
         : g === 'elder'
         ? (isMale ? `力の逃がし方ひとつで、${roleLabel}の仕事も長持ちするもんじゃが、誰にも伝えきれぬのがもどかしいわい。${activeOop > 0 ? `まだ${activeOop}基ほど残ってはいるのう。` : ''}` : `あたしには継ぎ目がどう力を逃がしてるか見えるんだけどね、誰も同じようには組めないんだよ。`)
         : `力のかかり方を少し逃がすだけで、崩れにくく湿気も避けられる作りになる${v.nda}。でも周りに話しても伝わらない。${lostOop > 0 ? `前の${lostOop}基も誰も直せなくて傷んでしまった${v.neV}。` : `${activeOop > 0 ? `まだ${activeOop}基は残ってる。` : ''}いつまで保つか分からない${v.yo}。`}`;
     } else if (nearOop > 0 || activeOop > 0) {
-      reply = g === 'child'
-        ? `あっちの古い石組み、すごくきれいに光ってる${v.nda}！ でも誰がどうやって組んだのか、大人たちも「わからない」って言ってた${v.yo}。`
+      reply = isChild
+        ? `あっちのふるい石のおうち、すごくピカピカしてる${v.nda}！ だれがどうやってつくったのか、みんなわからないんだって！`
         : g === 'elder'
         ? (isMale ? `昔からあるあの精巧な細工じゃな。今の連中が真似して直そうとすると、かえって隙間を傷めてしまうのじゃ。` : `街のどこかに、やけに精密な石造りがあるのさ。仕組みが分からなくて、手を入れるほど崩れちまうんだよ。`)
         : `街に${activeOop || nearOop}基ほど、誰の手で組まれたか見当もつかない精巧な細工がある${v.nda}。真似して補修しようとしても、かえってガタついてしまう${v.neV}。`;
     } else if (nearLost > 0 || lostOop > 0) {
-      reply = g === 'child'
-        ? `昔すごいきれいな石組みがあったらしいけど、直し方がわからなくてボロボロになっちゃったんだって。`
+      reply = isChild
+        ? `むかしすごくきれいな石がつんであったらしいけど、なおし方がわからなくてボロボロになっちゃったんだって。`
         : `昔この街に${lostOop || nearLost}基ほど変わった工夫の細工があったらしい。でも今は誰も直し方を知らなくて失われてしまった${v.yo}。`;
     } else {
-      reply = `${v.p}の周りには、まだ特別な細工は見当たらない${v.neV}。${roleMeta.shortNote}${v.yo}。`;
+      reply = isChild
+        ? `ちかくには、まだふしぎな石は見あたらない${v.neV}。`
+        : `${v.p}の周りには、まだ特別な細工は見当たらない${v.neV}。${roleMeta.shortNote}${v.yo}。`;
     }
     return {
       reply,
@@ -255,14 +367,24 @@ export function generateOfflineResidentReply(userMessage, p) {
     const closed = Math.floor(p.closed_bridges || 0);
     const fell = Math.floor(p.bridges_collapsed_total || 0);
     const heardSnap = Array.isArray(p.recent_sensations) && p.recent_sensations.some(s => s.includes('石橋が川へ崩れ落ちる'));
+    if (isChild) {
+      const fBit = fell > 0 ? `まえに大きい雨で${fell}ほんおちちゃったから、こんどの橋はじょうぶだといいな。` : '';
+      const reply = closed > 0
+        ? `川にはいま${closed}ほんも石の橋がある${v.nda}！ ${p.nearby_bridges > 0 ? 'ここからすぐ渡れて、むこうぎしまで行けるよ！' : 'むこうぎしのあかりまで見えてきれいだよ！'}${fBit}`
+        : `まだむこうぎしまでつながった橋はなさそう${v.neV}。${fBit}`;
+      return {
+        reply,
+        inner_delusion: fell > 0 ? 'おちた橋の音を思いだしちゃった' : 'むこうぎしに渡ってみたくなったよ',
+        writeback: { valence: fell > 0 ? -0.08 : 0.12, arousal: 0.35, scent_delta: fell > 0 ? 0.02 : 0.06, fear_delta: fell > 0 ? 0.08 : 0.0 },
+        source: 'uzu-offline-L3'
+      };
+    }
     const roleBridge = roleMeta.id === 8 ? '欄干と橋脚の音を聞き分けて回ってる。' : roleMeta.id === 5 ? '橋の下の淀みは魚が集まるからよく見る。' : '';
     const fellBit = fell > 0
       ? (heardSnap ? `さっき石橋が川へ呑まれる轟音を聞いたばかりで足がすくむ${v.yo}。` : `前に増水で${fell}本落ちたから、みんな別の瀬へ架け直してる${v.nda}。`)
       : '';
     const reply = closed > 0
-      ? (g === 'child'
-        ? `川には今${closed}本も石の橋が架かってる${v.nda}！ ${p.nearby_bridges > 0 ? 'ここからすぐ見えて、対岸まで歩いて渡れるんだ！' : '向こう岸まで灯りが続いててきれいだよ！'}${fellBit}`
-        : g === 'elder'
+      ? (g === 'elder'
         ? (isMale ? `東西の両岸を結ぶ石橋が今は${closed}本立っておるわい。${roleBridge}${fellBit}` : `両岸を繋ぐ石の橋が今は${closed}本あるよ。${roleBridge}${fellBit || '灯りが川面に映っていい眺めさ。'}`)
         : `今は両岸を繋ぐ石のアーチ橋が${closed}本架かってる${v.yo}。${roleBridge}${fellBit}`)
       : `${v.p}が見る限り、今はまだ対岸まで繋がりきった石橋は見当たらない${v.neV}。${fellBit}`;
@@ -275,11 +397,22 @@ export function generateOfflineResidentReply(userMessage, p) {
   }
 
   if (askFood) {
-    const meal = p.last_meal_label && p.last_meal_label !== 'まだ口にしていない' ? p.last_meal_label : '';
-    const satTxt = p.satiety_label || '腹具合はちょうどよい';
+    const rawMeal = p.last_meal_label && p.last_meal_label !== 'まだ口にしていない' ? p.last_meal_label : '';
+    const meal = isChild ? simplifyTextForChild(rawMeal) : rawMeal;
+    const satTxt = isChild ? simplifyTextForChild(p.satiety_label || 'おなかはちょうどいい') : (p.satiety_label || '腹具合はちょうどよい');
     const granaries = Math.floor(p.granary_count || 0);
     const hungry = Math.floor(p.hungry_citizens || 0);
     const isHungry = (p.satiety ?? 0.65) < 0.38;
+    if (isChild) {
+      const mBit = meal ? `さっき「${meal}」を食べた${v.yo}！` : `きょうはまだ何も食べてない${v.nda}。`;
+      const sBit = granaries > 0 ? `おくらが${granaries}つもあって、みんなでおこめやむぎをわけあう${v.nda}。` : `かわやもりへ食べものをさがしに行く${v.yo}。`;
+      return {
+        reply: `${mBit}${satTxt}。${sBit}`,
+        inner_delusion: isHungry ? 'おなかがすいてるときにごはんの話をされた' : '今日のたべものの話をきかれたよ',
+        writeback: { valence: isHungry ? -0.14 : 0.16, arousal: isHungry ? 0.36 : 0.24, scent_delta: isHungry ? 0.0 : 0.06, fear_delta: isHungry ? 0.06 : 0.0 },
+        source: 'uzu-offline-L3'
+      };
+    }
     const roleFood = roleMeta.id === 5 ? '浅瀬の流れが濁らなければ魚もまずまず揚がる。'
       : roleMeta.id === 6 ? '林の奥の木の実や山菜を毎日見回ってる。'
       : roleMeta.id === 7 ? '石倉に湿気が回らないよう気を使ってる。' : '';
@@ -302,24 +435,24 @@ export function generateOfflineResidentReply(userMessage, p) {
   if (askBond) {
     const reply = partnerTxt
       ? (p.bond_partner_alive
-        ? (g === 'child'
-          ? `${v.p}ね、${partnerTxt}とよく一緒なんだ！ ${place}ですれ違うと安心する${v.yo}。`
+        ? (isChild
+          ? `${v.p}ね、${partnerTxt}とよくいっしょにいる${v.nda}！ ${place}であうと安心する${v.yo}。`
           : g === 'elder'
           ? (isMale ? `最近は${partnerTxt}とよく顔を合わせるわい。${roleMeta.partnerPhrase}仲じゃ。` : `最近は${partnerTxt}とよく顔を合わせるよ。${roleMeta.partnerPhrase}とほっとするねぇ。`)
           : `よく${partnerTxt}と顔を合わせる${v.neV}。${v.p}は「${roleLabel}」だけど、${roleMeta.partnerPhrase}相手がいると気が楽${v.d}。`)
-        : `${partnerTxt}がいたけど、もう見かけなくなった${v.neV}。`)
-      : `${v.p}はまだ誰かと深く結ばれてはいない${v.nda}。${roleLabel}として自分の歩幅で歩いてる${v.yo}。`;
+        : (isChild ? `${partnerTxt}、もう見かけなくてちょっとさびしい${v.nda}。` : `${partnerTxt}がいたけど、もう見かけなくなった${v.neV}。`))
+      : (isChild ? `${v.p}、まだきまったなかよしはいないけど、みんなとあそぶのはすき${v.d}。` : `${v.p}はまだ誰かと深く結ばれてはいない${v.nda}。${roleLabel}として自分の歩幅で歩いてる${v.yo}。`);
     return {
       reply,
-      inner_delusion: partnerTxt ? `${partnerTxt}との縁を気にしている気配がある` : '一人きりの足音を見透かされた気がした',
+      inner_delusion: partnerTxt ? `${partnerTxt}との縁を気にしているみたい` : '一人きりの足音を見透かされた気がした',
       writeback: { valence: partnerTxt ? 0.14 : 0.0, arousal: 0.3, scent_delta: 0.06, fear_delta: 0.0 },
       source: 'uzu-offline-L3'
     };
   }
 
   if (askWeather) {
-    const reply = g === 'child'
-      ? `今日の空は「${weather}」${v.d}！ ${season}の匂いがして、${roleMeta.sensory}も変わる${v.yo}。${forestBit}`
+    const reply = isChild
+      ? `きょうのお空は「${weather}」${v.d}！ ${season}のにおいがして、外が気持ちいい${v.yo}。${forestBit}`
       : g === 'elder'
       ? (isMale ? `今日の空模様は「${weather}」じゃ。${season}らしくなってきたのう。${roleMeta.shortNote}。${forestBit}` : `今日の空は「${weather}」だよ。${season}の空気が染みてくるねぇ。${forestBit}`)
       : `今は「${weather}」${v.d}。${tod}の${place}だと${roleMeta.sensory}がよくわかる${v.yo}。${forestBit}`;
@@ -332,7 +465,9 @@ export function generateOfflineResidentReply(userMessage, p) {
   }
 
   if (askWhere) {
-    const reply = `${tod}の${place}（${dialect}）にいる${v.yo}。周りには${Math.floor(p.nearby_people || 0)}人ほど往来がある${v.neV}。${forestBit}`;
+    const reply = isChild
+      ? `${tod}の${place}（${dialect}）にいる${v.yo}！ ${goalSentence}ちかくに${Math.floor(p.nearby_people || 0)}にんくらいいる${v.neV}。${forestBit}`
+      : `${tod}の${place}（${dialect}）にいる${v.yo}。${goalSentence}周りには${Math.floor(p.nearby_people || 0)}人ほど往来がある${v.neV}。${forestBit}`;
     return {
       reply,
       inner_delusion: `${place}の様子を知りたがる声だった`,
@@ -342,10 +477,19 @@ export function generateOfflineResidentReply(userMessage, p) {
   }
 
   if (askAction) {
+    if (isChild) {
+      const actEasy = simplifyTextForChild(p.action_state || 'あるいてる');
+      return {
+        reply: `${place}で${actEasy}ところ${v.d}！ ${goalSentence}${roleLabel}のまねごとで、まいにちあちこち行ってる${v.yo}。`,
+        inner_delusion: `なにをしてるのか聞かれたよ`,
+        writeback: { valence: 0.08, arousal: 0.24, scent_delta: 0.04, fear_delta: 0.0 },
+        source: 'uzu-offline-L3'
+      };
+    }
     const buildBit = (roleMeta.id === 1 || p.structures_built > 0)
       ? `これまで${Math.floor(p.structures_built || 0)}回ほど石も積んだ${v.yo}。`
       : '';
-    const reply = `${roleLabel}として、普段は${roleMeta.work}暮らし${v.d}。今は${place}で${p.action_state || '周囲の様子をうかがっている'}ところ${v.d}。${buildBit}`;
+    const reply = `${roleLabel}として、普段は${roleMeta.work}暮らし${v.d}。今は${place}で${p.action_state || '周囲の様子をうかがっている'}ところ${v.d}。${goalSentence}${buildBit}`;
     return {
       reply,
       inner_delusion: `自分の${roleLabel}としての動きを見られている気がした`,
@@ -358,47 +502,52 @@ export function generateOfflineResidentReply(userMessage, p) {
     const isBad = p.gut_tone < -0.22 || p.energy < 0.35;
     const isGood = p.gut_tone > 0.22 && p.energy > 0.55;
     const reply = isBad
-      ? `${v.huh}正直あまり良くない${v.neV}……${p.somatic_state}。${season}の空気も重く感じる${v.nda}。`
+      ? `${v.huh}${isChild ? 'ちょっとしんどい' : '正直あまり良くない'}${v.neV}……${somatic}。${season}の空気も重く感じる${v.nda}。`
       : isGood
-      ? `${p.somatic_state}。${tod}の風も心地よくて、${roleMeta.sensory}も悪くない${v.neV}。`
-      : `${p.somatic_state}。${weather}の中、${roleLabel}のペースでやってる${v.yo}。`;
+      ? `${somatic}。${isChild ? `おひさまのにおいがいい${v.neV}！` : `${tod}の風も心地よくて、${roleMeta.sensory}も悪くない${v.neV}。`}`
+      : `${somatic}。${weather}の中、${roleLabel}のペースでやってる${v.yo}。`;
     return {
       reply,
-      inner_delusion: isBad ? '調子が崩れている日に限って変な声が響く' : '今の自分の体調を誰かに確かめられた気がした',
+      inner_delusion: isBad ? (isChild ? 'だるいときにかぜのこえが聞こえた' : '調子が崩れている日に限って変な声が響く') : '今の自分の体調を誰かに確かめられた気がした',
       writeback: { valence: isBad ? -0.15 : isGood ? 0.2 : 0.05, arousal: 0.25, scent_delta: isBad ? 0.0 : 0.05, fear_delta: isBad ? 0.05 : 0.0 },
       source: 'uzu-offline-L3'
     };
   }
 
   if (askPast) {
-    const reply = `${v.p}はこの家系の第${p.generation}世代、今年${age}歳の${roleLabel}${v.d}。名前なんて立派なものはここじゃ誰も呼ばない。どの道を通って、どう暮らしたかだけが残る${v.nda}。`;
+    const reply = isChild
+      ? `${v.p}は今年${age}歳${v.d}！ まだ小さいからむかしのことはあんまりしらないけど、これからいっぱいあるく${v.nda}。`
+      : g === 'elder'
+      ? `${v.p}はこの家系の第${p.generation}世代、もう${age}歳になる${roleLabel}${v.d}。いくつもの崩落と立て直しを見てきたが、最後に残るのは歩いた道だけじゃ。`
+      : `${v.p}はこの家系の第${p.generation}世代、今年${age}歳の${roleLabel}${v.d}。名前なんて立派なものはここじゃ誰も呼ばない。どの道を通って、どう暮らしたかだけが残る${v.nda}。`;
     return {
       reply,
-      inner_delusion: '自分の生い立ちを聞き出された気がした',
+      inner_delusion: isChild ? '何さいか聞かれたよ' : '自分の生い立ちを聞き出された気がした',
       writeback: { valence: 0.08, arousal: 0.35, scent_delta: 0.05, fear_delta: 0.0 },
       source: 'uzu-offline-L3'
     };
   }
 
   // Default / greeting response — clean sentence boundaries (ZERO `だぜけど` / `よけど` / `じゃけど`!)
-  const recentText = Array.isArray(p.recent_sensations) && p.recent_sensations.length
-    ? `さっき${p.recent_sensations[0]}ばかり${v.d}。`
-    : '';
-  const nightBit = p.is_night ? '焚き火のそばで暖まりながら、' : '';
+  const recentRaw = Array.isArray(p.recent_sensations) && p.recent_sensations.length ? p.recent_sensations[0] : '';
+  const recentEasy = isChild ? simplifyTextForChild(recentRaw) : recentRaw;
+  const recentText = recentEasy ? `さっき${recentEasy}ばかり${v.d}。` : '';
+  const nightBit = p.is_night ? (isChild ? 'たきびのそばで、' : '焚き火のそばで暖まりながら、') : '';
   const weatherBit = weather !== '快晴' ? `「${weather}」の中、` : '';
+  const rumorHint = isChild ? simplifyTextForChild(p.rumor_echo_hint || 'かぜのこえ') : (p.rumor_echo_hint || '風の声');
   const rumorBit = p.nearby_rumor_carriers >= 2
-    ? `近所では「${p.rumor_echo_hint || '風の声'}」の噂が広がってる${v.yo}。`
+    ? `近所では「${rumorHint}」のうわさが広がってる${v.yo}。`
     : '';
   const partnerBit = partnerTxt && p.bond_partner_alive
     ? `さっき${partnerTxt}ともすれ違った${v.yo}。`
     : '';
   const irritable = p.gut_tone < -0.20;
   const reply = irritable
-    ? `${v.huh}風の隙間から変な声がする${v.neV}。${recentText}${weatherBit}${nightBit}${place}で${p.action_state || '足元を確かめている'}ところ${v.kedo}${p.somatic_state}。${rumorBit}`
-    : `${v.listen}${recentText}${weatherBit}${nightBit}${tod}の${dialect}・${place}で、${roleLabel}として過ごしてる${v.yo}。近くに${Math.floor(p.nearby_people || 0)}人ほどいる${v.neV}。${rumorBit || partnerBit}`;
+    ? `${v.huh}風のすきまから変な声がする${v.neV}。${recentText}${weatherBit}${nightBit}${place}にいる${v.kedo}${somatic}。${goalSentence}${rumorBit}`
+    : `${v.listen}${recentText}${weatherBit}${nightBit}${tod}の${dialect}・${place}で、${roleLabel}として過ごしてる${v.yo}。${goalSentence}近くに${Math.floor(p.nearby_people || 0)}人ほどいる${v.neV}。${rumorBit || partnerBit}`;
   return {
     reply,
-    inner_delusion: irritable ? '体の調子が悪い日に限って奇妙な声が聞こえる' : `${place}の風に混ざる声に耳が反応した`,
+    inner_delusion: irritable ? (isChild ? 'ねむたいのにへんなこえがした' : '体の調子が悪い日に限って奇妙な声が聞こえる') : `${place}の風に混ざる声に耳が反応した`,
     writeback: { valence: irritable ? -0.1 : 0.1, arousal: 0.3, scent_delta: 0.04, fear_delta: irritable ? 0.05 : 0.0 },
     source: 'uzu-offline-L3'
   };
@@ -416,13 +565,118 @@ const TOPIC_LABELS = Object.freeze([
   '夜の炉端',
   '日々の暮らし',
   '集いの気配',
-  '囲い込みの空気'
+  '囲い込みの空気',
+  '旅とすれ違い'
 ]);
+
+const TOPIC_EXCHANGES = Object.freeze({
+  1: [
+    ['あの石組み、継ぎ目が妙に綺麗だな', '誰が組んだんだか、真似できないよ'],
+    ['古い倉の細工、雨でも乾いてるぞ', '直し方を誰も知らないらしいな'],
+    ['あそこの軒、重みが逃がしてある', '昔の職人は何が見えてたんだか'],
+    ['妙に丈夫な壁があるって聞いたぞ', '触るなよ、かえって傷めちまう'],
+    ['石の表面が妙になめらかなんだ', 'どうやって削ったんだろうな'],
+    ['崩れた跡から不思議な金具が出た', '誰も使い道がわからなくてな'],
+    ['あの一角だけ風が静かなんだよ', '組み方がまるで別物らしいぜ']
+  ],
+  2: [
+    ['また熱が出た人がいるらしい', '冷えないうちに暖かくしないとな'],
+    ['湯を沸かした、少し飲むか', '助かる、腹の底から温まるよ'],
+    ['朝方から少し咳が長引いててな', '無理せず軒下で休んでおけよ'],
+    ['湿気が多い年は流行りやすいな', '温かい飯をちゃんと食っとこう'],
+    ['布を濡らして額に当ててきた', 'おつかれ、あとで代わってやるよ'],
+    ['顔色、今日はずいぶん良いな', 'おかげで熱が引いて軽くなったよ']
+  ],
+  3: [
+    ['今日は川霧が濃いし雨も強い', '軒先で少しやり過ごそう'],
+    ['石畳が濡れてよく光るな', '上がったらまた動けばいいさ'],
+    ['風向きが変わってきたみたいだ', 'ひと雨来る前に戻っておこう'],
+    ['空が低く垂れ込めてきたな', '洗濯物じゃないけど湿気は嫌だ'],
+    ['晴れ間が見えてホッとしたよ', '今のうちに石を乾かせるな'],
+    ['木々の匂いが雨上がりで強いぞ', 'いい匂いだ、深呼吸したくなる']
+  ],
+  4: [
+    ['今日の水音、ちょっと早いな', '橋脚の石をあとで見ておくよ'],
+    ['対岸の灯り、よく見えるな', '橋があるだけで行き来が楽だ'],
+    ['欄干の苔、少し増えてきた', '滑らないうちに削っておくか'],
+    ['橋の真ん中、風が涼しいな', '立ち止まらず渡る人も増えた'],
+    ['川底の石が澄んでよく見えるぞ', '増水前だから落ち着いてるんだ'],
+    ['むこう岸の屋根、色が違うな', '石の取り方がちょっと違うんだ']
+  ],
+  5: [
+    ['石倉の湿気、今日はどうだ', '風通しいいぞ、無事そうだ'],
+    ['今年の蓄えはなんとか保つか', '無駄にしなければ大丈夫さ'],
+    ['中庭の畑、少し芽が伸びたな', '雨がいい具合に当たったよ'],
+    ['今日は川が澄んで魚が多いぞ', 'いいな、炉端で分け合おう'],
+    ['林の奥で木の実がよく採れた', '助かる、乾かしておこう'],
+    ['冬越しの分、少し多めに残そう', 'ああ、備えておけば安心だな'],
+    ['いい匂いの草を摘んできたぞ', '今夜の汁に入れると美味そうだ']
+  ],
+  6: [
+    ['おう、また顔が合ったな', '同じ路地だと落ち着くよな'],
+    ['今日はそっちの方を回るのか', 'ああ、また後で炉端でな'],
+    ['変わりはないか、元気そうだな', 'お前の方も足取りが軽いぞ'],
+    ['いつもこの辺ですれ違うな', '道が繋がってると会えるもんだ'],
+    ['何かあったらすぐ声かけてくれ', 'ありがとな、そっちも無理するな'],
+    ['今朝はもう食べてきたのか？', 'ああ、おかげでしっかり動けるよ']
+  ],
+  7: [
+    ['さっき変な風の噂を聞いたぞ', 'へえ、また誰かの思い込みか'],
+    ['東岸の方で話が広まってるらしい', '風の反響みたいにすぐ広がるな'],
+    ['西の軒先で妙な声を聞いたってさ', '耳鳴りかと思ったけど本当かな'],
+    ['古い言い伝えがまた蒸し返されてる', '困った年ほど話に尾ひれがつく'],
+    ['あの話、昨日と少し違うぞ', '人の口を巡ると形が変わるからな'],
+    ['先代も似たような噂を語ってたな', 'ずっと残っていくものなんだね']
+  ],
+  8: [
+    ['焚き火があるとやっぱり違うな', '夜は石が冷えるから助かるよ'],
+    ['もうこんな時間か、静かだな', '明日の朝も早そうだ、休もう'],
+    ['薪がぱちぱち鳴って落ち着くな', 'この音を聞くと一日が終わるよ'],
+    ['星がよく見える夜になったな', '明日は乾いたいい天気になりそうだ'],
+    ['スープの残り、まだ温かいぞ', '一杯もらおうかな、冷えたんだ'],
+    ['みんなもう軒下へ戻ったみたいだ', '火の番、少しだけ見ておこう']
+  ],
+  9: [
+    ['今日もいい風が抜けてるな', '歩きやすい日で助かるよ'],
+    ['この辺の石畳、だいぶ馴染んだ', '何年も踏まれて丸くなったな'],
+    ['新しい軒がまた一つ増えてるぞ', '気づかないうちに街が変わるね'],
+    ['向こうの空き地、木が増えてきた', '前とは景色が全然違うな'],
+    ['ちょっと一息ついてから行くか', 'いいな、日陰で休んでいこう'],
+    ['今日はやけに鳥の声が響くな', '静かな朝は気持ちがいいよ'],
+    ['あの塔の影、ここまで伸びるか', '夕暮れ時はずいぶん長くなるな']
+  ],
+  10: [
+    ['あっちの軒先、落ち着いてるな', '困った時はみんな寄るらしい'],
+    ['誰が決めたわけでもないのにな', '慌てない人のそばは安心する'],
+    ['石倉も気持ちよく開けてるぞ', 'ありがてえ、冬を越せそうだ'],
+    ['自然と人が集まる場所があるな', 'ああ、笑い声が絶えないもんな'],
+    ['あの人と話すと焦りが消えるよ', '不思議と空気がやわらぐんだよ'],
+    ['今日もみんな分け合ってたな', 'こうやって乗り切っていきたいね']
+  ],
+  11: [
+    ['向こうの倉、また渋られたぞ', 'いつもの顔ぶれだけらしいな'],
+    ['同じ路地の者で固めすぎだろ', '足りない年なんだ、仕方ないさ'],
+    ['よそ者扱いされるのは嫌だな', '落ち着けばまた開くはずだ'],
+    ['前は誰でも通れた道なのにな', '少しピリピリした時期だよな'],
+    ['別の路地から回り道するか', 'ああ、今は揉めたくないからな'],
+    ['春になれば空気も緩むさ', 'そうだといいんだけどな']
+  ],
+  12: [
+    ['おっ、今日は遠くまで行くのか', '対岸の倉まで足を伸ばすんだ'],
+    ['けっこう歩いてきたみたいだな', '風が気持ちよくてつい遠くまで'],
+    ['こっちの道は初めて通るよ', '橋を抜けるとすぐ開けるぞ'],
+    ['森の向こうまで見てこようかと', '暗くなる前には戻っておいで'],
+    ['長いおつかい、ご苦労さんだな', 'おかげでいい景色を見られたよ'],
+    ['さっき東の端まで行ってきたぞ', 'あっちの屋根、こっちと違うだろ'],
+    ['川沿いをずっと歩いてきたんだ', '水音がずっと続いて飽きないよ'],
+    ['そろそろ元の区画へ戻る途中さ', '気をつけて帰れよ、またな']
+  ]
+});
 
 // Crisp 10–22 char overheard exchanges with natural age/sex & 11-role texture.
 // Strictly zero numeric cognition / exceptional-talent labels.
-export function generateOverheardExchange(oh, variantSeed = 0) {
-  const topic = Math.max(1, Math.min(11, Math.floor(oh[OH.TOPIC] || 9)));
+export function generateOverheardExchange(oh, variantSeed = 0, avoidKeys = null) {
+  const topic = Math.max(1, Math.min(12, Math.floor(oh[OH.TOPIC] || 9)));
   const urgent = oh[OH.URGENT] > 0.5;
   const aId = Math.floor(oh[OH.A_ID] || 0);
   const bId = Math.floor(oh[OH.B_ID] || 0);
@@ -433,126 +687,67 @@ export function generateOverheardExchange(oh, variantSeed = 0) {
   const va = buildVoiceProfile(oh[OH.A_AGE], oh[OH.A_SEX] >= 0.5 ? 'male' : 'female');
   const vb = buildVoiceProfile(oh[OH.B_AGE], oh[OH.B_SEX] >= 0.5 ? 'male' : 'female');
   const weather = Math.floor(oh[OH.WEATHER] || 0);
-  const pick = (arr) => arr[Math.abs(Math.floor(variantSeed + aId * 3 + bId * 7)) % arr.length];
 
-  let aLine = '';
-  let bLine = '';
-  if (topic === 1) {
-    // Blurred wonder rumor about OOPArt / extraordinary craft (no special role tag)
-    [aLine, bLine] = pick([
-      ['あの石組み、継ぎ目が妙に綺麗だな', '誰が組んだんだか、真似できないよ'],
-      ['古い倉の細工、雨でも乾いてるぞ', '直し方を誰も知らないらしいな'],
-      ['あそこの軒、重みが逃がしてある', '昔の職人は何が見えてたんだか'],
-      ['妙に丈夫な壁があるって聞いたぞ', '触るなよ、かえって傷めちまう']
-    ]);
-  } else if (topic === 2) {
+  let pool = (TOPIC_EXCHANGES[topic] || TOPIC_EXCHANGES[9]).slice();
+  if (topic === 2) {
     const aSick = oh[OH.A_HEALTH] >= 1 && oh[OH.A_HEALTH] <= 2;
     const bSick = oh[OH.B_HEALTH] >= 1 && oh[OH.B_HEALTH] <= 2;
-    if (aSick || bSick) {
-      [aLine, bLine] = aSick
-        ? ['……少し悪寒がして重いな', '水でも飲んで軒下で休めよ']
-        : ['無理するな、顔が赤いぞ', '……ありがとう、少し寒いんだ'];
-    } else {
-      [aLine, bLine] = pick([
-        ['また熱が出た人がいるらしい', '冷えないうちに暖かくしないとな'],
-        ['湯を沸かした、少し飲むか', '助かる、腹の底から温まるよ']
-      ]);
-    }
-  } else if (topic === 3) {
-    if (weather === 4) {
-      [aLine, bLine] = pick([
-        ['雪が積もると足音が消えるな', '屋根の雪、あとで落とそうぜ'],
-        ['息が白いな、炉端に戻ろう', 'ああ、今夜は冷え込みそうだ']
-      ]);
-    } else if (weather === 3) {
-      [aLine, bLine] = pick([
-        ['すごい風だ、軒下へ寄れ', '石も濡れて滑る、気をつけろよ'],
-        ['川の水音が高くなってきた', '橋の方、大丈夫だといいが']
-      ]);
-    } else {
-      [aLine, bLine] = pick([
-        ['今日は川霧が濃いし雨も強い', '軒先で少しやり過ごそう'],
-        ['石畳が濡れてよく光るな', '上がったらまた動けばいいさ']
-      ]);
-    }
-  } else if (topic === 4) {
-    [aLine, bLine] = pick([
-      ['今日の水音、ちょっと早いな', '橋脚の石をあとで見ておくよ'],
-      ['対岸の灯り、よく見えるな', '橋があるだけで行き来が楽だ'],
-      ['欄干の苔、少し増えてきた', '滑らないうちに削っておくか']
-    ]);
+    if (aSick) pool.unshift(['……少し悪寒がして重いな', '水でも飲んで軒下で休めよ']);
+    if (bSick) pool.unshift(['無理するな、顔が赤いぞ', '……ありがとう、少し寒いんだ']);
+  } else if (topic === 3 && weather === 4) {
+    pool = [
+      ['雪が積もると足音が消えるな', '屋根の雪、あとで落とそうぜ'],
+      ['息が白いな、炉端に戻ろう', 'ああ、今夜は冷え込みそうだ'],
+      ['雪景色だと道が違って見えるな', '滑らないように気をつけろよ'],
+      ['手先がかじかんできたぞ', '焚き火で少し温まっていこう']
+    ];
+  } else if (topic === 3 && weather === 3) {
+    pool = [
+      ['すごい風だ、軒下へ寄れ', '石も濡れて滑る、気をつけろよ'],
+      ['川の水音が高くなってきた', '橋の方、大丈夫だといいが'],
+      ['屋根の石が鳴ってるぞ', '嵐が抜けるまで中で待とう'],
+      ['横殴りの雨で見通しが悪いな', '足元の段差に気をつけてくれ']
+    ];
   } else if (topic === 5) {
     if (oh[OH.A_SATIETY] < 0.38 || oh[OH.B_SATIETY] < 0.38) {
-      [aLine, bLine] = pick([
-        ['そろそろ腹が減ってきたな', '石倉の穀物、少し残ってるか'],
-        ['今日は食料が細いな……', '川岸か林へ様子を見に行こう']
-      ]);
+      pool.unshift(['そろそろ腹が減ってきたな', '石倉の穀物、少し残ってるか'], ['今日は食料が細いな……', '川岸か林へ様子を見に行こう']);
     } else if (aRole === 5 || bRole === 5) {
-      [aLine, bLine] = pick([
-        ['今日は川が澄んで魚が多いぞ', 'いいな、炉端で分け合おう'],
-        ['浅瀬の匂いが変わってきた', '増水前かもしれないな']
-      ]);
+      pool.unshift(['浅瀬の匂いが変わってきた', '増水前かもしれないな']);
     } else if (aRole === 6 || bRole === 6) {
-      [aLine, bLine] = pick([
-        ['林の奥で木の実がよく採れた', '助かる、乾かしておこう'],
-        ['森の湿気がいい感じだな', '嵐の前に少し摘んで帰るよ']
-      ]);
-    } else {
-      [aLine, bLine] = pick([
-        ['石倉の湿気、今日はどうだ', '風通しいいぞ、無事そうだ'],
-        ['今年の蓄えはなんとか保つか', '無駄にしなければ大丈夫さ']
-      ]);
+      pool.unshift(['森の湿気がいい感じだな', '嵐の前に少し摘んで帰るよ']);
     }
-  } else if (topic === 6) {
-    const bk = Math.floor(oh[OH.BOND_KIND] || 0);
-    if (bk === 1) {
-      [aLine, bLine] = pick([
-        ['今日はどこまで行くんだ？', '川の方だよ、暗くなる前に戻る'],
-        ['腹は減ってないか？', '平気さ、そっちも無理するなよ']
-      ]);
-    } else {
-      [aLine, bLine] = pick([
-        ['おう、また顔が合ったな', '同じ路地だと落ち着くよな'],
-        ['今日はそっちの方を回るのか', 'ああ、また後で炉端でな']
-      ]);
-    }
-  } else if (topic === 7) {
-    [aLine, bLine] = pick([
-      ['さっき変な風の噂を聞いたぞ', 'へえ、また誰かの思い込みか'],
-      ['東岸の方で話が広まってるらしい', '風の反響みたいにすぐ広がるな']
-    ]);
-  } else if (topic === 8) {
-    [aLine, bLine] = pick([
-      ['焚き火があるとやっぱり違うな', '夜は石が冷えるから助かるよ'],
-      ['もうこんな時間か、静かだな', '明日の朝も早そうだ、休もう']
-    ]);
-  } else if (topic === 10) {
-    [aLine, bLine] = pick([
-      ['あっちの軒先、落ち着いてるな', '困った時はみんな寄るらしい'],
-      ['誰が決めたわけでもないのにな', '慌てない人のそばは安心する'],
-      ['石倉も気持ちよく開けてるぞ', 'ありがてえ、冬を越せそうだ']
-    ]);
-  } else if (topic === 11) {
-    [aLine, bLine] = pick([
-      ['向こうの倉、また渋られたぞ', 'いつもの顔ぶれだけらしいな'],
-      ['同じ路地の者で固めすぎだろ', '足りない年なんだ、仕方ないさ'],
-      ['よそ者扱いされるのは嫌だな', '落ち着けばまた開くはずだ']
-    ]);
-  } else {
-    [aLine, bLine] = pick([
+  } else if (topic === 6 && Math.floor(oh[OH.BOND_KIND] || 0) === 1) {
+    pool.unshift(['今日はどこまで行くんだ？', '川の方だよ、暗くなる前に戻る'], ['腹は減ってないか？', '平気さ、そっちも無理するなよ']);
+  } else if (topic === 9) {
+    pool.unshift(
       [`${aMeta.sensory}が今日はいい`, `${bMeta.shortNote}${vb.neV}`],
       [`これから${aMeta.work}ところ`, `こっちも${bMeta.work}よ`]
-    ]);
+    );
     if (va.group === 'child' && vb.group !== 'child') {
-      aLine = 'ねえ、それどうやるの？';
-      bLine = 'ゆっくり見て覚えるんだぞ';
+      pool.unshift(['ねえ、それどうやるの？', 'ゆっくり見て覚えるんだぞ']);
     } else if (va.group === 'elder' && vb.group === 'youth') {
-      aLine = '若いのに精が出るのう';
-      bLine = 'まだまだ負けないぜ';
+      pool.unshift(['若いのに精が出るのう', 'まだまだ負けないぜ']);
     }
   }
 
+  const startIdx = Math.abs(Math.floor(variantSeed + aId * 3 + bId * 7)) % pool.length;
+  let chosenIdx = startIdx;
+  if (avoidKeys && pool.length > 1) {
+    for (let k = 0; k < pool.length; k++) {
+      const idx = (startIdx + k) % pool.length;
+      const key = `${topic}:${pool[idx][0]}`;
+      if (!avoidKeys.has(key)) {
+        chosenIdx = idx;
+        break;
+      }
+    }
+  }
+  const [aLine, bLine] = pool[chosenIdx];
+  const lineKey = `${topic}:${aLine}`;
+
   return {
+    topic,
+    lineKey,
     aId,
     bId,
     aRole,
@@ -575,10 +770,13 @@ export class OverhearScheduler {
     this.URGENT_MIN_MS = 8000;
     this.URGENT_MAX_MS = 12000;
     this.SPEAKER_COOLDOWN_MS = 75000;
+    this.MAX_RECENT_KEYS = 14;
 
     this.active = null;
     this.nextEligibleAtMs = 0;
     this.recentSpeakers = new Map();
+    this.recentKeys = [];
+    this.lastTopic = 0;
     this.variantSeq = 0;
   }
 
@@ -589,6 +787,8 @@ export class OverhearScheduler {
   reset(nowMs) {
     this.active = null;
     this.recentSpeakers.clear();
+    this.recentKeys = [];
+    this.lastTopic = 0;
     // Brief calm lead-in after focusing so the user perceives nearby life naturally
     this.nextEligibleAtMs = nowMs + this._randRange(3500, 6200);
   }
@@ -651,14 +851,22 @@ export class OverhearScheduler {
     if (!aId || !bId || aId === bId) return null;
 
     const isUrgent = ohView[OH.URGENT] > 0.5;
+    const topicNow = Math.max(1, Math.min(12, Math.floor(ohView[OH.TOPIC] || 9)));
     const waitedPastOverride = nowMs - this.nextEligibleAtMs > 15000;
     const cooling = this.recentSpeakers.has(aId) || this.recentSpeakers.has(bId);
     if (cooling && !(isUrgent && waitedPastOverride)) {
       return null;
     }
+    // Skip repeating the exact same topic back-to-back unless urgent or waited > 10s
+    if (topicNow === this.lastTopic && !isUrgent && (nowMs - this.nextEligibleAtMs < 10000)) {
+      return null;
+    }
 
     this.variantSeq += 1;
-    const ex = generateOverheardExchange(ohView, this.variantSeq);
+    const ex = generateOverheardExchange(ohView, this.variantSeq, new Set(this.recentKeys));
+    this.recentKeys.push(ex.lineKey);
+    if (this.recentKeys.length > this.MAX_RECENT_KEYS) this.recentKeys.shift();
+    this.lastTopic = ex.topic;
     this.recentSpeakers.set(aId, nowMs + this.SPEAKER_COOLDOWN_MS);
     this.recentSpeakers.set(bId, nowMs + this.SPEAKER_COOLDOWN_MS);
     this.active = {

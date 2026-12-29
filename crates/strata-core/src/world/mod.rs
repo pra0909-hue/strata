@@ -25,7 +25,7 @@ pub const DRAMA_STRIDE: usize = 5;
 pub const MAX_DRAMA_MARKERS: usize = 24;
 pub const AGENT_STRIDE: usize = 8;
 pub const TELEMETRY_LEN: usize = 54;
-pub const FOCUS_LEN: usize = 84;
+pub const FOCUS_LEN: usize = 86;
 pub const ROLE_COUNT: usize = 11;
 pub const ROSTER_STRIDE: usize = 12;
 pub const MAX_ROSTER_ROWS: usize = 80;
@@ -33,6 +33,9 @@ pub const OVERHEARD_LEN: usize = 24;
 pub const FOLLOW_HT_LEN: usize = 8192;
 pub const FOLLOW_HT_MASK: usize = FOLLOW_HT_LEN - 1;
 pub const MAX_ACTIVE_HUBS: usize = 8;
+pub const MAX_FOCUS_MEMORIALS: usize = 8;
+pub const MEMORIAL_STRIDE: usize = 14;
+pub const MAX_BRIDGE_CROSSINGS: usize = 8;
 pub const EMBED_DIM: usize = 24;
 pub const SIM_SECONDS_PER_YEAR: f64 = 365.0 * 86_400.0;
 
@@ -46,12 +49,42 @@ pub struct ActiveHub {
     pub followers_ema: f32,
 }
 
+#[derive(Clone, Copy, Debug, Default)]
+pub struct FocusMemorial {
+    pub seq: u32,
+    pub citizen_id: u32,
+    pub sex: u8,
+    pub role_tag: u8,
+    pub generation: u32,
+    pub birth_year: u32,
+    pub death_year: u32,
+    pub age_years: f32,
+    pub cause: u8,
+    pub structures_built: u32,
+    pub collapses_survived: u16,
+    pub place_code: u8,
+    pub heir_id: u32,
+    pub heir_relation: u8,
+    pub dialect: f32,
+}
+
 /// Deterministic 50/50 biological sex assignment (`0 = female`, `1 = male`) that
 /// does not consume simulation PRNG streams and remains backward-compatible with v1 snapshots.
 #[inline]
 pub fn derive_agent_sex(seed: u32, id: u32) -> u8 {
     let h = id.wrapping_mul(2_654_435_761) ^ seed.wrapping_mul(2_246_822_519);
     (((h >> 16) ^ (h >> 8)) & 1) as u8
+}
+
+#[inline]
+pub(super) fn opposite_dir(d: u8) -> u8 {
+    match d {
+        1 => 2,
+        2 => 1,
+        3 => 4,
+        4 => 3,
+        _ => 0,
+    }
 }
 
 /// Computes an emergent lived role tag (`0..=10`) purely from agent traits/history
@@ -84,8 +117,10 @@ pub fn compute_role_tag(ag: &Agent) -> u8 {
     scores[6] = if ag.last_meal_kind == 2 { 0.95 } else { 0.0 } + (ag.dna.niche[0] as f32) * 0.32;
     scores[7] = if ag.last_meal_kind == 4 { 0.98 } else { 0.0 } + (ag.dna.arch[2] as f32) * 0.45;
     scores[8] = (ag.dna.arch[4] as f32) * 0.30 + if ag.structures_built >= 6 { 0.18 } else { 0.0 };
-    scores[9] = if ag.health_state != 2 && (ag.acquired_immunity >= 0.28 || ag.health_state == 3) {
-        0.66 + ag.acquired_immunity * 0.48
+    scores[9] = if ag.health_state == 3 {
+        0.72 + ag.acquired_immunity * 0.30
+    } else if ag.health_state != 2 && ag.acquired_immunity >= 0.65 && ag.dna.crowd_pref >= 0.0 {
+        0.34 + (ag.acquired_immunity - 0.50) * 0.60 + (ag.dna.crowd_pref as f32) * 0.35
     } else {
         0.0
     };
@@ -170,6 +205,12 @@ pub struct Agent {
     pub follow_id: u32,
     pub follow_strength: f32,
     pub followers_ema: f32,
+    // v2.9.0 Purposeful errand travel & bridge anti-trapping inertia
+    pub goal_x: u16,
+    pub goal_y: u16,
+    pub goal_ttl: u16,
+    pub goal_kind: u8, // 0=none, 1=granary/food, 2=bridge/cross-bank, 3=river/forest, 4=courtyard/hearth, 5=roam
+    pub last_dir: u8,  // 0=none, 1=+x, 2=-x, 3=+y, 4=-y
 }
 
 impl Agent {
@@ -415,6 +456,15 @@ pub struct StrataWorld {
     pub closed_enclosure_eras: u32,
     pub(crate) era_open_counted_year: u32,
     pub(crate) era_closed_counted_year: u32,
+
+    // v2.9.0 Living urban cycles, bridge crossings & 8-slot lineage memorial ring
+    pub soil_fatigue: Vec<f32>,
+    pub(crate) bridge_crossings: [(u16, u16); MAX_BRIDGE_CROSSINGS],
+    pub(crate) bridge_crossing_count: usize,
+    pub focus_memorials: [FocusMemorial; MAX_FOCUS_MEMORIALS],
+    pub focus_memorial_len: usize,
+    pub focus_memorial_seq: u32,
+    pub focus_memorial_packed: [f64; MAX_FOCUS_MEMORIALS * MEMORIAL_STRIDE],
 }
 
 impl StrataWorld {
@@ -601,6 +651,13 @@ impl StrataWorld {
             closed_enclosure_eras: 0,
             era_open_counted_year: 0,
             era_closed_counted_year: 0,
+            soil_fatigue: vec![0.0; cells],
+            bridge_crossings: [(0u16, 0u16); MAX_BRIDGE_CROSSINGS],
+            bridge_crossing_count: 0,
+            focus_memorials: [FocusMemorial::default(); MAX_FOCUS_MEMORIALS],
+            focus_memorial_len: 0,
+            focus_memorial_seq: 0,
+            focus_memorial_packed: [0.0; MAX_FOCUS_MEMORIALS * MEMORIAL_STRIDE],
         };
 
         w.generate_basin();
@@ -767,15 +824,15 @@ impl StrataWorld {
         let mut near_sick_4 = self.cell_sick_scratch[ci] != 0;
         let mut near_forest_1 = self.forest[ci] >= 0.15;
         let mut near_granary_1 = self.granary_food[ci] > 0.20;
-        let y0 = (ag.y as isize - 2).max(0) as usize;
-        let y1 = (ag.y as isize + 2).min(n as isize - 1) as usize;
-        let x0 = (ag.x as isize - 2).max(0) as usize;
-        let x1 = (ag.x as isize + 2).min(n as isize - 1) as usize;
+        let y0 = (ag.y as isize - 3).max(0) as usize;
+        let y1 = (ag.y as isize + 3).min(n as isize - 1) as usize;
+        let x0 = (ag.x as isize - 3).max(0) as usize;
+        let x1 = (ag.x as isize + 3).min(n as isize - 1) as usize;
         for ty in y0..=y1 {
             for tx in x0..=x1 {
                 let d = tx.abs_diff(ag.x) + ty.abs_diff(ag.y);
                 let ni = ty * n + tx;
-                if d <= 2 && self.struct_alive[ni] == 2 {
+                if d <= 3 && self.struct_alive[ni] == 2 {
                     near_bridge_2 = true;
                 }
                 if d <= 1 {
@@ -827,16 +884,21 @@ impl StrataWorld {
         scores[8] = if self.struct_alive[ci] == 2 {
             1.15
         } else if near_bridge_2 {
-            0.85
+            0.90
         } else {
             0.0
-        } + (ag.dna.arch[4] as f32) * 0.30
+        } + if ag.goal_kind == 2 { 0.30 } else { 0.0 }
+            + (ag.dna.arch[4] as f32) * 0.30
             + if ag.structures_built >= 6 { 0.18 } else { 0.0 };
-        scores[9] = if ag.health_state != 2 && (ag.acquired_immunity >= 0.28 || ag.health_state == 3) {
-            0.66 + ag.acquired_immunity * 0.48
+        scores[9] = if ag.health_state == 3 {
+            0.72 + ag.acquired_immunity * 0.30
+        } else if ag.health_state != 2 && near_sick_4 {
+            0.78 + ag.acquired_immunity * 0.42
+        } else if ag.health_state != 2 && ag.acquired_immunity >= 0.68 && ag.dna.crowd_pref >= 0.05 {
+            0.34 + (ag.acquired_immunity - 0.55) * 0.65 + (ag.dna.crowd_pref as f32) * 0.38
         } else {
             0.0
-        } + if ag.health_state != 2 && near_sick_4 { 0.48 } else { 0.0 };
+        };
         scores[10] = if ag.rumor_strength > 0.10 {
             0.82 + ag.rumor_strength * 0.65
         } else {
@@ -1012,6 +1074,11 @@ impl StrataWorld {
                 follow_id: 0,
                 follow_strength: 0.0,
                 followers_ema: 0.0,
+                goal_x: 0,
+                goal_y: 0,
+                goal_ttl: 0,
+                goal_kind: 0,
+                last_dir: 0,
             });
             if let Some(last) = self.agents.last_mut() {
                 last.role_tag = compute_role_tag(last);
@@ -1090,10 +1157,39 @@ impl StrataWorld {
             follow_id: 0,
             follow_strength: 0.0,
             followers_ema: 0.0,
+            goal_x: 0,
+            goal_y: 0,
+            goal_ttl: 0,
+            goal_kind: 0,
+            last_dir: 0,
         };
         ag.role_tag = compute_role_tag(&ag);
         self.agents.push(ag);
         id
+    }
+
+    /// Coarse location classification code for lineage memorial plaques (`0..=7`).
+    pub fn classify_place_code(&self, x: usize, y: usize) -> u8 {
+        let cx = x.min(self.n - 1);
+        let cy = y.min(self.n - 1);
+        let ci = cy * self.n + cx;
+        if self.struct_alive[ci] == 2 {
+            1 // bridge
+        } else if self.struct_topo[ci] == 3 {
+            2 // megastructure spire
+        } else if self.struct_topo[ci] == 1 {
+            3 // courtyard
+        } else if self.struct_topo[ci] == 2 {
+            4 // express corridor
+        } else if self.struct_alive[ci] == 1 {
+            5 // regular building
+        } else if self.forest[ci] >= 0.25 {
+            6 // forest edge
+        } else if self.near_river_land[ci] == 1 || self.water[ci] > 0.68 {
+            7 // riverbank
+        } else {
+            0 // basin lane / open plain
+        }
     }
 
     pub fn step_n(&mut self, steps: u32) {

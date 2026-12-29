@@ -1,10 +1,12 @@
 // Single source of truth for WASM linear buffer indices (matches crates/strata-core/src/world/pack.rs).
 
 export const TELEMETRY_LEN = 54;
-export const FOCUS_LEN = 84;
+export const FOCUS_LEN = 86;
 export const ROLE_COUNT = 11;
 export const ROSTER_STRIDE = 12;
 export const OVERHEARD_LEN = 24;
+export const MAX_FOCUS_MEMORIALS = 8;
+export const MEMORIAL_STRIDE = 14;
 
 export const T = Object.freeze({
   YEAR: 0,
@@ -148,6 +150,25 @@ export const F = Object.freeze({
   FOLLOW_FY: 81,
   FOLLOW_WY: 82,
   FOLLOW_STANCE: 83,
+  GOAL_KIND: 84,
+  GOAL_DIST: 85,
+});
+
+export const M = Object.freeze({
+  SEQ: 0,
+  ID: 1,
+  SEX: 2,
+  ROLE: 3,
+  GEN: 4,
+  BIRTH_YEAR: 5,
+  DEATH_YEAR: 6,
+  AGE: 7,
+  CAUSE: 8,
+  BUILDS: 9,
+  COLLAPSES: 10,
+  PLACE: 11,
+  HEIR_ID: 12,
+  HEIR_REL: 13,
 });
 
 export const EV = Object.freeze({

@@ -449,6 +449,175 @@ impl StrataWorld {
         }
     }
 
+    pub(super) fn refresh_agent_goal(&mut self, a_idx: usize, night: f64, in_cat: bool) {
+        if in_cat {
+            self.agents[a_idx].goal_kind = 0;
+            self.agents[a_idx].goal_ttl = 0;
+            return;
+        }
+        let n = self.n;
+        let (ax, ay, satiety, gx, gy, ttl, kind) = {
+            let ag = &self.agents[a_idx];
+            (
+                ag.x,
+                ag.y,
+                ag.satiety,
+                ag.goal_x as usize,
+                ag.goal_y as usize,
+                ag.goal_ttl,
+                ag.goal_kind,
+            )
+        };
+        let arrived = kind != 0 && ax.abs_diff(gx) + ay.abs_diff(gy) <= 2;
+        if kind != 0 && ttl > 1 && !arrived {
+            self.agents[a_idx].goal_ttl = ttl - 1;
+            return;
+        }
+
+        let want_kind: u8 = if satiety < 0.45 {
+            1 // granary/food
+        } else if night > 0.55 {
+            4 // courtyard/hearth
+        } else {
+            let r = self.agent_rng.next_f64();
+            if self.bridge_crossing_count > 0 && r < 0.28 {
+                2 // cross-bank journey
+            } else if r < 0.55 {
+                3 // river/forest outing
+            } else if r < 0.78 {
+                4 // courtyard/hearth visit
+            } else {
+                5 // long roam
+            }
+        };
+
+        let mut best_xy = (ax, ay);
+        let mut found = false;
+
+        if want_kind == 2 && self.bridge_crossing_count > 0 {
+            let bi = self.agent_rng.range_usize(0, self.bridge_crossing_count);
+            let (bx, by) = self.bridge_crossings[bi];
+            let bxi = bx as isize;
+            let byi = by as isize;
+            let mut dx = bxi - ax as isize;
+            let mut dy = byi - ay as isize;
+            if dx.abs() + dy.abs() < 4 {
+                // Standing near/on the bridge: aim cleanly perpendicular or forward toward opposite bank
+                let d_pick = self.agent_rng.range_usize(0, 4);
+                let (ux, uy) = match d_pick {
+                    0 => (1isize, 0isize),
+                    1 => (-1, 0),
+                    2 => (0, 1),
+                    _ => (0, -1),
+                };
+                dx = ux;
+                dy = uy;
+            }
+            let mag = ((dx * dx + dy * dy) as f64).sqrt().max(1.0);
+            let push = self.agent_rng.range_usize(12, 26) as f64;
+            for attempt in 0..8 {
+                let jitter_x = if attempt == 0 { 0 } else { self.agent_rng.range_usize(0, 17) as isize - 8 };
+                let jitter_y = if attempt == 0 { 0 } else { self.agent_rng.range_usize(0, 17) as isize - 8 };
+                let tx = (bxi + ((dx as f64 / mag) * push).round() as isize + jitter_x)
+                    .clamp(2, n as isize - 3) as usize;
+                let ty = (byi + ((dy as f64 / mag) * push).round() as isize + jitter_y)
+                    .clamp(2, n as isize - 3) as usize;
+                let ti = ty * n + tx;
+                if self.water[ti] <= 0.68 {
+                    let b_cur = self.bank_id[ay * n + ax];
+                    let b_tgt = self.bank_id[ti];
+                    best_xy = (tx, ty);
+                    found = true;
+                    if b_cur >= 0 && b_tgt >= 0 && b_cur != b_tgt {
+                        break;
+                    }
+                }
+            }
+        }
+
+        if !found {
+            let (min_d, max_d) = if want_kind == 4 && night > 0.55 {
+                (8isize, 22isize)
+            } else if want_kind == 1 {
+                (10isize, 30isize)
+            } else if want_kind == 5 {
+                (14isize, 44isize)
+            } else {
+                (12isize, 36isize)
+            };
+            let mut fallback = None;
+            for _ in 0..12 {
+                let ang = self.agent_rng.next_f64() * core::f64::consts::TAU;
+                let dist = self.agent_rng.range_usize(min_d as usize, max_d as usize + 1) as f64;
+                let tx = (ax as f64 + ang.cos() * dist).round().clamp(2.0, (n - 3) as f64) as usize;
+                let ty = (ay as f64 + ang.sin() * dist).round().clamp(2.0, (n - 3) as f64) as usize;
+                let ti = ty * n + tx;
+                if self.water[ti] > 0.68 && self.struct_alive[ti] == 0 {
+                    continue;
+                }
+                if fallback.is_none() {
+                    fallback = Some((tx, ty));
+                }
+                let ok = match want_kind {
+                    1 => self.granary_food[ti] > 0.20 || self.tile_food[ti] > 0.35,
+                    3 => self.forest[ti] > 0.25 || self.near_river_land[ti] == 1,
+                    4 => self.struct_topo[ti] == 1 || self.struct_alive[ti] == 1,
+                    _ => true,
+                };
+                if ok {
+                    best_xy = (tx, ty);
+                    found = true;
+                    break;
+                }
+            }
+            if !found {
+                if let Some(fb) = fallback {
+                    best_xy = fb;
+                    found = true;
+                }
+            }
+        }
+
+        let ag = &mut self.agents[a_idx];
+        if found && best_xy != (ax, ay) {
+            let d = best_xy.0.abs_diff(ax) + best_xy.1.abs_diff(ay);
+            ag.goal_x = best_xy.0 as u16;
+            ag.goal_y = best_xy.1 as u16;
+            ag.goal_kind = want_kind;
+            ag.goal_ttl = (d.saturating_mul(4)).clamp(40, 180) as u16;
+        } else {
+            ag.goal_kind = 0;
+            ag.goal_ttl = 0;
+        }
+    }
+
+    #[inline]
+    pub(super) fn nav_waypoint_for(&self, ax: usize, ay: usize, gx: usize, gy: usize) -> (usize, usize) {
+        if self.bridge_crossing_count == 0 {
+            return (gx, gy);
+        }
+        let n = self.n;
+        let ba = self.bank_id[ay * n + ax];
+        let bg = self.bank_id[gy * n + gx];
+        if ba >= 0 && bg >= 0 && ba != bg {
+            let mut best = (gx, gy);
+            let mut best_cost = usize::MAX;
+            for &(bx, by) in &self.bridge_crossings[..self.bridge_crossing_count] {
+                let bxu = bx as usize;
+                let byu = by as usize;
+                let cost = ax.abs_diff(bxu) + ay.abs_diff(byu) + gx.abs_diff(bxu) + gy.abs_diff(byu);
+                if cost < best_cost {
+                    best_cost = cost;
+                    best = (bxu, byu);
+                }
+            }
+            if ax.abs_diff(best.0) + ay.abs_diff(best.1) > 1 {
+                return best;
+            }
+        }
+        (gx, gy)
+    }
+
     pub(super) fn step_agents(&mut self) {
         let n = self.n;
         let dirs: [(isize, isize); 5] = [(0, 0), (1, 0), (-1, 0), (0, 1), (0, -1)];
@@ -548,6 +717,20 @@ impl StrataWorld {
                 continue;
             }
 
+            // v2.9.0 Refresh purposeful errand destination & cross-bank bridge waypoint
+            self.refresh_agent_goal(a_idx, night, in_cat);
+            let (goal_kind, goal_x, goal_y, last_dir) = {
+                let ag = &self.agents[a_idx];
+                (ag.goal_kind, ag.goal_x as usize, ag.goal_y as usize, ag.last_dir)
+            };
+            let waypoint = if goal_kind != 0 && !in_cat {
+                Some(self.nav_waypoint_for(ax, ay, goal_x, goal_y))
+            } else {
+                None
+            };
+            let on_bridge_now = alive == 2;
+            let rev_dir = opposite_dir(last_dir);
+
             // pymdp Active Inference Policy Precision: P(u) = softmax(gamma(b_gut) * neg_efe + lnE_L3)
             let gamma = (1.85 * (0.42 * gut_tone).exp()).clamp(0.75, 4.2);
             let [w_fert, w_strata, w_trail] = niche;
@@ -626,17 +809,69 @@ impl StrataWorld {
                 let st_bonus = if alive != 0 {
                     (self.struct_p[ni] as f64) * 0.28
                         + (self.struct_r[ni] as f64) * rho_stick * 0.45
-                        + if alive == 2 { if self.bridge_closed[ni] == 1 { 1.05 } else { 0.22 } } else { 0.0 }
-                        + if topo == 2 { 0.48 } else if topo == 3 { 0.55 } else { 0.0 }
+                        + if alive == 2 {
+                            if on_bridge_now {
+                                0.0 // Do not trap residents on bridges once already crossing!
+                            } else if self.bridge_closed[ni] == 1 {
+                                0.48
+                            } else {
+                                0.14
+                            }
+                        } else {
+                            0.0
+                        }
+                        + if topo == 2 { 0.42 } else if topo == 3 { 0.50 } else { 0.0 }
                 } else if topo == 1 {
-                    0.62 // Enclosed courtyard sanctuary attraction
+                    0.42 // Enclosed courtyard attraction without trapping
                 } else {
                     0.0
                 } + night_pull;
 
+                // v2.9.0 Anti-trapping bridge crossing + goal steering + directional momentum
+                let mut bridge_flow = 0.0_f64;
+                if on_bridge_now {
+                    if d == 0 {
+                        bridge_flow = -0.75;
+                    } else if last_dir != 0 && d as u8 == last_dir {
+                        bridge_flow = 1.15;
+                    } else if alive != 2 && self.water[ni] <= 0.68 && (last_dir == 0 || d as u8 != rev_dir) {
+                        bridge_flow = 0.95;
+                    } else if last_dir != 0 && d as u8 == rev_dir {
+                        bridge_flow = -0.90;
+                    }
+                }
+                let inertia = if !on_bridge_now && last_dir != 0 {
+                    if d as u8 == last_dir {
+                        0.26
+                    } else if d as u8 == rev_dir {
+                        -0.55
+                    } else {
+                        0.0
+                    }
+                } else {
+                    0.0
+                };
+                let goal_steer = if let Some((wx, wy)) = waypoint {
+                    if d == 0 {
+                        -0.65
+                    } else {
+                        let d_cur = ax.abs_diff(wx) + ay.abs_diff(wy);
+                        let d_new = nx.abs_diff(wx) + ny.abs_diff(wy);
+                        if d_new < d_cur {
+                            1.30
+                        } else if d_new > d_cur {
+                            -0.45
+                        } else {
+                            0.0
+                        }
+                    }
+                } else {
+                    0.0
+                };
+
                 let food_avail = (self.tile_food[ni] + self.granary_food[ni].min(1.0)) as f64;
-                let bridge_forage = if alive == 2 && self.bridge_closed[ni] == 1 && cur_satiety < 0.50 {
-                    0.45 * hunger_drive
+                let bridge_forage = if !on_bridge_now && alive == 2 && self.bridge_closed[ni] == 1 && cur_satiety < 0.50 {
+                    0.35 * hunger_drive
                 } else {
                     0.0
                 };
@@ -672,8 +907,12 @@ impl StrataWorld {
                     + bridge_forage
                     + social_pull
                     + follow_steer
+                    + bridge_flow
+                    + inertia
+                    + goal_steer
                     - enclose_pen
                     - crowd_pen
+                    - 0.55 * (self.soil_fatigue[ni] as f64)
                     - 1.70 * g_scar * (self.shared_scar[ni] as f64)
                     + st_bonus
                     - ((self.elevation[ni] as f64) - cur_elev).abs();
@@ -754,6 +993,7 @@ impl StrataWorld {
                 ag.target_y = ny;
                 ag.fx += (nx as f32 - ag.fx) * 0.35;
                 ag.fy += (ny as f32 - ag.fy) * 0.35;
+                ag.last_dir = chosen as u8;
             }
 
             self.trails[new_idx] = (self.trails[new_idx] + 0.045).min(1.0);

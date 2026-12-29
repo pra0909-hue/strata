@@ -16,6 +16,7 @@ impl StrataWorld {
 
         let mut cur_infected = 0u32;
         let mut hungry_now = 0usize;
+        let mut hub_health_changed = false;
         for ag in &mut self.agents {
             if ag.satiety < 0.32 {
                 hungry_now += 1;
@@ -29,6 +30,7 @@ impl StrataWorld {
                     if ag.disease_ticks >= 5 {
                         ag.health_state = 2;
                         ag.disease_ticks = 0;
+                        hub_health_changed = true;
                         if focused_id != 0 && ag.id == focused_id {
                             self.focus_recent_events |= 1 << 17; // fever_onset
                         }
@@ -45,6 +47,7 @@ impl StrataWorld {
                     if ag.disease_ticks >= dur {
                         ag.health_state = 3;
                         ag.disease_ticks = 0;
+                        hub_health_changed = true;
                         ag.acquired_immunity = (ag.acquired_immunity + 0.85).min(0.95);
                         ag.strain_seen = self.active_strain_id;
                         if focused_id != 0 && ag.id == focused_id {
@@ -175,6 +178,9 @@ impl StrataWorld {
             self.epidemic_cooldown = (self.ticks_per_season * 28) as u32;
         }
         self.infected_count = cur_infected;
+        if hub_health_changed {
+            self.rebuild_follow_caches();
+        }
     }
 
 }

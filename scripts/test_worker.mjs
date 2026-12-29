@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import worker from "../worker/index.js";
-import { T, F, R, OH, TELEMETRY_LEN, FOCUS_LEN, ROSTER_STRIDE, OVERHEARD_LEN } from "../web/js/protocol.js";
+import { T, F, R, OH, M, TELEMETRY_LEN, FOCUS_LEN, ROSTER_STRIDE, OVERHEARD_LEN, MEMORIAL_STRIDE, MAX_FOCUS_MEMORIALS } from "../web/js/protocol.js";
 
 // Minimal in-memory Cloudflare KV mock
 class MockKV {
@@ -66,12 +66,13 @@ function makeReq(path, { method = "GET", headers = {}, body = null } = {}) {
 const VALID_SNAP_B64 = Buffer.from("STRATA01\x03\x00\x00\x00\x00\x00\x00\x00mockpayload", "binary").toString("base64");
 
 async function run() {
-  // 1. Health check v2.8.0
+  // 1. Health check v2.9.0
   {
     const res = await worker.fetch(makeReq("/api/health"), env, ctx);
     assert.equal(res.status, 200);
     const json = await res.json();
-    assert.equal(json.version, "2.8.0");
+    assert.equal(json.version, "2.9.0");
+    assert.equal(json.default_model, "gemini-4-hydrogen");
     assert.equal(json.cloud_worlds, true);
     assert.ok(Array.isArray(json.features));
     assert.ok(json.features.includes("shadow_map"));
@@ -85,6 +86,7 @@ async function run() {
     assert.ok(json.features.includes("emergent_roles_roster"));
     assert.ok(json.features.includes("crisis_followership_enclosure"));
     assert.ok(json.features.includes("overheard_whispers"));
+    assert.ok(json.features.includes("purposeful_travel_living_cycles_memorials"));
   }
 
   // 2. Publish 2 worlds (different titles & weather)
@@ -252,6 +254,7 @@ async function run() {
     assert.equal(tVals.length, TELEMETRY_LEN);
     assert.deepEqual(tVals, Array.from({ length: TELEMETRY_LEN }, (_, i) => i));
     const fVals = Object.values(F).sort((a, b) => a - b);
+    assert.equal(FOCUS_LEN, 86);
     assert.equal(fVals.length, FOCUS_LEN);
     assert.deepEqual(fVals, Array.from({ length: FOCUS_LEN }, (_, i) => i));
     const rVals = Object.values(R).sort((a, b) => a - b);
@@ -260,6 +263,11 @@ async function run() {
     const ohVals = Object.values(OH).sort((a, b) => a - b);
     assert.equal(ohVals.length, OVERHEARD_LEN);
     assert.deepEqual(ohVals, Array.from({ length: OVERHEARD_LEN }, (_, i) => i));
+    const mVals = Object.values(M).sort((a, b) => a - b);
+    assert.equal(MEMORIAL_STRIDE, 14);
+    assert.equal(MAX_FOCUS_MEMORIALS, 8);
+    assert.equal(mVals.length, MEMORIAL_STRIDE);
+    assert.deepEqual(mVals, Array.from({ length: MEMORIAL_STRIDE }, (_, i) => i));
   }
 
   // 9. Great Flood (kind=5) & cascading arch bridge collapse chronicle/chat
@@ -700,7 +708,140 @@ async function run() {
     assert.ok(!FORBIDDEN_RE.test(combined), `Forbidden term leaked in Group 14 chronicle: ${combined}`);
   }
 
-  console.log("Worker v2.8.0 contract tests PASSED (14/14 groups)");
+  // 15. v2.9.0 child-grade kanji, 1-year gap non-repetition, model migration & thinkingLevel
+  {
+    const BAD_JOIN_RE = /だぜけど|よけど|じゃけど|のよけど|だよねけど|のさけど/;
+    const FORBIDDEN_RE = /IQ|知能指数|ギフテッド|cog_potential|6シグマ|偏差値|異才の匠|暴君|救世主|カリスマ|支配度/i;
+    const CHILD_HARD_RE = /(?:崩壊|崩落|瓦礫|尖塔|瘴気|緊迫|湿潤|遺構|補修|継承|境界|警戒|物騒|切妻|藍石板|備蓄|穀物|流行り病|精巧|往来|作柄|囲い込|鬱蒼|飢饉|疫病|臨界|陥没|澱|気配|軒先|石畳|石組|石倉|路地|中庭|濃霧)/;
+    const childPrompts = [
+      "今どう？",
+      "食事は足りてる？",
+      "病気は大丈夫？",
+      "この街や橋はどう？",
+      "古い石や技の話は？",
+      "みんなが集まってる人の噂は？"
+    ];
+    let tested = 0;
+    for (let r = 0; r < 11; r++) {
+      for (const sex of ["male", "female"]) {
+        for (const msg of childPrompts) {
+          tested += 1;
+          const res = await worker.fetch(makeReq("/api/chat", {
+            method: "POST",
+            headers: { "CF-Connecting-IP": `198.51.101.${10 + Math.floor(tested / 25)}` },
+            body: {
+              user_message: msg,
+              perception: {
+                citizen_id: 900 + r,
+                age_years: 10,
+                sex,
+                role_tag: r,
+                place_desc: "四方を壁に支えられた高層尖塔の足元",
+                season_label: "凍結の冬",
+                weather_label: "濃霧",
+                dialect_label: "西岸・藍石板屋根の地区",
+                somatic_state: "胸の奥がざわつき、周囲の物音に神経が尖っている",
+                satiety_label: "空腹で少し力が出ない",
+                last_meal_label: "石倉の備蓄穀物",
+                goal_kind: 2,
+                goal_dist: 18,
+                goal_label: "橋をわたって川のむこうへ",
+                near_ooparts: 1,
+                near_lost_ooparts: 1,
+                closed_bridges: 3,
+                bridges_collapsed_total: 1,
+                granary_count: 5,
+                infected_count: 14,
+                near_sick: 2,
+                open_gathering_eras: 2,
+                closed_enclosure_eras: 1,
+                carrying_rumor: true,
+                rumor_tone_hint: "少し物騒な気配"
+              }
+            }
+          }), env, ctx);
+          assert.equal(res.status, 200);
+          const json = await res.json();
+          assert.ok(!CHILD_HARD_RE.test(json.reply), `Hard kanji in child reply (r=${r}, ${sex}, ${msg}): ${json.reply} [matched: ${json.reply.match(CHILD_HARD_RE)?.[0]}]`);
+          assert.ok(!BAD_JOIN_RE.test(json.reply), `Bad join in child reply: ${json.reply}`);
+          assert.ok(!FORBIDDEN_RE.test(json.reply), `Forbidden term in child reply: ${json.reply}`);
+        }
+      }
+    }
+    assert.equal(tested, 132);
+
+    // 1-year gap non-repetition check
+    const gapRes = await worker.fetch(makeReq("/api/chat", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.101.200" },
+      body: {
+        user_message: "元気？",
+        past_conversation_summary: "1年前に同じことを聞いた",
+        perception: {
+          citizen_id: 950,
+          age_years: 28,
+          sex: "female",
+          time_gap_years: 1.0,
+          time_gap_label: "1年ぶり",
+          place_desc: "川を跨ぐ橋のたもと",
+          goal_kind: 2,
+          goal_dist: 14,
+          goal_label: "橋を渡って対岸へ"
+        }
+      }
+    }), env, ctx);
+    assert.equal(gapRes.status, 200);
+    const gj = await gapRes.json();
+    assert.ok(gj.reply.includes("1年"), `Expected 1年 mention in gap reply: ${gj.reply}`);
+    assert.ok(!/何度も|同じこと|さっきも/.test(gj.reply), `Unexpected repetition scolding: ${gj.reply}`);
+
+    // Model migration & thinkingLevel check via mocked Gemini endpoint
+    const prevFetch = globalThis.fetch;
+    const seen = [];
+    globalThis.fetch = async (url, opts) => {
+      const u = String(url);
+      if (u.includes("generativelanguage.googleapis.com")) {
+        const body = JSON.parse(opts.body);
+        seen.push({ url: u, thinkingLevel: body.generationConfig?.thinkingConfig?.thinkingLevel });
+        return new Response(JSON.stringify({
+          candidates: [{ content: { parts: [{ text: JSON.stringify({ reply: "風がすずしいよ。", inner_delusion: "おもしろい声", valence: 0.1, arousal: 0.2, scent_delta: 0.02, fear_delta: 0.0 }) }] } }]
+        }), { status: 200, headers: { "Content-Type": "application/json" } });
+      }
+      return prevFetch(url, opts);
+    };
+    try {
+      for (const [reqModel, expectModel, expectThink, ip] of [
+        ["gemini-helium", "gemini-4-hydrogen", "LOW", "198.51.101.210"],
+        ["gemini-3.8-flash", "gemini-3.8-flash", "LOW", "198.51.101.211"],
+        ["gemini-3.5-flash-lite", "gemini-3.5-flash-lite", "MINIMAL", "198.51.101.212"]
+      ]) {
+        const r = await worker.fetch(makeReq("/api/chat", {
+          method: "POST",
+          headers: { "CF-Connecting-IP": ip },
+          body: {
+            user_message: "今どう？",
+            api_key: "test-byok-key",
+            model: reqModel,
+            perception: { citizen_id: 960, age_years: 22, sex: "male" }
+          }
+        }), env, ctx);
+        assert.equal(r.status, 200);
+        const j = await r.json();
+        assert.equal(j.source, `${expectModel}-byok`);
+      }
+      assert.equal(seen.length, 3);
+      assert.ok(seen[0].url.includes("/models/gemini-4-hydrogen:generateContent"));
+      assert.equal(seen[0].thinkingLevel, "LOW");
+      assert.ok(seen[1].url.includes("/models/gemini-3.8-flash:generateContent"));
+      assert.equal(seen[1].thinkingLevel, "LOW");
+      assert.ok(seen[2].url.includes("/models/gemini-3.5-flash-lite:generateContent"));
+      assert.equal(seen[2].thinkingLevel, "MINIMAL");
+    } finally {
+      globalThis.fetch = prevFetch;
+    }
+  }
+
+  console.log("Worker v2.9.0 contract tests PASSED (15/15 groups)");
 }
 
 run().catch((err) => {

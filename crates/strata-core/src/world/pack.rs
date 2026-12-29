@@ -673,6 +673,33 @@ impl StrataWorld {
         self.focus_packed[81] = follow_fy;
         self.focus_packed[82] = follow_wy;
         self.focus_packed[83] = follow_stance;
+        let goal_dist = if ag.goal_kind != 0 {
+            ag.x.abs_diff(ag.goal_x as usize) + ag.y.abs_diff(ag.goal_y as usize)
+        } else {
+            0
+        };
+        self.focus_packed[84] = ag.goal_kind as f64;
+        self.focus_packed[85] = goal_dist as f64;
+
+        self.focus_memorial_packed.fill(0.0);
+        for idx_m in 0..self.focus_memorial_len.min(MAX_FOCUS_MEMORIALS) {
+            let mem = self.focus_memorials[idx_m];
+            let o = idx_m * MEMORIAL_STRIDE;
+            self.focus_memorial_packed[o] = mem.seq as f64;
+            self.focus_memorial_packed[o + 1] = mem.citizen_id as f64;
+            self.focus_memorial_packed[o + 2] = mem.sex as f64;
+            self.focus_memorial_packed[o + 3] = mem.role_tag as f64;
+            self.focus_memorial_packed[o + 4] = mem.generation as f64;
+            self.focus_memorial_packed[o + 5] = mem.birth_year as f64;
+            self.focus_memorial_packed[o + 6] = mem.death_year as f64;
+            self.focus_memorial_packed[o + 7] = mem.age_years as f64;
+            self.focus_memorial_packed[o + 8] = mem.cause as f64;
+            self.focus_memorial_packed[o + 9] = mem.structures_built as f64;
+            self.focus_memorial_packed[o + 10] = mem.collapses_survived as f64;
+            self.focus_memorial_packed[o + 11] = mem.place_code as f64;
+            self.focus_memorial_packed[o + 12] = mem.heir_id as f64;
+            self.focus_memorial_packed[o + 13] = mem.heir_relation as f64;
+        }
         self.sync_overheard_pair(ag_idx);
     }
 
@@ -855,7 +882,7 @@ impl StrataWorld {
         let weather_active = (self.weather_kind == 2 || self.weather_kind == 3 || self.weather_kind == 4)
             && self.weather_intensity > 0.30;
         let night = self.night_factor();
-        let nonce = ((self.tick / 12) as u32) ^ ((self.day_seconds as u32) / 10);
+        let nonce = ((self.tick / 6) as u32) ^ ((self.day_seconds as u32) / 5);
 
         let mut best: Option<(f32, usize, usize, u8, f64, u8)> = None;
         for p in 0..cand_len {
@@ -910,31 +937,41 @@ impl StrataWorld {
                         }
                     }
                 }
-                let (topic, urgent, base_score) = if oopart_near || has_master {
-                    (1u8, 1.0_f64, 3.2_f32)
-                } else if a.health_state == 1
+                // v2.9.0 Collect ALL matching topics into a stack array to eliminate rigid priority lock-in
+                let mut cand_topics: [(u8, f64, f32); 12] = [(0, 0.0, 0.0); 12];
+                let mut t_len = 0usize;
+                let mut push_topic = |id: u8, urg: f64, w: f32| {
+                    if t_len < 12 {
+                        cand_topics[t_len] = (id, urg, w);
+                        t_len += 1;
+                    }
+                };
+                if oopart_near || has_master {
+                    push_topic(1, 1.0, 1.55);
+                }
+                if a.health_state == 1
                     || a.health_state == 2
                     || b.health_state == 1
                     || b.health_state == 2
                     || ((a.health_state == 3 || a.role_tag == 9 || b.health_state == 3 || b.role_tag == 9)
                         && self.infected_count >= 6)
                 {
-                    (2u8, 1.0_f64, 3.0_f32)
-                } else if near_closed_hub && scarcity_now {
-                    (11u8, 1.0_f64, 2.9_f32)
-                } else if near_open_hub {
-                    (10u8, 1.0_f64, 2.8_f32)
-                } else if weather_active {
+                    let severe = a.health_state == 2 || b.health_state == 2;
+                    push_topic(2, 1.0, if severe { 2.6 } else { 1.6 });
+                }
+                if weather_active {
                     let urg = if self.weather_kind == 2 || self.weather_kind == 3 { 1.0 } else { 0.0 };
-                    (3u8, urg, 2.5_f32)
-                } else if a.role_tag == 8
+                    push_topic(3, urg, if self.weather_kind == 3 { 2.6 } else { 1.45 });
+                }
+                if a.role_tag == 8
                     || b.role_tag == 8
                     || is_near_bridge(a.x, a.y)
                     || is_near_bridge(b.x, b.y)
                 {
                     let urg = if self.bridges_collapsed_total > 0 { 1.0 } else { 0.0 };
-                    (4u8, urg, 2.2_f32)
-                } else if a.satiety < 0.38
+                    push_topic(4, urg, 1.40);
+                }
+                if a.satiety < 0.38
                     || b.satiety < 0.38
                     || a.role_tag == 5
                     || a.role_tag == 6
@@ -945,23 +982,50 @@ impl StrataWorld {
                     || is_near_granary(a.x, a.y)
                     || is_near_granary(b.x, b.y)
                 {
-                    (5u8, 0.0_f64, 1.9_f32)
-                } else if bond_kind != 0 {
-                    (6u8, 0.0_f64, 2.0_f32)
-                } else if a.rumor_strength > 0.16 || b.rumor_strength > 0.16 {
-                    (7u8, 0.0_f64, 1.85_f32)
-                } else if night > 0.45 || a.state == 4 || b.state == 4 {
-                    (8u8, 0.0_f64, 1.7_f32)
-                } else {
-                    (9u8, 0.0_f64, 1.3_f32)
-                };
+                    let hungry = a.satiety < 0.25 || b.satiety < 0.25;
+                    push_topic(5, if hungry { 1.0 } else { 0.0 }, if hungry { 2.6 } else { 1.35 });
+                }
+                if bond_kind != 0 {
+                    push_topic(6, 0.0, 1.45);
+                }
+                if a.rumor_strength > 0.16 || b.rumor_strength > 0.16 {
+                    push_topic(7, 0.0, 1.30);
+                }
+                if night > 0.45 || a.state == 4 || b.state == 4 {
+                    push_topic(8, 0.0, 1.25);
+                }
+                if near_open_hub {
+                    push_topic(10, 1.0, 1.50);
+                }
+                if near_closed_hub && scarcity_now {
+                    push_topic(11, 1.0, 1.70);
+                }
+                if (a.goal_kind != 0 && a.goal_kind != 4) || (b.goal_kind != 0 && b.goal_kind != 4) {
+                    push_topic(12, 0.0, 1.35);
+                }
+                push_topic(9, 0.0, 1.00);
+
+                let pair_hash = a.id.wrapping_mul(2_654_435_761)
+                    ^ b.id.wrapping_mul(2_246_822_519)
+                    ^ nonce.wrapping_mul(0x9E37_79B9);
+                let mut total_w = 0.0_f32;
+                for &(_, _, w) in &cand_topics[..t_len] {
+                    total_w += w;
+                }
+                let mut pick_w = ((pair_hash >> 8) & 0xFFFF) as f32 / 65535.0 * total_w;
+                let (mut topic, mut urgent, mut base_score) = cand_topics[0];
+                for &(tid, turg, tw) in &cand_topics[..t_len] {
+                    pick_w -= tw;
+                    if pick_w <= 0.0 {
+                        topic = tid;
+                        urgent = turg;
+                        base_score = tw;
+                        break;
+                    }
+                }
 
                 let proximity = (4 - pair_d.min(3)) as f32 * 0.20;
-                let jitter = ((a.id.wrapping_mul(2_654_435_761)
-                    ^ b.id.wrapping_mul(2_246_822_519)
-                    ^ nonce.wrapping_mul(0x9E37_79B9))
-                    & 0xFFFF) as f32
-                    / 65535.0;
+                let jitter = (pair_hash & 0xFFFF) as f32 / 65535.0;
                 let score = base_score + proximity + jitter * 2.1;
                 if best.map(|x| score > x.0).unwrap_or(true) {
                     best = Some((score, ia, ib, topic, urgent, bond_kind));

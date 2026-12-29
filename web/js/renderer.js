@@ -1,6 +1,6 @@
-import { T, F } from "./protocol.js?v=280";
-import { mat4Perspective, mat4Ortho, mat4LookAt, mat4Mul, mat4Invert, vec4Transform } from "./math.js?v=280";
-import { getFocusSex, describeBondKind } from "./describe.js?v=280";
+import { T, F } from "./protocol.js?v=290";
+import { mat4Perspective, mat4Ortho, mat4LookAt, mat4Mul, mat4Invert, vec4Transform } from "./math.js?v=290";
+import { getFocusSex, describeBondKind } from "./describe.js?v=290";
 import {
   linkProgram,
   createTerrainGridIndices,
@@ -18,7 +18,7 @@ import {
   TREE_3D_VS, TREE_3D_FS,
   AGENT_3D_VS, AGENT_3D_FS,
   PARTICLE_VS, PARTICLE_FS
-} from "./shaders.js?v=280";
+} from "./shaders.js?v=290";
 
 const DRAMA_ICONS = ['', '💬', '⚠', '🔥', '⚒', '☂', '🌾'];
 const DRAMA_COLORS = ['', 'rgba(183,152,255,0.85)', 'rgba(248,113,113,0.9)', 'rgba(251,146,60,0.88)', 'rgba(124,196,181,0.85)', 'rgba(96,165,250,0.9)', 'rgba(251,191,36,0.90)'];
@@ -29,7 +29,7 @@ export class StrataRenderer {
     this.hudCanvas = hudCanvas;
     this.hudCtx = hudCanvas.getContext('2d');
     this.gl = glCanvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
-    if (!this.gl) throw new Error('WebGL2 is required for STRATA v2.8 3D rendering.');
+    if (!this.gl) throw new Error('WebGL2 is required for STRATA v2.9 3D rendering.');
 
     this.gridN = gridN;
     this.cells = gridN * gridN;

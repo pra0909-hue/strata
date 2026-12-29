@@ -773,7 +773,7 @@ mod tests {
             let topic = w.overheard_packed[1] as u32;
             let a_id = w.overheard_packed[3] as u32;
             let b_id = w.overheard_packed[12] as u32;
-            assert!((1..=11).contains(&topic));
+            assert!((1..=12).contains(&topic));
             assert_ne!(a_id, b_id);
         }
         assert!(w.matter_error < 1e-8);
@@ -855,7 +855,7 @@ mod tests {
             }
         }
 
-        // Part C: 128x128 25-year verification + v7 snapshot bit-exact continuation
+        // Part C: 128x128 25-year verification + v8 snapshot bit-exact continuation
         let mut w = StrataWorld::new(4201, 128);
         w.step_n(25 * 4 * 60);
         println!(
@@ -869,7 +869,7 @@ mod tests {
         assert_eq!(w.telemetry_packed[53] as u32, w.closed_enclosure_eras);
 
         let snap = w.save_snapshot();
-        let mut restored = StrataWorld::load_snapshot(&snap).expect("v7 snapshot load failed");
+        let mut restored = StrataWorld::load_snapshot(&snap).expect("v8 snapshot load failed");
         assert_eq!(restored.open_gathering_eras, w.open_gathering_eras);
         assert_eq!(restored.closed_enclosure_eras, w.closed_enclosure_eras);
         assert_eq!(restored.era_open_counted_year, w.era_open_counted_year);
@@ -881,6 +881,109 @@ mod tests {
         assert_eq!(restored.open_gathering_eras, w.open_gathering_eras);
         assert_eq!(restored.closed_enclosure_eras, w.closed_enclosure_eras);
         assert_eq!(restored.peak_hub_followers, w.peak_hub_followers);
+        assert!(restored.matter_error < 1e-8);
+    }
+
+    #[test]
+    fn test_purposeful_travel_living_cycles_and_focus_memorial_ring() {
+        // 1. Purposeful travel & bridge anti-trapping
+        let mut w = StrataWorld::new(4201, 128);
+        w.step_n(12 * 4 * 60);
+        let sample: Vec<(u32, usize, usize)> = w.agents.iter().take(24).map(|a| (a.id, a.x, a.y)).collect();
+        let mut max_disp = 0usize;
+        let mut sum_disp = 0usize;
+        let mut tracked = 0usize;
+        w.step_n(40);
+        for (id, sx, sy) in sample {
+            if let Some(ag) = w.agents.iter().find(|a| a.id == id) {
+                let d = ag.x.abs_diff(sx) + ag.y.abs_diff(sy);
+                sum_disp += d;
+                if d > max_disp {
+                    max_disp = d;
+                }
+                tracked += 1;
+            }
+        }
+        let mean_disp = (sum_disp as f64) / (tracked.max(1) as f64);
+        println!("v2.9 travel: tracked={tracked} mean_disp={mean_disp:.2} max_disp={max_disp}");
+        assert!(max_disp >= 8, "Expected purposeful citizen travel >= 8 tiles, got max_disp={max_disp}");
+        assert!(mean_disp >= 3.0, "Expected meaningful mean displacement >= 3.0 tiles, got {mean_disp:.2}");
+
+        // Place focused resident on a closed bridge if present and step real-time to verify bridge exit
+        if let Some((bi, _)) = w.struct_alive.iter().enumerate().find(|(i, &a)| a == 2 && w.bridge_closed[*i] == 1) {
+            let bx = bi % w.n;
+            let by = bi / w.n;
+            let fid = w.agents[0].id;
+            w.agents[0].x = bx;
+            w.agents[0].y = by;
+            w.agents[0].target_x = bx;
+            w.agents[0].target_y = by;
+            w.agents[0].fx = bx as f32;
+            w.agents[0].fy = by as f32;
+            w.agents[0].goal_kind = 0;
+            w.agents[0].goal_ttl = 0;
+            w.agents[0].last_dir = 0;
+            w.focus_by_id(fid);
+            for _ in 0..80 {
+                w.step_realtime(1.0, 0.5);
+            }
+            let ag = w.agents.iter().find(|a| a.id == fid).unwrap();
+            let bridge_dist = ag.x.abs_diff(bx) + ag.y.abs_diff(by);
+            println!("v2.9 bridge exit: start=({bx},{by}) end=({},{}) disp={bridge_dist}", ag.x, ag.y);
+            assert!(bridge_dist >= 3, "Resident stayed trapped near bridge ({bx},{by}) -> ({},{})", ag.x, ag.y);
+        }
+
+        // 2. Living 10-year urban cycles (Y10..Y45)
+        let mut min_structs = usize::MAX;
+        let mut max_structs = 0usize;
+        for _y in 12..45 {
+            w.step_n(4 * 60);
+            let sc = w.struct_alive.iter().filter(|&&a| a != 0).count();
+            min_structs = min_structs.min(sc);
+            max_structs = max_structs.max(sc);
+        }
+        let swing = max_structs.saturating_sub(min_structs);
+        println!("v2.9 urban cycle Y12..Y45: min={min_structs} max={max_structs} swing={swing} mass_err={:.3e}", w.matter_error);
+        assert!(swing >= 40, "Expected dynamic urban swing >= 40 structs across Y12..Y45, got {swing}");
+        assert!(w.matter_error < 1e-8);
+
+        // 3. Focus lineage memorial ring across multi-generation fast-forward + v8 snapshot round-trip
+        let mut wm = StrataWorld::new(4201, 64);
+        wm.step_n(4 * 60);
+        // Focus an older resident and accelerate aging so multiple lineage generations pass
+        let eldest_id = wm.agents.iter().max_by(|a, b| a.age_years.total_cmp(&b.age_years)).unwrap().id;
+        wm.focus_by_id(eldest_id);
+        for _ in 0..3 {
+            if let Some(ag) = wm.agents.iter_mut().find(|a| a.id == wm.focused_agent_id) {
+                ag.age_years = 78.0;
+                ag.energy = 0.05;
+                ag.satiety = 0.01;
+                ag.hunger_ticks = 40;
+            }
+            wm.step_n(60);
+        }
+        wm.sync_render_buffers();
+        println!("v2.9 memorials: seq={} len={} hops={}", wm.focus_memorial_seq, wm.focus_memorial_len, wm.focus_generation_hops);
+        assert!(wm.focus_memorial_len >= 1, "Expected >=1 memorial entry recorded across forced generation hops");
+        assert_eq!(wm.focus_memorial_packed[0] as u32, wm.focus_memorials[0].seq);
+        assert_eq!(wm.focus_memorial_packed[1] as u32, wm.focus_memorials[0].citizen_id);
+        assert_eq!(wm.focus_packed.len(), crate::world::FOCUS_LEN);
+
+        let snap = wm.save_snapshot();
+        let mut restored = StrataWorld::load_snapshot(&snap).expect("v8 memorial snapshot load failed");
+        assert_eq!(restored.focus_memorial_seq, wm.focus_memorial_seq);
+        assert_eq!(restored.focus_memorial_len, wm.focus_memorial_len);
+        assert_eq!(restored.focus_memorials[0].citizen_id, wm.focus_memorials[0].citizen_id);
+        assert_eq!(restored.focus_memorials[0].place_code, wm.focus_memorials[0].place_code);
+        assert_eq!(restored.soil_fatigue[0].to_bits(), wm.soil_fatigue[0].to_bits());
+        assert_eq!(restored.agents[0].goal_x, wm.agents[0].goal_x);
+        assert_eq!(restored.agents[0].goal_y, wm.agents[0].goal_y);
+        assert_eq!(restored.agents[0].goal_kind, wm.agents[0].goal_kind);
+        assert_eq!(restored.agents[0].last_dir, wm.agents[0].last_dir);
+        wm.step_n(20);
+        restored.step_n(20);
+        assert_eq!(restored.srp.state_matrix, wm.srp.state_matrix);
+        assert_eq!(restored.focus_memorial_seq, wm.focus_memorial_seq);
         assert!(restored.matter_error < 1e-8);
     }
 }

@@ -100,6 +100,10 @@ impl StrataWorld {
         let harvest_mul: f32 = (if in_cat { 0.42 } else { 1.0 })
             * (if w_kind == 3 { 0.62 } else { 1.0 })
             * (if harsh_winter { 0.55 } else { 1.0 });
+        // v2.9.0 ~33-year urban boom/ebb cycle for visible 10-year skyline shifts
+        let era_boom = ((self.year as f64) * 0.19 + self.planet_mineral_shift * 3.1).sin();
+        let boom01 = (0.5 + 0.5 * era_boom).clamp(0.0, 1.0);
+        let boom01_f32 = boom01 as f32;
 
         // Mark tiles tended by capable caretakers (visionaries or bright minds, cog >= 122)
         self.craft_tended_scratch.fill(0);
@@ -127,6 +131,19 @@ impl StrataWorld {
                 let i = y * n + x;
                 let alive = self.struct_alive[i];
 
+                // v2.9.0 Soil fatigue rises under dense long-term building (alive==1, bonds>=3) and recovers while fallow
+                if alive == 1 && self.struct_bonds[i] >= 3 {
+                    let rate = 0.0022 + (1.0 - boom01_f32) * 0.0014;
+                    self.soil_fatigue[i] = (self.soil_fatigue[i] + rate).min(1.0);
+                } else {
+                    let rec = if alive == 0 {
+                        if self.forest[i] > 0.25 { 0.0045 } else { 0.0030 }
+                    } else {
+                        0.0008
+                    };
+                    self.soil_fatigue[i] = (self.soil_fatigue[i] - rec).max(0.0);
+                }
+
                 let trail_pres = if alive != 0 {
                     0.9962 + self.struct_c[i] * 0.0026 + self.struct_r[i] * 0.0007
                 } else {
@@ -142,7 +159,8 @@ impl StrataWorld {
                 self.shared_scar[i] *= scar_dec * rain_wash;
                 self.tile_rumor[i] *= 0.988;
 
-                let base_fert = (0.26 + self.water[i] * 0.60 + hum_shift).min(1.0);
+                let fatigue_pen = if alive == 2 { 0.0 } else { self.soil_fatigue[i] * 0.24 };
+                let base_fert = (0.26 + self.water[i] * 0.60 + hum_shift - fatigue_pen).clamp(0.06, 1.0);
                 self.fertility[i] = (self.fertility[i] + (base_fert - self.fertility[i]) * 0.014 + rain_fert).min(1.0);
 
                 if alive == 0 {
@@ -606,12 +624,17 @@ impl StrataWorld {
                 }
 
                 // v2.2 C: Biomaker-CA Land-to-Land Cellular Budding (respects Courtyards & Roads)
+                // v2.9.0 Modulated by ~33yr prosperity cycle & local soil fatigue
                 if alive == 1
                     && !in_cat
                     && self.struct_energy[i] > 0.48
                     && self.struct_mass[i] > 0.36
                     && (sc > 0.42 || sv > 0.50)
-                    && self.env_rng.next_f64() < 0.034 * (0.4 + sc as f64)
+                    && self.env_rng.next_f64()
+                        < 0.034
+                            * (0.4 + sc as f64)
+                            * (0.60 + 0.65 * boom01)
+                            * (1.0 - (self.soil_fatigue[i] as f64) * 0.65)
                 {
                     let dir_idx = self.env_rng.range_usize(0, 4);
                     let (dx, dy, _, opp_bit) = n_dirs[dir_idx];
@@ -674,7 +697,19 @@ impl StrataWorld {
                 } else {
                     1.0
                 };
-                let occ_factor = if self.occ_scratch[i] > 0 { 0.55 } else { 1.10 };
+                // Keep bridges (alive==2) untouched by elevated unoccupied weathering & soil fatigue!
+                let occ_factor = if alive == 1 {
+                    if self.occ_scratch[i] > 0 { 0.52 } else { 2.55 + (1.0 - boom01) * 0.75 }
+                } else if self.occ_scratch[i] > 0 {
+                    0.55
+                } else {
+                    1.10
+                };
+                let fatigue_weather = if alive == 1 {
+                    1.0 + (self.soil_fatigue[i] as f64) * 1.45
+                } else {
+                    1.0
+                };
                 let oop_weather = if alive == 2
                     && self.struct_craft[i] >= 0.25
                     && (self.struct_oopart_kind[i] & 0x7F) == 2
@@ -688,6 +723,7 @@ impl StrataWorld {
                     * (1.0 - (sr as f64) * 0.42)
                     * unanchored_pen
                     * occ_factor
+                    * fatigue_weather
                     * oop_weather;
                 let lost = self.struct_mass[i].min(mass_drain);
                 self.struct_mass[i] -= lost;
@@ -750,8 +786,8 @@ impl StrataWorld {
         )
         .clamp(0.02, 1.0);
 
-        if self.catastrophe.is_none() && self.collapse_cooldown == 0 && struct_count >= min_structs {
-            if self.l1_tension > 0.80 || (self.l1_miasma > 0.64 && self.l1_rng.next_f64() < 0.02) {
+        if self.year >= 5 && self.catastrophe.is_none() && self.collapse_cooldown == 0 && struct_count >= min_structs {
+            if self.l1_tension > 0.76 || (self.l1_miasma > 0.64 && self.l1_rng.next_f64() < 0.02) {
                 self.trigger_sovereign_collapse(hottest_cell % n, hottest_cell / n);
             }
         }

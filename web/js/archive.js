@@ -1,5 +1,5 @@
-import { T, F, CAUSE_LABELS } from "./protocol.js?v=280";
-import { escHtml, describeDialect, getFocusSex, describeSex, describeRole } from "./describe.js?v=280";
+import { T, F, CAUSE_LABELS } from "./protocol.js?v=290";
+import { escHtml, describeDialect, getFocusSex, describeSex, describeRole, describeMemorialPlace, describeHeirRelation } from "./describe.js?v=290";
 
 export class StrataArchiveTracker {
   constructor() {
@@ -53,32 +53,82 @@ export class StrataArchiveTracker {
     this.renderTree();
   }
 
+  recordMemorial(m, prevDelusion) {
+    if (!m || !m.id) return;
+    const causeWord = CAUSE_LABELS[m.cause] || '老衰';
+    const placeWord = describeMemorialPlace(m.place);
+    const heirWord = describeHeirRelation(m.heirRel);
+    const sex = m.sex === 1 ? 'male' : 'female';
+    const existing = this.lineageTree.find(n => n.citizenId === m.id);
+    if (existing) {
+      existing.current = false;
+      existing.age = Math.floor(m.age);
+      existing.yearBorn = m.birthYear || existing.yearBorn;
+      existing.deathYear = m.deathYear;
+      existing.cause = causeWord;
+      existing.builds = m.builds;
+      existing.collapses = m.collapses;
+      existing.place = placeWord;
+      existing.heirId = m.heirId;
+      existing.heirRel = heirWord;
+      if (prevDelusion && !existing.delusion) existing.delusion = prevDelusion;
+    } else {
+      for (const n of this.lineageTree) n.current = false;
+      this.lineageTree.push({
+        citizenId: m.id,
+        lineageId: this.lineageTree.length ? this.lineageTree[0].lineageId : m.id,
+        gen: m.gen,
+        sex,
+        role: describeRole(m.role),
+        yearBorn: m.birthYear || Math.max(1, m.deathYear - Math.floor(m.age)),
+        deathYear: m.deathYear,
+        age: Math.floor(m.age),
+        cause: causeWord,
+        builds: m.builds,
+        collapses: m.collapses,
+        place: placeWord,
+        heirId: m.heirId,
+        heirRel: heirWord,
+        dialect: '',
+        delusion: prevDelusion || '',
+        current: false
+      });
+    }
+    if (this.lineageTree.length > 24) this.lineageTree.shift();
+    this.renderTree();
+  }
+
   recordLineageHop(f, t, prevDelusion) {
     const causeWord = CAUSE_LABELS[Math.floor(f[F.ANCESTOR_CAUSE])] || '寿命';
     if (this.lineageTree.length > 0) {
       const prev = this.lineageTree[this.lineageTree.length - 1];
-      prev.current = false;
-      prev.age = Math.floor(f[F.ANCESTOR_AGE]);
-      prev.deathYear = Math.floor(f[F.ANCESTOR_DEATH_YEAR] || t[T.YEAR]);
-      prev.cause = causeWord;
-      prev.builds = Math.floor(f[F.ANCESTOR_BUILDS]);
-      if (prevDelusion && !prev.delusion) prev.delusion = prevDelusion;
+      if (prev.current) {
+        prev.current = false;
+        prev.age = Math.floor(f[F.ANCESTOR_AGE]);
+        prev.deathYear = Math.floor(f[F.ANCESTOR_DEATH_YEAR] || t[T.YEAR]);
+        prev.cause = causeWord;
+        prev.builds = Math.floor(f[F.ANCESTOR_BUILDS]);
+        if (prevDelusion && !prev.delusion) prev.delusion = prevDelusion;
+      }
     }
-    this.lineageTree.push({
-      citizenId: Math.floor(f[F.ID]),
-      lineageId: Math.floor(f[F.LINEAGE_ID]),
-      gen: Math.floor(f[F.GEN]),
-      sex: getFocusSex(f),
-      role: describeRole(f[F.ROLE_TAG] || 0),
-      yearBorn: Math.max(1, Math.floor(t[T.YEAR] - f[F.AGE_YEARS])),
-      age: Math.floor(f[F.AGE_YEARS]),
-      cause: '',
-      builds: Math.floor(f[F.BUILDS]),
-      dialect: describeDialect(f[F.DIALECT] || 0),
-      delusion: prevDelusion ? `先代の噂: ${prevDelusion.slice(0, 32)}` : '',
-      current: true
-    });
-    if (this.lineageTree.length > 18) this.lineageTree.shift();
+    const newId = Math.floor(f[F.ID]);
+    if (!this.lineageTree.some(n => n.citizenId === newId && n.current)) {
+      this.lineageTree.push({
+        citizenId: newId,
+        lineageId: Math.floor(f[F.LINEAGE_ID]),
+        gen: Math.floor(f[F.GEN]),
+        sex: getFocusSex(f),
+        role: describeRole(f[F.ROLE_TAG] || 0),
+        yearBorn: Math.max(1, Math.floor(t[T.YEAR] - f[F.AGE_YEARS])),
+        age: Math.floor(f[F.AGE_YEARS]),
+        cause: '',
+        builds: Math.floor(f[F.BUILDS]),
+        dialect: describeDialect(f[F.DIALECT] || 0),
+        delusion: prevDelusion ? `先代の噂: ${prevDelusion.slice(0, 32)}` : '',
+        current: true
+      });
+    }
+    if (this.lineageTree.length > 24) this.lineageTree.shift();
     this.renderTree();
   }
 
@@ -166,13 +216,18 @@ export class StrataArchiveTracker {
       const sexMark = n.sex ? (n.sex === 'male' ? '♂' : '♀') : '';
       const sexLabel = n.sex ? `${describeSex(n.sex)}${sexMark}` : '住民';
       const roleBit = n.role ? ` · ${escHtml(n.role)}` : '';
+      const spanBit = n.current
+        ? `Y${n.yearBorn || '?'}〜`
+        : `Y${n.yearBorn || '?'}–Y${n.deathYear || '?'}`;
+      const placeBit = n.place ? ` · ${escHtml(n.place)}` : '';
+      const heirBit = !n.current && n.heirId ? ` → ${escHtml(n.heirRel || '縁者')} #${n.heirId}` : '';
       return `
       <div class="tree-node ${n.current ? 'current' : ''}">
         <div style="display:flex;justify-content:space-between;gap:4px;">
           <strong style="color:${n.current ? '#ffe8b0' : '#d6dde8'};">第${n.gen}世代 · #${n.citizenId} (${n.age}歳・${sexLabel})</strong>
           <span style="font-family:monospace;color:var(--muted);">${n.current ? '生存中' : `${escHtml(n.cause)}没`}</span>
         </div>
-        <div style="color:#9eacc0;">${escHtml(n.dialect)}${roleBit} · 石積み ${n.builds}回</div>
+        <div style="color:#9eacc0;">${spanBit}${n.dialect ? ` · ${escHtml(n.dialect)}` : ''}${roleBit} · 石積み ${n.builds}回${placeBit}${heirBit}</div>
         ${n.delusion ? `<div style="color:#bba8e4;font-style:italic;">「${escHtml(n.delusion)}」</div>` : ''}
       </div>`;
     }).join('');

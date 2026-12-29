@@ -59,7 +59,7 @@ impl StrataWorld {
         if hungry_ratio > self.year_hungry_peak_ratio {
             self.year_hungry_peak_ratio = hungry_ratio;
         }
-        let mut fallen_focus: Option<(u32, usize, usize, f32, u32, u8)> = None;
+        let mut fallen_focus: Option<(u32, u8, u8, u32, u32, usize, usize, f32, u32, u16, f32, u8)> = None;
 
         self.agents.sort_by(|a, b| b.energy.total_cmp(&a.energy));
         let mut survivors = Vec::with_capacity(self.max_pop);
@@ -107,7 +107,20 @@ impl StrataWorld {
                     } else {
                         1
                     };
-                    fallen_focus = Some((ag.id, ag.x, ag.y, ag.age_years, ag.structures_built, cause));
+                    fallen_focus = Some((
+                        ag.id,
+                        ag.sex,
+                        ag.role_tag,
+                        ag.dna.gen,
+                        ag.birth_year,
+                        ag.x,
+                        ag.y,
+                        ag.age_years,
+                        ag.structures_built,
+                        ag.collapses_survived,
+                        ag.dna.dialect,
+                        cause,
+                    ));
                 }
                 continue;
             }
@@ -186,6 +199,11 @@ impl StrataWorld {
                     follow_id: 0,
                     follow_strength: 0.0,
                     followers_ema: 0.0,
+                    goal_x: 0,
+                    goal_y: 0,
+                    goal_ttl: 0,
+                    goal_kind: 0,
+                    last_dir: 0,
                 });
                 if ag.bond_strength < 0.45 {
                     ag.bond_partner_id = id;
@@ -258,11 +276,17 @@ impl StrataWorld {
                 follow_id: 0,
                 follow_strength: 0.0,
                 followers_ema: 0.0,
+                goal_x: 0,
+                goal_y: 0,
+                goal_ttl: 0,
+                goal_kind: 0,
+                last_dir: 0,
             };
             new_ag.role_tag = compute_role_tag(&new_ag);
             survivors.push(new_ag);
         }
         self.agents = survivors;
+        self.rebuild_follow_caches();
 
         let rumor_carriers = self.agents.iter().filter(|a| a.rumor_strength > 0.10).count() as u32;
         self.active_rumor_carriers = rumor_carriers;
@@ -275,7 +299,7 @@ impl StrataWorld {
         }
 
         // Direct Lineage Inheritance when focused citizen reaches end of life
-        if let Some((old_id, ox, oy, old_age, old_builds, cause)) = fallen_focus {
+        if let Some((old_id, old_sex, old_role, old_gen, old_birth_year, ox, oy, old_age, old_builds, old_collapses, old_dialect, cause)) = fallen_focus {
             self.focus_last_ancestor_cause = cause;
             self.focus_last_ancestor_age = old_age;
             self.focus_last_ancestor_builds = old_builds;
@@ -284,31 +308,67 @@ impl StrataWorld {
             // Priority 1: Direct child (parent_id == old_id)
             // Priority 2: Living member of same lineage_id
             // Priority 3: Nearest young neighbor around ancestor's stonework
-            let heir_idx = self
+            let mut heir_relation = 0u8;
+            let heir_idx = if let Some((idx, _)) = self
                 .agents
                 .iter()
                 .enumerate()
                 .filter(|(_, a)| a.parent_id == old_id)
                 .max_by(|(_, a), (_, b)| a.energy.total_cmp(&b.energy))
-                .map(|(idx, _)| idx)
-                .or_else(|| {
-                    let lid = self.focused_lineage_id;
-                    self.agents
-                        .iter()
-                        .enumerate()
-                        .filter(|(_, a)| a.lineage_id == lid)
-                        .min_by_key(|(_, a)| a.x.abs_diff(ox) + a.y.abs_diff(oy))
-                        .map(|(idx, _)| idx)
+            {
+                heir_relation = 1;
+                Some(idx)
+            } else if let Some((idx, _)) = {
+                let lid = self.focused_lineage_id;
+                self.agents
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, a)| a.lineage_id == lid)
+                    .min_by_key(|(_, a)| a.x.abs_diff(ox) + a.y.abs_diff(oy))
+            } {
+                heir_relation = 2;
+                Some(idx)
+            } else if let Some((idx, _)) = self
+                .agents
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, a)| {
+                    (a.x.abs_diff(ox) + a.y.abs_diff(oy)) * 2 + (a.age_years as usize)
                 })
-                .or_else(|| {
-                    self.agents
-                        .iter()
-                        .enumerate()
-                        .min_by_key(|(_, a)| {
-                            (a.x.abs_diff(ox) + a.y.abs_diff(oy)) * 2 + (a.age_years as usize)
-                        })
-                        .map(|(idx, _)| idx)
-                });
+            {
+                heir_relation = 3;
+                Some(idx)
+            } else {
+                None
+            };
+
+            let heir_id = heir_idx.map(|hi| self.agents[hi].id).unwrap_or(0);
+            let place_code = self.classify_place_code(ox, oy);
+            self.focus_memorial_seq = self.focus_memorial_seq.saturating_add(1);
+            let mem = FocusMemorial {
+                seq: self.focus_memorial_seq,
+                citizen_id: old_id,
+                sex: old_sex,
+                role_tag: old_role,
+                generation: old_gen,
+                birth_year: old_birth_year,
+                death_year: self.year,
+                age_years: old_age,
+                cause,
+                structures_built: old_builds,
+                collapses_survived: old_collapses,
+                place_code,
+                heir_id,
+                heir_relation,
+                dialect: old_dialect,
+            };
+            if self.focus_memorial_len < MAX_FOCUS_MEMORIALS {
+                self.focus_memorials[self.focus_memorial_len] = mem;
+                self.focus_memorial_len += 1;
+            } else {
+                self.focus_memorials.copy_within(1..MAX_FOCUS_MEMORIALS, 0);
+                self.focus_memorials[MAX_FOCUS_MEMORIALS - 1] = mem;
+            }
 
             if let Some(hi) = heir_idx {
                 self.agents[hi].lineage_id = self.focused_lineage_id;

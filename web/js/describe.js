@@ -1,4 +1,4 @@
-import { F, EV } from "./protocol.js?v=280";
+import { F, EV } from "./protocol.js?v=290";
 export function escHtml(s) {
   return String(s || '').replace(/[&<>"']/g, c => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[c]));
 }
@@ -67,6 +67,23 @@ export function describeAgeCohort(age, sex) {
   if (a < 30) return m ? '若者・男性' : '若者・女性';
   if (a < 55) return m ? '壮年・男性' : '壮年・女性';
   return m ? '高齢・男性' : '高齢・女性';
+}
+
+export function describeGoalKind(kind, dist = 0) {
+  const k = Math.floor(kind || 0);
+  const d = Math.floor(dist || 0);
+  const labels = ['', '石倉や食べ物のもとへ', '石橋を渡って対岸へ', '川辺や森の奥へ', '中庭や焚き火のそばへ', '遠い地区へおつかい・散歩に'];
+  const base = labels[k] || '';
+  if (!base) return '';
+  return d > 2 ? `${base}（あと約${d}区画）` : `${base}（もうすぐ到着）`;
+}
+
+export function describeMemorialPlace(code) {
+  return ['自然街路の途中', '石橋のたもと', '高層尖塔のふもと', '囲い中庭のそば', '直線回廊の石畳', '石組の軒下', '雑木林の縁', '冷たい川岸'][Math.floor(code || 0)] || '自然街路の途中';
+}
+
+export function describeHeirRelation(code) {
+  return ['', '実の子', '同じ家系の縁者', '近くの若い隣人'][Math.floor(code || 0)] || '縁者';
 }
 
 export function describePlace(f) {

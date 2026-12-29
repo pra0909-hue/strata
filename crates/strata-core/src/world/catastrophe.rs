@@ -53,7 +53,7 @@ impl StrataWorld {
             ticks_left: 34,
             total_ticks: 34,
         });
-        self.collapse_cooldown = (36 * self.ticks_per_season) as u32;
+        self.collapse_cooldown = (24 * self.ticks_per_season) as u32;
 
         // SRP v6.0 Strict OOV Isolation: SKIP_STATE = true (0-bit contamination!)
         let ep = (self.year as u64) * 4 + (self.season as u64);

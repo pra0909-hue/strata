@@ -8,7 +8,7 @@ use crate::world::{
 };
 
 const SNAPSHOT_MAGIC: &[u8; 8] = b"STRATA01";
-const SNAPSHOT_VERSION: u32 = 7;
+const SNAPSHOT_VERSION: u32 = 8;
 
 #[inline]
 fn put_u8(out: &mut Vec<u8>, v: u8) {
@@ -181,6 +181,27 @@ impl StrataWorld {
         put_u32(&mut out, self.closed_enclosure_eras);
         put_u32(&mut out, self.era_open_counted_year);
         put_u32(&mut out, self.era_closed_counted_year);
+        // v8 Focus lineage memorial ring
+        put_u32(&mut out, self.focus_memorial_seq);
+        let mem_len = self.focus_memorial_len.min(crate::world::MAX_FOCUS_MEMORIALS);
+        put_u8(&mut out, mem_len as u8);
+        for m in &self.focus_memorials[..mem_len] {
+            put_u32(&mut out, m.seq);
+            put_u32(&mut out, m.citizen_id);
+            put_u8(&mut out, m.sex);
+            put_u8(&mut out, m.role_tag);
+            put_u32(&mut out, m.generation);
+            put_u32(&mut out, m.birth_year);
+            put_u32(&mut out, m.death_year);
+            put_f32(&mut out, m.age_years);
+            put_u8(&mut out, m.cause);
+            put_u32(&mut out, m.structures_built);
+            put_u16(&mut out, m.collapses_survived);
+            put_u8(&mut out, m.place_code);
+            put_u32(&mut out, m.heir_id);
+            put_u8(&mut out, m.heir_relation);
+            put_f32(&mut out, m.dialect);
+        }
 
         // Ephemeral vortices
         put_u32(&mut out, self.vortices.len() as u32);
@@ -222,6 +243,7 @@ impl StrataWorld {
             put_u8(&mut out, self.tile_food_kind[i]);
             put_f32(&mut out, self.granary_food[i]);
             put_f32(&mut out, self.tile_miasma_sick[i]);
+            put_f32(&mut out, self.soil_fatigue[i]);
         }
 
         // Sparse alive structures (exact f64 struct_mass!)
@@ -314,6 +336,11 @@ impl StrataWorld {
             put_u32(&mut out, ag.follow_id);
             put_f32(&mut out, ag.follow_strength);
             put_f32(&mut out, ag.followers_ema);
+            put_u16(&mut out, ag.goal_x);
+            put_u16(&mut out, ag.goal_y);
+            put_u16(&mut out, ag.goal_ttl);
+            put_u8(&mut out, ag.goal_kind);
+            put_u8(&mut out, ag.last_dir);
         }
 
         out
@@ -477,6 +504,35 @@ impl StrataWorld {
             w.era_open_counted_year = 0;
             w.era_closed_counted_year = 0;
         }
+        w.focus_memorials = [crate::world::FocusMemorial::default(); crate::world::MAX_FOCUS_MEMORIALS];
+        w.focus_memorial_len = 0;
+        w.focus_memorial_seq = 0;
+        w.focus_memorial_packed.fill(0.0);
+        if version >= 8 {
+            w.focus_memorial_seq = get_u32(data, &mut pos).ok_or(3u32)?;
+            let mem_len = get_u8(data, &mut pos).ok_or(3u32)? as usize;
+            if mem_len > crate::world::MAX_FOCUS_MEMORIALS {
+                return Err(3);
+            }
+            w.focus_memorial_len = mem_len;
+            for m in &mut w.focus_memorials[..mem_len] {
+                m.seq = get_u32(data, &mut pos).ok_or(3u32)?;
+                m.citizen_id = get_u32(data, &mut pos).ok_or(3u32)?;
+                m.sex = get_u8(data, &mut pos).ok_or(3u32)? & 1;
+                m.role_tag = get_u8(data, &mut pos).ok_or(3u32)?.min((crate::world::ROLE_COUNT - 1) as u8);
+                m.generation = get_u32(data, &mut pos).ok_or(3u32)?;
+                m.birth_year = get_u32(data, &mut pos).ok_or(3u32)?;
+                m.death_year = get_u32(data, &mut pos).ok_or(3u32)?;
+                m.age_years = get_f32(data, &mut pos).ok_or(3u32)?;
+                m.cause = get_u8(data, &mut pos).ok_or(3u32)?;
+                m.structures_built = get_u32(data, &mut pos).ok_or(3u32)?;
+                m.collapses_survived = get_u16(data, &mut pos).ok_or(3u32)?;
+                m.place_code = get_u8(data, &mut pos).ok_or(3u32)?.min(7);
+                m.heir_id = get_u32(data, &mut pos).ok_or(3u32)?;
+                m.heir_relation = get_u8(data, &mut pos).ok_or(3u32)?.min(3);
+                m.dialect = get_f32(data, &mut pos).ok_or(3u32)?.clamp(-1.0, 1.0);
+            }
+        }
 
         let v_len = get_u32(data, &mut pos).ok_or(3u32)?;
         if v_len > 1024 {
@@ -575,6 +631,11 @@ impl StrataWorld {
                 w.granary_food[i] = 0.0;
             }
             w.tile_miasma_sick[i] = if version >= 6 {
+                get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.0, 1.0)
+            } else {
+                0.0
+            };
+            w.soil_fatigue[i] = if version >= 8 {
                 get_f32(data, &mut pos).ok_or(3u32)?.clamp(0.0, 1.0)
             } else {
                 0.0
@@ -716,6 +777,17 @@ impl StrataWorld {
             } else {
                 (0u32, 0.0f32, 0.0f32)
             };
+            let (goal_x, goal_y, goal_ttl, goal_kind, last_dir) = if version >= 8 {
+                (
+                    get_u16(data, &mut pos).ok_or(3u32)?.min((n - 1) as u16),
+                    get_u16(data, &mut pos).ok_or(3u32)?.min((n - 1) as u16),
+                    get_u16(data, &mut pos).ok_or(3u32)?,
+                    get_u8(data, &mut pos).ok_or(3u32)?.min(5),
+                    get_u8(data, &mut pos).ok_or(3u32)?.min(4),
+                )
+            } else {
+                (0u16, 0u16, 0u16, 0u8, 0u8)
+            };
 
             let mut ag = Agent {
                 id,
@@ -771,6 +843,11 @@ impl StrataWorld {
                 follow_id,
                 follow_strength,
                 followers_ema,
+                goal_x,
+                goal_y,
+                goal_ttl,
+                goal_kind,
+                last_dir,
             };
             ag.role_tag = saved_role.unwrap_or_else(|| compute_role_tag(&ag));
             w.agents.push(ag);
