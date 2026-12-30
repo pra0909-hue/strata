@@ -1,5 +1,5 @@
 /**
- * STRATA v2.9.1 Cloudflare Worker
+ * STRATA v2.9.2 Cloudflare Worker
  * - Serves modular zero-dependency WebGL2 + Rust/WASM assets (env.ASSETS or edge-cached GitHub fallback)
  * - Per-IP sliding-window rate limiting (chat, chronicle, cloud publish, cloud report)
  * - POST /api/chronicle       : Ultra-low-frequency L3 Archaeological Excavation Note (gathering/enclosure eras + granaries + epidemics + OOPArts + bridges + floods + weather + rumors)
@@ -651,6 +651,7 @@ function validateChatRequest(raw) {
       nearby_rumor_carriers: clampInt(p.nearby_rumor_carriers, 0, 500, 0),
       rumor_echo_hint: sanitizeJargon(String(p.rumor_echo_hint || "").slice(0, 120)),
       city_rumor_carriers: clampInt(p.city_rumor_carriers, 0, 20000, 0),
+      recent_self_speech: sanitizeJargon(String(p.recent_self_speech || "").slice(0, 180)),
       weather_label: sanitizeJargon(String(p.weather_label || "快晴").slice(0, 20)),
       role_tag: clampInt(p.role_tag, 0, 10, 0),
       role_label: sanitizeJargon(String(p.role_label || "路地歩み").slice(0, 30)),
@@ -945,6 +946,34 @@ function synthesizeLocalResidentReply(req) {
       reply: safeGapReply,
       inner_delusion: sanitizeJargon(`${yrs}年ぶりに同じ声が戻ってきたが、街の石組みの方がずっと早く変わっている`),
       writeback: { valence: isIrritable ? -0.1 : 0.18, arousal: 0.45, scent_delta: 0.08, fear_delta: isIrritable ? 0.05 : -0.02 },
+      source: "uzu-local-L3"
+    };
+  }
+
+  const askRecentSpeech = /さっき.*(話|言|つぶや|独り言|しゃべ|喋|会話)|今の話|誰と話|何.*話して|独り言/.test(msg);
+  if (askRecentSpeech) {
+    const rawSpeech = String(p.recent_self_speech || "").trim();
+    const spoken = rawSpeech ? (isChild ? simplifyTextForChild(rawSpeech) : rawSpeech) : "";
+    const srReply = spoken
+      ? isChild
+        ? `えっ、聞こえちゃったの？ ${spoken}。なんでもない${v.yo}。`
+        : v.group === "elder"
+        ? (isMale
+          ? `ほぉ、聞き耳を立てておったか。${spoken}。たいした話ではないわい。`
+          : `あら、聞こえてたかい？ ${spoken}。ちょっとしたつぶやきさ。`)
+        : `ああ、${spoken}。……風が運んだ${isMale ? "のか" : "のかな"}、気づかれて少し照れる${v.neV}。`
+      : isChild
+      ? `えっ？ べつになにも言ってない${v.yo}。風の音じゃないの？`
+      : v.group === "elder"
+      ? (isMale
+        ? "む？ わしは何も口にしておらんぞ。川の風の音じゃろう。"
+        : "おや、あたしは何も言ってないよ。風の音と聞き違えたんじゃないかい？")
+      : `いや、特に何も話してない${v.yo}。風の音じゃない${isMale ? "か" : "かしら"}？`;
+    const safeSr = isChild ? simplifyTextForChild(sanitizeJargon(srReply)) : sanitizeJargon(srReply);
+    return {
+      reply: safeSr,
+      inner_delusion: sanitizeJargon(spoken ? "独り言や隣とのやり取りまで風に聞かれていたようだ" : "何も話していないのに聞き返された気がする"),
+      writeback: { valence: spoken ? 0.08 : 0.02, arousal: 0.28, scent_delta: spoken ? 0.04 : 0.01, fear_delta: 0.0 },
       source: "uzu-local-L3"
     };
   }
@@ -1478,7 +1507,8 @@ async function generateResidentChatWithGemini(req, env) {
     "8. just_inherited が true なら、先代から聞いた『風の声』の噂を受け継いだ子孫として反応する。",
     "9. replyは55〜145文字の自然な日本語の台詞、inner_delusionは45文字以内の胸の内の勝手な思い込み、scent_deltaとfear_deltaは-0.18〜0.18の範囲で返す。",
     "10. time_gap_years >= 0.08 または past_conversation_summary が存在する場合、「何度も同じことを言わないで」「さっきも聞いた」などと相手を責めず、今の体調・天候・年齢・街の変化に沿って新鮮に答える。",
-    "11. age_group が \"child\"（14歳以下）のときは、小学1〜3年程度のやさしい漢字とひらがなだけを使い（崩落・尖塔・備蓄・穀物・流行り病・精巧・往来・作柄・囲い込み・気配・遺構・継承・警戒・瓦礫・石畳・軒先などの難しい熟語は厳禁）、子どもらしい素朴な目線だけで語る。"
+    "11. age_group が \"child\"（14歳以下）のときは、小学1〜3年程度のやさしい漢字とひらがなだけを使い（崩落・尖塔・備蓄・穀物・流行り病・精巧・往来・作柄・囲い込み・気配・遺構・継承・警戒・瓦礫・石畳・軒先などの難しい熟語は厳禁）、子どもらしい素朴な目線だけで語る。",
+    "12. recent_autonomous_speech が存在する場合、ユーザが「さっきの独り言」「今の話」などと尋ねたら、その直前のつぶやきや隣人との会話内容を自分の言葉で自然に振り返る。"
   ].join("\n");
 
   const craftDisposition = p.mind_tier >= 2
@@ -1580,7 +1610,8 @@ async function generateResidentChatWithGemini(req, env) {
       rumor_tone_hint: p.rumor_tone_hint,
       nearby_rumor_carriers: p.nearby_rumor_carriers,
       city_rumor_carriers: p.city_rumor_carriers,
-      rumor_echo_hint: p.rumor_echo_hint
+      rumor_echo_hint: p.rumor_echo_hint,
+      recent_autonomous_speech: p.recent_self_speech || null
     },
     past_conversation_summary: req.past_conversation_summary || null,
     recent_dialogue: req.chat_history,
@@ -1658,12 +1689,12 @@ export default {
       return Response.json({
         status: "ok",
         service: "strata-city",
-        version: "2.9.1",
+        version: "2.9.2",
         default_model: resolveGeminiModel(env, null),
         asset_ref: env.ASSET_GIT_REF || "main",
         llm_configured: Boolean(env.GEMINI_API_KEY),
         cloud_worlds: Boolean(env.WORLDS_KV),
-        features: ["shadow_map", "somatic_homeostasis", "cloud_gallery_moderation", "arch_bridges_and_floods", "organic_food_granaries", "epidemic_immunity", "visionary_ooparts", "smooth_terrain_oldtown", "emergent_roles_roster", "overheard_whispers", "crisis_followership_enclosure", "purposeful_travel_living_cycles_memorials", "dynamic_carrying_capacity_demography"]
+        features: ["shadow_map", "somatic_homeostasis", "cloud_gallery_moderation", "arch_bridges_and_floods", "organic_food_granaries", "epidemic_immunity", "visionary_ooparts", "smooth_terrain_oldtown", "emergent_roles_roster", "overheard_whispers", "crisis_followership_enclosure", "purposeful_travel_living_cycles_memorials", "dynamic_carrying_capacity_demography", "spontaneous_focus_speech"]
       });
     }
 

@@ -139,6 +139,12 @@ input[type="range"] { width: 72px; accent-color: var(--accent); cursor: pointer;
 .overhear-ticker.active {
   color: #fde68a; background: rgba(240,194,110,0.10); border-color: rgba(240,194,110,0.34);
 }
+.overhear-ticker.solo {
+  color: #fef08a; background: rgba(240,194,110,0.13); border-color: rgba(240,194,110,0.44);
+}
+.overhear-ticker.direct {
+  color: #a7f3d0; background: rgba(124,196,181,0.12); border-color: rgba(124,196,181,0.42);
+}
 .bond-jump-btn {
   padding: 1px 6px; font-size: 9.5px; font-family: ui-monospace, monospace;
   color: #93c5fd; background: rgba(96,165,250,0.10); border: 1px solid rgba(96,165,250,0.32);
@@ -322,6 +328,24 @@ input[type="range"] { width: 72px; accent-color: var(--accent); cursor: pointer;
   align-self: flex-start; background: rgba(255,255,255,0.05);
   border: 1px solid rgba(255,255,255,0.10); color: #eef2f7;
 }
+.chat-msg.monologue {
+  align-self: flex-start; background: rgba(240,194,110,0.06);
+  border: 1px solid rgba(240,194,110,0.22); border-left: 2px dashed rgba(240,194,110,0.55);
+  color: #dcd6c8; font-size: 10.5px; padding: 5px 8px;
+}
+.chat-msg.neighbor {
+  align-self: flex-start; background: rgba(124,196,181,0.06);
+  border: 1px solid rgba(124,196,181,0.24); border-left: 2px dashed rgba(124,196,181,0.58);
+  color: #d6e4e1; font-size: 10.5px; padding: 5px 8px; max-width: 96%;
+}
+.chat-nb-line { line-height: 1.45; margin-top: 2px; }
+.chat-nb-line.is-focus { color: #fef08a; }
+.neighbor-jump-link {
+  padding: 0 5px; font-size: 9px; font-family: ui-monospace, monospace;
+  color: #99f6e4; background: rgba(124,196,181,0.10); border: 1px solid rgba(124,196,181,0.34);
+  border-radius: 999px; cursor: pointer;
+}
+.neighbor-jump-link:hover { background: rgba(124,196,181,0.24); color: #e2fcf6; }
 .chat-msg-meta {
   font-size: 9px; font-family: ui-monospace, monospace; color: var(--muted);
   margin-bottom: 3px; display: flex; justify-content: space-between; gap: 8px;

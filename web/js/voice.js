@@ -1,4 +1,4 @@
-import { OH } from "./protocol.js?v=291";
+import { T, F, EV, OH } from "./protocol.js?v=292";
 
 export const ROLE_META = Object.freeze([
   { id: 0, label: '路地歩み', color: '#94a3b8', work: '路地を巡って様子を見る', partnerPhrase: '歩幅を合わせる', sensory: '石畳の乾き具合', shortNote: '風の抜け道や人の流れを覚えてる' },
@@ -42,11 +42,17 @@ const CHILD_WORD_MAP = [
   ['備蓄', 'ためたごはん'],
   ['穀物', 'おこめやむぎ'],
   ['流行り病', 'あついねつ'],
+  ['囲い込み', 'なかよしだけ'],
   ['精巧', 'とってもきれい'],
   ['往来', '行きき'],
   ['作柄', 'はたけのでき'],
   ['身内びいき', 'なかよしだけ'],
   ['共倒れ', 'みんながたいへん'],
+  ['崩落', 'おおきくくずれること'],
+  ['尖塔', '高いとう'],
+  ['瓦礫', 'くずれた石'],
+  ['石畳', '石のみち'],
+  ['軒先', 'おうちの前'],
   ['気配', 'かんじ'],
   ['澱んで', 'たまって'],
   ['澱', 'もやもや'],
@@ -60,6 +66,19 @@ const CHILD_WORD_MAP = [
   ['物騒', 'こわい'],
   ['切妻', 'さんかくやね'],
   ['藍石板', 'あおい石のやね'],
+  ['橋脚', '橋のあし'],
+  ['欄干', '橋の手すり'],
+  ['焦げ跡', 'こげたあと'],
+  ['瘴気', 'いやなもや'],
+  ['悪寒', 'さむけ'],
+  ['看病', 'おかんびょう'],
+  ['老衰', 'としをとること'],
+  ['石倉', 'おくら'],
+  ['石組', '石つみ'],
+  ['細工', 'きれいなつくり'],
+  ['炉端', 'たきびのそば'],
+  ['雑木林', 'はやし'],
+  ['増水', '水のかさが増えること'],
   ['腹の底に疲れが', 'おなかが重くて'],
   ['高熱と咳で息が荒く、立っているだけでもつらい', 'すごくあつくて、せきがでてつらい'],
   ['悪寒がして体が重く、熱が出かけている気がする', 'さむくて、ねつがでそう'],
@@ -183,6 +202,41 @@ export function generateOfflineResidentReply(userMessage, p) {
   }
 
   const msg = userMessage || '';
+  const askRecentSpeech = /さっき.*(話|言|つぶや|独り言|しゃべ|喋|会話)|今の話|誰と話|何.*話して|独り言/.test(msg);
+  if (askRecentSpeech) {
+    const rawSpeech = String(p.recent_self_speech || '').trim();
+    const spoken = rawSpeech ? (isChild ? simplifyTextForChild(rawSpeech) : rawSpeech) : '';
+    let reply;
+    let delusion;
+    if (spoken) {
+      reply = isChild
+        ? `えっ、聞こえちゃったの？ ${spoken}。なんでもない${v.yo}。`
+        : g === 'elder'
+        ? (isMale
+          ? `ほぉ、聞き耳を立てておったか。${spoken}。たいした話ではないわい。`
+          : `あら、聞こえてたかい？ ${spoken}。ちょっとしたつぶやきさ。`)
+        : g === 'youth'
+        ? `えっ、聞こえてた${isMale ? 'のか' : 'の'}？ ${spoken}。……べつに深い意味はない${v.yo}。`
+        : `ああ、${spoken}。……風が運んだ${isMale ? 'のか' : 'のかな'}、気づかれて少し照れる${v.neV}。`;
+      delusion = '独り言や隣とのやり取りまで風に聞かれていたようだ';
+    } else {
+      reply = isChild
+        ? `えっ？ べつになにも言ってない${v.yo}。風の音じゃないの？`
+        : g === 'elder'
+        ? (isMale
+          ? `む？ わしは何も口にしておらんぞ。川の風の音じゃろう。`
+          : `おや、あたしは何も言ってないよ。風の音と聞き違えたんじゃないかい？`)
+        : `いや、特に何も話してない${v.yo}。${place}を抜ける風の音じゃない${isMale ? 'か' : 'かしら'}？`;
+      delusion = '何も話していないのに聞き返された気がする';
+    }
+    return {
+      reply,
+      inner_delusion: delusion,
+      writeback: { valence: spoken ? 0.08 : 0.02, arousal: 0.28, scent_delta: spoken ? 0.04 : 0.01, fear_delta: 0.0 },
+      source: 'uzu-offline-L3'
+    };
+  }
+
   const askAtmosphere = /空気|集まっ|主|導き|囲い|よそ者|派閥|先導|ついて行/.test(msg);
   const askIllness = /病|熱|咳|風邪|疫|流行り|感染|うつる|悪寒|看病/.test(msg);
   const askCraft = /不思議|技|工夫|精巧|傑作|失われ|直せ|直ら|仕組み|匠|変わった.*石|昔の.*石/.test(msg);
@@ -742,10 +796,13 @@ export function generateOverheardExchange(oh, variantSeed = 0, avoidKeys = null)
       }
     }
   }
-  const [aLine, bLine] = pool[chosenIdx];
+  let [aLine, bLine] = pool[chosenIdx];
   const lineKey = `${topic}:${aLine}`;
+  if (va.group === 'child') aLine = simplifyTextForChild(aLine);
+  if (vb.group === 'child') bLine = simplifyTextForChild(bLine);
 
   return {
+    mode: 'overhear',
     topic,
     lineKey,
     aId,
@@ -755,29 +812,610 @@ export function generateOverheardExchange(oh, variantSeed = 0, avoidKeys = null)
     aLabel: `#${aId} ${aMeta.label}`,
     bLabel: `#${bId} ${bMeta.label}`,
     topicLabel: TOPIC_LABELS[topic] || '路地の会話',
-    aLine: aLine.slice(0, 26),
-    bLine: bLine.slice(0, 26),
+    aLine: spontClip(aLine, 26),
+    bLine: spontClip(bLine, 26),
     urgent
+  };
+}
+
+export const SPONTANEOUS_TRIGGER_META = Object.freeze([
+  // Body & Food (7)
+  { id: 'fever_onset', cat: 'body', label: '発熱の悪寒', urgent: true },
+  { id: 'recovered_fever', cat: 'body', label: '解熱の安堵', urgent: false },
+  { id: 'saw_sick', cat: 'body', label: '隣人の不調', urgent: false },
+  { id: 'hungry_now', cat: 'body', label: '空腹の訴え', urgent: false },
+  { id: 'ate_meal', cat: 'body', label: '食事の余韻', urgent: false },
+  { id: 'tired_stamina', cat: 'body', label: '疲労のため息', urgent: false },
+  { id: 'somatic_lift', cat: 'body', label: '気分の冴え', urgent: false },
+  // Work & Craft (6)
+  { id: 'built_stone', cat: 'work', label: '石積みの一区切り', urgent: false },
+  { id: 'masterwork_craft', cat: 'work', label: '匠の閃き', urgent: false },
+  { id: 'failed_repair', cat: 'work', label: '補修のとまどい', urgent: false },
+  { id: 'hearth_rest', cat: 'work', label: '炉端の休息', urgent: false },
+  { id: 'role_observation', cat: 'work', label: '暮らしの眼差し', urgent: false },
+  { id: 'scar_hesitate', cat: 'work', label: '傷跡へのためらい', urgent: false },
+  // Journey & Terrain (7)
+  { id: 'bridge_crossing', cat: 'journey', label: '橋渡りの風', urgent: false },
+  { id: 'bank_shift', cat: 'journey', label: '対岸への到達', urgent: false },
+  { id: 'journey_start', cat: 'journey', label: '旅立ち', urgent: false },
+  { id: 'journey_arrive', cat: 'journey', label: '目的地到着', urgent: false },
+  { id: 'entered_courtyard', cat: 'journey', label: '囲い中庭', urgent: false },
+  { id: 'under_spire', cat: 'journey', label: '高層塔の足元', urgent: false },
+  { id: 'river_or_forest', cat: 'journey', label: '水辺と森', urgent: false },
+  // Time, Season & Weather (7)
+  { id: 'dawn_morning', cat: 'time', label: '朝の気配', urgent: false },
+  { id: 'dusk_evening', cat: 'time', label: '夕暮れの影', urgent: false },
+  { id: 'deep_night', cat: 'time', label: '夜の静けさ', urgent: false },
+  { id: 'rain_storm_shelter', cat: 'time', label: '雨宿り', urgent: false },
+  { id: 'weather_cleared', cat: 'time', label: '雨上がり', urgent: false },
+  { id: 'snow_or_fog', cat: 'time', label: '雪と川霧', urgent: false },
+  { id: 'season_turn', cat: 'time', label: '季節の移ろい', urgent: false },
+  // Society & Crisis (6)
+  { id: 'catastrophe_flee', cat: 'society', label: '災害の切迫', urgent: true },
+  { id: 'bridge_collapse_shock', cat: 'society', label: '落橋の衝撃', urgent: true },
+  { id: 'heard_rumor', cat: 'society', label: '噂の反響', urgent: false },
+  { id: 'bond_warmth', cat: 'society', label: '縁の温もり', urgent: false },
+  { id: 'gathering_warmth', cat: 'society', label: '集いの安心', urgent: false },
+  { id: 'enclosure_friction', cat: 'society', label: '閉じた空気', urgent: false },
+  // City & Lineage (3)
+  { id: 'city_shift_pop', cat: 'city', label: '人の増減', urgent: false },
+  { id: 'city_shift_skyline', cat: 'city', label: '街並みの変化', urgent: false },
+  { id: 'lineage_memory', cat: 'city', label: '先代の記憶', urgent: false }
+]);
+
+const SPONT_TRIGGER_MAP = Object.freeze(
+  Object.fromEntries(SPONTANEOUS_TRIGGER_META.map(m => [m.id, m]))
+);
+
+function spontClip(str, maxLen = 30) {
+  const s = String(str || '').replace(/\s+/g, ' ').trim();
+  if (s.length <= maxLen) return s;
+  const sliced = s.slice(0, maxLen);
+  const punct = Math.max(sliced.lastIndexOf('、'), sliced.lastIndexOf('。'), sliced.lastIndexOf('…'));
+  if (punct >= Math.floor(maxLen * 0.55)) return sliced.slice(0, punct).replace(/[、]+$/, '');
+  return sliced.slice(0, maxLen - 1) + '…';
+}
+
+function spontTimeBucket(daySeconds) {
+  const hr = (Number(daySeconds || 0) / 3600) % 24;
+  if (hr >= 4 && hr < 8) return 0; // dawn
+  if (hr >= 8 && hr < 16) return 1; // day
+  if (hr >= 16 && hr < 20) return 2; // dusk
+  return 3; // night
+}
+
+function spontMealWord(kind, isChild) {
+  const k = Math.floor(kind || 0);
+  if (isChild) return ['', 'さかな', '木のみ', 'やさい', 'おこめやむぎ'][k] || 'ごはん';
+  return ['', '川魚', '木の実', '中庭の菜', '石倉の穀物'][k] || '飯';
+}
+
+function spontSeasonWord(season, isChild) {
+  const s = Math.floor(season || 1);
+  if (isChild) return ['', 'あめの多いきせつ', 'あつい夏', 'すずしい秋', 'さむい冬'][s] || 'きせつ';
+  return ['', '増水期', '濃霧の夏', '乾風の秋', '凍結の冬'][s] || '季節';
+}
+
+function spontRoleLines(roleTag, isChild) {
+  const r = Math.floor(roleTag || 0);
+  if (isChild) {
+    const cTable = [
+      ['このみち、かぜがとおるね', '石のみち、あしがかるい', 'きょうはどの道あるこう'],
+      ['石をひとつ、ちゃんとつも', 'おもい石もなれてきたよ', '雨のあとはよくくっつく'],
+      ['川のむこうはどんなかな', '向こうぎしのやねがちがう', '橋があるとはやいね'],
+      ['ふるい石、だれがおいたの', 'ここはしずかでいいかんじ', 'こけがいっぱい生えてる'],
+      ['たきび、ぽかぽかあったかい', 'ほのおがパチパチいってる', 'はたけのめ、のびたかな'],
+      ['さかな、きょうはおおいかな', '水の中がよくみえるよ', 'かわのおと、たのしいな'],
+      ['木のみ、おちてないかな', 'はっぱのにおいがすき', 'もりのなかはすずしいね'],
+      ['おくらの中、かわいてるかな', 'おこめ、みんなでおわけしよ', 'ネズミさんが来ないように'],
+      ['橋の手すり、しっかりしてる', '川のおと、きょうははやい', 'みんな気をつけてわたって'],
+      ['あついねつ、はやくさめてね', 'おゆをわかすとおちつくよ', 'みんなげんきがいちばん'],
+      ['ふるいお話、わすれないよ', 'だれかにきかせたいな', 'むかしのひともいたんだね']
+    ];
+    return cTable[r] || cTable[0];
+  }
+  const aTable = [
+    ['石畳の乾きで天気が読める', '風の抜け道を歩いておこう', '今日も人の流れが穏やかだ'],
+    ['この石、継ぎ目の噛みがいい', '雨の後に積む石は馴染む', '壁の重み、少し逃がすか'],
+    ['対岸の屋根色がまた変わった', '橋一つで往来が変わるな', '川風が頬に気持ちいい'],
+    ['古い壁の下、不思議と静かだ', '苔の匂いが懐かしくなる', '昔の名残がまだ眠ってる'],
+    ['薪の煙、いい具合に上がった', '夜の火種、絶やさずに置くか', '中庭の畑が潤ってくれた'],
+    ['水面の濁りで増水が読める', '今日は浅瀬に魚が寄りそうだ', '川藻の匂いが強くなってきた'],
+    ['森の湿気、木の実が育つ匂い', '嵐前は鳥の声が先に止む', '木立の下は風がやわらかい'],
+    ['石倉の湿気、まずまず大丈夫', '穀物の乾き具合を確かめよう', '冬越し分をもう少し残すか'],
+    ['橋脚を叩く水音が今日は低い', '欄干の苔を削っておくか', '橋の軋み、まだ落ち着いてる'],
+    ['額の熱が早く引くといいが', '温かい湯が一番身体に効く', '冷えた夜ほど様子を見よう'],
+    ['古い噂ほど形を変えて残るな', '誰の記憶が先に残るんだろう', '路地の囁きが遠くまで響く']
+  ];
+  return aTable[r] || aTable[0];
+}
+
+function spontInflectLine(base, v, mood) {
+  let s = String(base || '').trim();
+  if (!s) return s;
+  if (v.group === 'child') {
+    s = simplifyTextForChild(s);
+    if (mood === 'down' && !s.includes('…')) s = `……${s}`;
+    return spontClip(s, 30);
+  }
+  if (v.group === 'elder') {
+    if (v.isMale) {
+      s = s.replace(/だな$/, 'じゃのう').replace(/だ$/, 'じゃ').replace(/かもな$/, 'かもしれぬな').replace(/いいな$/, 'よいのう');
+    } else {
+      s = s.replace(/だな$/, 'だねぇ').replace(/だ$/, 'だよ').replace(/いいな$/, 'いいねぇ');
+    }
+  } else if (!v.isMale) {
+    s = s.replace(/だな$/, 'ね').replace(/だぞ$/, 'よ').replace(/置くか$/, 'おこうかな').replace(/するか$/, 'しようかな').replace(/行くか$/, '行こうかな');
+    if (v.group === 'youth') {
+      s = s.replace(/だ$/, 'ね').replace(/じゃ$/, 'ね');
+    } else {
+      s = s.replace(/だ$/, 'わ').replace(/よな$/, 'わね');
+    }
+  } else if (v.group === 'youth') {
+    s = s.replace(/だな$/, 'だな').replace(/だ$/, 'ぜ').replace(/よ$/, 'ぜ');
+  }
+  if (mood === 'down' && !s.startsWith('……')) s = `……${s}`;
+  return spontClip(s, 30);
+}
+
+function spontPickVariant(list, seedVal, avoidKeys, keyPrefix) {
+  if (!list || !list.length) return { text: '風が吹いているな', key: `${keyPrefix}:0` };
+  const start = Math.abs(Math.floor(seedVal || 0)) % list.length;
+  for (let k = 0; k < list.length; k++) {
+    const idx = (start + k) % list.length;
+    const text = list[idx];
+    const key = `${keyPrefix}:${text}`;
+    if (!avoidKeys || !avoidKeys.has(key)) return { text, key };
+  }
+  const text = list[start];
+  return { text, key: `${keyPrefix}:${text}` };
+}
+
+export function generateSpontaneousMonologue(triggerId, fView, tView, variantSeed = 0, avoidKeys = null) {
+  const meta = SPONT_TRIGGER_MAP[triggerId] || SPONT_TRIGGER_MAP.role_observation;
+  const tid = meta.id;
+  const aId = Math.floor((fView && fView[F.ID]) || 0);
+  const ageYears = Number((fView && fView[F.AGE_YEARS]) || 24);
+  const sex = ((fView && fView[F.SEX]) || 0) >= 0.5 ? 'male' : 'female';
+  const v = buildVoiceProfile(ageYears, sex);
+  const isChild = v.group === 'child';
+  const roleTag = Math.floor((fView && fView[F.ROLE_TAG]) || 0);
+  const roleMeta = getRoleMeta(roleTag);
+  const roleLabel = isChild ? simplifyRoleForChild(roleTag, roleMeta.label) : roleMeta.label;
+  const gut = Number((fView && fView[F.GUT_TONE]) || 0);
+  const energy = Number((fView && fView[F.ENERGY]) || 0.7);
+  const satiety = Number((fView && fView[F.SATIETY]) || 0.65);
+  const health = Math.floor((fView && fView[F.HEALTH_STATE]) || 0);
+  const season = Math.floor((tView && tView[T.SEASON]) || 1);
+  const weather = Math.floor((tView && tView[T.WEATHER_KIND]) || 0);
+  const lastMeal = Math.floor((fView && fView[F.LAST_MEAL_KIND]) || 0);
+  const genHops = Math.floor((fView && fView[F.GEN_HOPS]) || 0);
+  const nearForest = Math.floor((fView && fView[F.NEAR_FOREST]) || 0);
+  const nearWater = Math.floor((fView && fView[F.NEAR_WATER]) || 0);
+  const bondKind = Math.floor((fView && fView[F.BOND_KIND]) || 0);
+  const bondPartnerId = Math.floor((fView && fView[F.BOND_PARTNER_ID]) || 0);
+  const builds = Math.floor((fView && fView[F.BUILDS]) || 0);
+  const pop = Math.floor((tView && tView[T.POP]) || 0);
+  const mood = (gut < -0.22 || energy < 0.38 || satiety < 0.30 || health === 2)
+    ? 'down'
+    : (gut > 0.22 && energy > 0.68 && health === 0)
+    ? 'up'
+    : 'mid';
+
+  const mealW = spontMealWord(lastMeal, isChild);
+  const seasonW = spontSeasonWord(season, isChild);
+  let pool;
+
+  switch (tid) {
+    case 'fever_onset':
+      pool = isChild
+        ? ['うう、からだがすごくあつい', 'さむくてガタガタするよ', 'ねつがでたみたい、つらいな']
+        : ['……悪寒が走る、熱が出たな', '息が重い、少し横になるか', '額が熱い……無理は禁物だ'];
+      break;
+    case 'recovered_fever':
+      pool = isChild
+        ? ['ねつが下がってラクになった', 'ふぅ、やっと歩けるよ', 'ごはんたべたら元気でたよ']
+        : ['ようやく熱が引いて軽くなった', '病み上がりだが風が気持ちいい', '助かった、また動き出せる'];
+      break;
+    case 'saw_sick':
+      pool = isChild
+        ? ['あの人、ねつあるのかな', 'さむそうだね、おゆいるかな', 'はやくげんきになるといいな']
+        : ['顔色の悪い人が増えたな', '冷えないよう気を配らないと', '温かい湯を運んでやりたい'];
+      break;
+    case 'hungry_now':
+      pool = isChild
+        ? ['おなかがぐうって鳴っちゃった', 'はやくごはん食べたいなあ', 'ぺこぺこでちから出ないよ']
+        : ['……腹が減って力が出ないな', 'どこかに食い物はないか', '石倉に少し残っているといいが'];
+      break;
+    case 'ate_meal':
+      pool = isChild
+        ? [`${mealW}、おいしかったよ`, 'おなかいっぱいでうれしいな', 'また元気に走れるよ']
+        : [`${mealW}で少し生き返ったな`, '温かい一口はありがてえな', '腹が満ちると足取りが軽い'];
+      break;
+    case 'tired_stamina':
+      pool = isChild
+        ? ['ふぅ、ちょっとあしがつかれた', 'ひとやすみしてから行こう', 'ねむくなってきちゃったよ']
+        : ['……少しばかり歩き過ぎたな', '肩が重い、一息入れよう', '今日はこの辺で休むか'];
+      break;
+    case 'somatic_lift':
+      pool = isChild
+        ? ['きょうはなんだかたのしいな', '風がとってもきもちいいね', 'からだかるくてかけっこしたい']
+        : ['今日はやけに気分が澄むな', '足取りが軽い、いい一日だ', '風が頬にすっと馴染むな'];
+      break;
+    case 'built_stone':
+      pool = isChild
+        ? ['よし、石がひとつできたよ', 'じょうぶに積めたかな', `もう${Math.max(1, builds)}こめだよ`]
+        : [`よし、もう一区切り積めた`, 'まずまず噛み合った石だな', '雨にも耐えてくれるといいが'];
+      break;
+    case 'masterwork_craft':
+      pool = isChild
+        ? ['わあ、すっごくきれいにできた', 'ぴたってはまってうれしいな', 'だれかにみせたいなあ']
+        : ['……これなら長く持つはずだ', '手の感覚が冴えているな', 'この組み方、伝わるといいが'];
+      break;
+    case 'failed_repair':
+      pool = isChild
+        ? ['うーん、うまくはまらないよ', 'もとにもどらない、むずかしい', 'そっとさわっておこうかな']
+        : ['……難しいな、仕組みが読めん', '無理にいじると傷めそうだな', '昔の職人はどう組んだんだ'];
+      break;
+    case 'hearth_rest':
+      pool = isChild
+        ? ['たきび、ぽかぽかしてすき', 'あったかいからほっとするよ', 'ひがゆれててきれいだなあ']
+        : ['火のそばだと肩の力が抜ける', '薪の音が妙に落ち着くな', '今夜は少しだけゆっくり休むか'];
+      break;
+    case 'scar_hesitate':
+      pool = isChild
+        ? ['……ここ、こげたにおいがする', 'なんかこわくて止まっちゃった', 'はやくとおりすぎちゃおう']
+        : ['……まだ古い傷跡が残ってる', 'この焦げ臭さ、足が止まるな', '長居はせず抜けておこう'];
+      break;
+    case 'bridge_crossing':
+      pool = isChild
+        ? ['橋のうえ、風がビュービューだ', 'したをみると川がキラキラ', 'ゆっくりわたろうっと']
+        : ['橋の上は川風が涼しいな', '水音と石の響きがいい具合だ', '欄干がしっかりしてて助かる'];
+      break;
+    case 'bank_shift':
+      pool = isChild
+        ? ['むこうぎしについたよ！', 'おうちのやね、色がちがうね', 'とおくまで来たなあ']
+        : ['向こう岸まで渡り切ったな', 'こっちは石の色がまた違う', '両岸がつながると広いな'];
+      break;
+    case 'journey_start':
+      pool = isChild
+        ? ['よし、しゅっぱつするよ！', 'とおくのおみち、いってみよ', 'きをつけてあるこうっと']
+        : ['よし、少し足を伸ばしてみるか', '向こうの様子を見てこよう', '日が傾く前には戻るさ'];
+      break;
+    case 'journey_arrive':
+      pool = isChild
+        ? ['やった、ついたよ！', 'ちょっとだけつかれちゃった', 'ここまでの道、ながかったね']
+        : ['ふう、ようやく着いたな', '歩いたかいのある眺めだ', 'ひと息入れてから用を済ますか'];
+      break;
+    case 'entered_courtyard':
+      pool = isChild
+        ? ['かべの中のにわ、しずかだね', 'ここでちょっとあそぼうかな', '風がおやすみしてるみたい']
+        : ['壁の内側は風が穏やかだな', 'ほっと息をつける中庭だ', 'みんなの顔が緩む場所だな'];
+      break;
+    case 'under_spire':
+      pool = isChild
+        ? ['わあ、とっても高い石のとう', 'くびがいたくなるほど高いね', 'かげがすごくおおきいなあ']
+        : ['見上げるとずいぶん高いな', 'よくここまで積み上げたものだ', '塔の影が冷たく伸びている'];
+      break;
+    case 'river_or_forest':
+      pool = nearForest > nearWater
+        ? (isChild
+          ? ['もりのにおい、すーっとしてすき', 'はっぱがカサカサいってるね', 'ことり、どこにいるかな']
+          : ['木立の匂いで気が安らぐな', '葉の陰は涼しくて歩きやすい', '森の奥まで静まり返ってる'])
+        : (isChild
+          ? ['川の水、つめたくてきれい', 'おさかな、いるかなあ', 'ちゃぷちゃぷ音がきもちいい']
+          : ['川面が光を弾いて綺麗だな', '水音を聞くと落ち着くよ', '今日は川の流れが穏やかだ']);
+      break;
+    case 'dawn_morning':
+      pool = isChild
+        ? ['おはよう！あさのそらだ', 'ねむいけどお外きもちいい', 'きょうもいっぱいあそぼ']
+        : ['朝霧が少しずつ晴れてきたな', '冷たい空気で目が覚めるよ', '今日も無理せず始めるか'];
+      break;
+    case 'dusk_evening':
+      pool = isChild
+        ? ['もうすぐおうちにかえる時間', 'おそらがオレンジいろだよ', 'おなかすいてきちゃったな']
+        : ['影がずいぶん長くなったな', '夕風が冷えてきた、戻ろうか', 'そろそろ炉端に火が入る頃だ'];
+      break;
+    case 'deep_night':
+      pool = isChild
+        ? ['おほしさま、いっぱいあるね', 'しずかでちょっとねむたいな', 'みんなもうねてるのかな']
+        : ['すっかり更けて静かだな', '星明かりが石によく映るな', '明日に備えて休んでおこう'];
+      break;
+    case 'rain_storm_shelter':
+      pool = weather === 3
+        ? (isChild
+          ? ['うわあ、かぜがつよくてこわい', 'あめがすごい、おうちに入ろ', 'かみなり来ないでね']
+          : ['すごい風雨だ、軒下へ寄ろう', '石が滑る、足元を見ないとな', '橋のあたり大丈夫だといいが'])
+        : (isChild
+          ? ['あめだあ、ぬれちゃうから入ろ', 'ぽつぽつ、やねのおとたのしい', 'やむまでここでまってよう']
+          : ['雨足が強くなってきたな', '濡れないうちに軒下へ入るか', 'この雨、畑には恵みだな']);
+      break;
+    case 'weather_cleared':
+      pool = isChild
+        ? ['あめ、あがったよ！', 'おそらが明るくなったね', 'あめあがりのにおいがすき']
+        : ['ようやく雨も上がったな', '濡れた石が光を返してる', '空気が澄んで気持ちがいい'];
+      break;
+    case 'snow_or_fog':
+      pool = weather === 4
+        ? (isChild
+          ? ['ゆきだ！あしあとがのこるよ', 'てさきがつめたいなあ', 'まっしろでべつのまちみたい']
+          : ['雪で足音が吸い込まれるな', '息が白い、冷え込む一日だ', '滑らぬよう気をつけて歩こう'])
+        : (isChild
+          ? ['きりがもくもくでみえないよ', 'しろくてふしぎな世界だね', 'はぐれないようにあるこう']
+          : ['白い霧で遠くが見えないな', '湿った空気が肌にまとわる', '足元の段差に気をつけないと']);
+      break;
+    case 'season_turn':
+      pool = isChild
+        ? [`もう${seasonW}になったね`, 'かぜのにおいがかわったよ', 'おそらもべつのかんじだね']
+        : [`${seasonW}の気配が濃くなった`, '風の匂いが季節を知らせるな', '暮らしの支度も切り替えるか'];
+      break;
+    case 'catastrophe_flee':
+      pool = isChild
+        ? ['こわい！はやくにげないと！', 'おうちがゆれてるよ！', 'だれか、こっちだよ！']
+        : ['……まずい、離れないとな！', '足元が軋む、急いで逃げろ', '風上へ出るぞ、立ち止まるな'];
+      break;
+    case 'bridge_collapse_shock':
+      pool = isChild
+        ? ['えっ、橋がおちちゃったの？', 'すごいおと、びっくりしたよ', '川、わたれないのかな……']
+        : ['……まさか、橋が落ちたのか', '轟音が胸の奥に残ってる', '向こう岸への道が絶たれたな'];
+      break;
+    case 'heard_rumor':
+      pool = isChild
+        ? ['なんだかふしぎなお話聞いたよ', 'みんなひそひそ話してるね', 'ほんとなのかなあ、きになる']
+        : ['妙な噂があちこちで回るな', '人の口を巡ると話が変わるよ', '気にしすぎても仕方ないがな'];
+      break;
+    case 'bond_warmth':
+      pool = bondPartnerId > 0
+        ? (isChild
+          ? [`#${bondPartnerId}、げんきかなあ`, 'またいっしょにあそびたいな', 'なかよしがいるとあんしん']
+          : [bondKind === 1 ? `#${bondPartnerId}の顔を見ると安心する` : `#${bondPartnerId}とまた話したいな`, '知っている顔があるっていい', '無理していないといいんだがな'])
+        : (isChild
+          ? ['だれかとお話したいなあ', 'なかよしの声きくとほっとする']
+          : ['知っている顔を見ると和むな', '声を掛け合えるだけで救われる']);
+      break;
+    case 'gathering_warmth':
+      pool = isChild
+        ? ['ここはみんなやさしくてほっと', 'ひとりじゃないってうれしいな', 'あったかいきもちになるよ']
+        : ['自然と人の集まる空気がある', '慌てない者のそばは安心する', 'こうして分け合えて助かるな'];
+      break;
+    case 'enclosure_friction':
+      pool = isChild
+        ? ['ここはちょっと入りにくいね', 'みんなちょっとこわいかおだよ', 'はやくあったかい春こないかな']
+        : ['……少し空気が硬くなってきた', '足りない年は線引きがきつい', '早く穏やかな時季に戻るといいが'];
+      break;
+    case 'city_shift_pop':
+      pool = isChild
+        ? ['まちに人がふえたみたい！', 'にぎやかでたのしいね', 'すれちがう顔がかわったよ']
+        : [`最近は${pop}人ほど暮らしてるか`, '見かける顔ぶれが入れ替わった', '人の波にも季節があるものだ'];
+      break;
+    case 'city_shift_skyline':
+      pool = isChild
+        ? ['あたらしいおうちができてる！', 'まちがどんどんかわるねえ', 'まえとちがうかたちになった']
+        : ['気づけば軒並みが変わったな', '古い石も新しい壁に馴染む', '街も生き物みたいに伸び縮みだ'];
+      break;
+    case 'lineage_memory':
+      pool = genHops > 0
+        ? (isChild
+          ? ['まえの人のこと、ときどき思う', 'つづいてるってふしぎだね', 'おじいちゃんたちも歩いた道']
+          : ['先代の背をふと思い出すな', '同じ路地を幾代も歩いたか', '残った石に記憶が宿ってる'])
+        : (isChild
+          ? ['大きくなったら何しようかな', 'このみち、ずっとあるといいな']
+          : ['いつまでこの石は残るだろう', '自分の仕事も誰かが継ぐのか']);
+      break;
+    case 'role_observation':
+    default:
+      pool = spontRoleLines(roleTag, isChild);
+      break;
+  }
+
+  if (mood === 'down' && tid !== 'fever_onset' && tid !== 'hungry_now' && tid !== 'catastrophe_flee' && tid !== 'tired_stamina') {
+    pool = pool.concat(isChild ? ['ちょっと元気でないなあ……'] : ['少し気が重いが、まあいい']);
+  }
+  const picked = spontPickVariant(pool, variantSeed + aId * 5, avoidKeys, `solo:${tid}`);
+  const line = spontInflectLine(picked.text, v, mood);
+  const topicLabel = meta.label;
+  return {
+    mode: 'solo',
+    triggerId: tid,
+    topic: 0,
+    topicLabel,
+    lineKey: picked.key,
+    focusSide: 'A',
+    aId,
+    aRole: roleTag,
+    aLabel: `💭 #${aId} ${roleLabel}`,
+    aLine: line,
+    bId: 0,
+    bRole: 0,
+    bLabel: '',
+    bLine: '',
+    urgent: Boolean(meta.urgent),
+    neighborId: 0,
+    neighborRoleLabel: '',
+    chatSummary: `さっき「${line}」と独り言をつぶやいた（${topicLabel}）`
+  };
+}
+
+const DIRECT_RELATION_LABELS = Object.freeze(['隣人', '家族', '相棒', '知人']);
+
+export function generateDirectNeighborExchange(ohView, fView, tView, variantSeed = 0, avoidKeys = null) {
+  const focusId = Math.floor((fView && fView[F.ID]) || (ohView && ohView[OH.A_ID]) || 0);
+  const rawAId = Math.floor((ohView && ohView[OH.A_ID]) || 0);
+  const rawBId = Math.floor((ohView && ohView[OH.B_ID]) || 0);
+  const swapped = rawBId === focusId && rawAId !== focusId;
+
+  const fId = swapped ? rawBId : rawAId;
+  const nId = swapped ? rawAId : rawBId;
+  const fAge = swapped ? ohView[OH.B_AGE] : ohView[OH.A_AGE];
+  const nAge = swapped ? ohView[OH.A_AGE] : ohView[OH.B_AGE];
+  const fSex = (swapped ? ohView[OH.B_SEX] : ohView[OH.A_SEX]) >= 0.5 ? 'male' : 'female';
+  const nSex = (swapped ? ohView[OH.A_SEX] : ohView[OH.B_SEX]) >= 0.5 ? 'male' : 'female';
+  const fRole = Math.floor((swapped ? ohView[OH.B_ROLE] : ohView[OH.A_ROLE]) || 0);
+  const nRole = Math.floor((swapped ? ohView[OH.A_ROLE] : ohView[OH.B_ROLE]) || 0);
+  const fHealth = Math.floor((swapped ? ohView[OH.B_HEALTH] : ohView[OH.A_HEALTH]) || 0);
+  const nHealth = Math.floor((swapped ? ohView[OH.A_HEALTH] : ohView[OH.B_HEALTH]) || 0);
+  const fSat = Number((swapped ? ohView[OH.B_SATIETY] : ohView[OH.A_SATIETY]) || 0.65);
+  const nSat = Number((swapped ? ohView[OH.A_SATIETY] : ohView[OH.B_SATIETY]) || 0.65);
+
+  const topic = Math.max(1, Math.min(12, Math.floor((ohView && ohView[OH.TOPIC]) || 9)));
+  const urgent = Boolean(ohView && ohView[OH.URGENT] > 0.5);
+  const bondKind = Math.max(0, Math.min(3, Math.floor((ohView && ohView[OH.BOND_KIND]) || 0)));
+  const weather = Math.floor((ohView && ohView[OH.WEATHER]) || (tView && tView[T.WEATHER_KIND]) || 0);
+  const relationLabel = DIRECT_RELATION_LABELS[bondKind] || '隣人';
+
+  const vf = buildVoiceProfile(fAge, fSex);
+  const vn = buildVoiceProfile(nAge, nSex);
+  const fMeta = getRoleMeta(fRole);
+  const nMeta = getRoleMeta(nRole);
+  const fRoleTxt = vf.group === 'child' ? simplifyRoleForChild(fRole, fMeta.label) : fMeta.label;
+  const nRoleTxt = vn.group === 'child' ? simplifyRoleForChild(nRole, nMeta.label) : nMeta.label;
+
+  const basePools = {
+    1: [
+      ['あの古い細工、よく保ってるな', '誰が組んだか気になるよな'],
+      ['この辺りの石、目が詰まってる', '下手に触らない方が良さそうだ']
+    ],
+    2: [
+      ['顔色どうだ、熱は大丈夫か？', '少し休めば落ち着くはずだ'],
+      ['冷えないうちに湯を飲めよ', 'ありがとう、助かったよ']
+    ],
+    3: weather === 4
+      ? [
+          ['雪が冷えるな、風は平気か？', '手先が冷たい、炉端に寄るよ'],
+          ['道が滑るから気をつけろよ', 'そっちも無理するなよ']
+        ]
+      : weather === 3
+      ? [
+          ['風雨が強い、軒下へ寄れ', '助かる、少し雨宿りしよう'],
+          ['川の水音が高くなったな', '橋のあたり気をつけないと']
+        ]
+      : [
+          ['雨が強くなりそうだな', '濡れる前に軒下へ戻るか'],
+          ['霧が濃くなってきたな', '足元に気をつけて歩こう']
+        ],
+    4: [
+      ['こっちの橋、今日は揺れないな', '欄干も大丈夫、渡れそうだ'],
+      ['向こう岸まで行ってきたのか', '風が涼しくて歩きやすかった']
+    ],
+    5: [
+      ['今日の飯はもう済ませたか？', fSat < 0.35 || nSat < 0.35 ? 'いや、まだで腹が減ってる' : 'ああ、おかげで動けるよ'],
+      ['石倉の様子、変わりはないか', '湿気は大丈夫、まだ保ちそうだ']
+    ],
+    6: bondKind === 1
+      ? [
+          ['元気か、ちゃんと食べてるか', '平気さ、そっちこそ無理するな'],
+          ['今日はどこの辺りを歩くんだ', '暗くなる前には戻るよ']
+        ]
+      : [
+          ['また顔を合わせたな、調子は？', 'ぼちぼちだ、そっちも元気か'],
+          ['いつも助かってるぞ、ありがと', 'お互いさまだ、また声かけて']
+        ],
+    7: [
+      ['妙な噂、そっちにも届いたか', '聞いたぞ、話に尾ひれがつくな'],
+      ['さっき東の方で騒いでたな', 'まあ落ち着いて見ておこう']
+    ],
+    8: [
+      ['焚き火のそば、やっぱり温いな', 'ゆっくり温まってから休もう'],
+      ['今夜は星がよく見えるな', '明日は乾いたいい日になりそう']
+    ],
+    9: [
+      ['これから仕事に向かうのか？', `ああ、${nMeta.work}よ`],
+      ['今日もいい風が抜けてるな', '歩きやすい日で助かるよ']
+    ],
+    10: [
+      ['あっちの軒先、落ち着くな', '困った時は自然と人が寄るよ'],
+      ['今日もみんなで分け合えたな', 'こうやって乗り切りたいね']
+    ],
+    11: [
+      ['倉の周り、少し堅苦しいな', '足りない年だ、仕方ないさ'],
+      ['別の路地から回っていこう', 'そうだな、今は揉めたくない']
+    ],
+    12: [
+      ['おっ、今日は遠くまで行くのか', 'ちょっと対岸まで足を伸ばすよ'],
+      ['ずいぶん歩いてきたみたいだな', '風がいいんでつい遠くまで']
+    ]
+  };
+
+  const pool = (basePools[topic] || basePools[9]).slice();
+  if (fHealth === 2) pool.unshift(['……少し悪寒がするんだ', '無理せず軒下で休んでおけ']);
+  if (nHealth === 2) pool.unshift(['顔が赤いぞ、大丈夫か？', '……少し熱っぽいんだ、助かる']);
+  if (vf.group === 'child' && vn.group !== 'child') {
+    pool.unshift(['ねえ、それどうやるの？', 'ゆっくり見て覚えるといいよ']);
+  } else if (vf.group === 'elder' && vn.group === 'youth') {
+    pool.unshift(['おぬしも精が出るのう', 'まだまだ負けないよ！']);
+  } else if (bondKind >= 2) {
+    pool.unshift(['相棒、今日も調子はどうだ', 'まずまずだな、そっちは？']);
+  }
+
+  const startIdx = Math.abs(Math.floor(variantSeed + fId * 3 + nId * 5)) % pool.length;
+  let chosen = pool[startIdx];
+  if (avoidKeys && pool.length > 1) {
+    for (let k = 0; k < pool.length; k++) {
+      const cand = pool[(startIdx + k) % pool.length];
+      const key = `direct:${topic}:${cand[0]}`;
+      if (!avoidKeys.has(key)) {
+        chosen = cand;
+        break;
+      }
+    }
+  }
+  const lineKey = `direct:${topic}:${chosen[0]}`;
+  const neighborOpens = (Math.abs(Math.floor(variantSeed)) % 3) === 1;
+  const fLine = spontInflectLine(neighborOpens ? chosen[1] : chosen[0], vf, fHealth === 2 ? 'down' : 'mid');
+  const nLine = spontInflectLine(neighborOpens ? chosen[0] : chosen[1], vn, nHealth === 2 ? 'down' : 'mid');
+  const focusSide = neighborOpens ? 'B' : 'A';
+  const topicLabel = TOPIC_LABELS[topic] || '隣人との会話';
+  const fTag = `#${fId} ${fRoleTxt}`;
+  const nTag = `#${nId} ${nRoleTxt}`;
+
+  return {
+    mode: 'direct',
+    topic,
+    topicLabel,
+    relationLabel,
+    lineKey,
+    focusSide,
+    aId: neighborOpens ? nId : fId,
+    bId: neighborOpens ? fId : nId,
+    aRole: neighborOpens ? nRole : fRole,
+    bRole: neighborOpens ? fRole : nRole,
+    aLabel: neighborOpens ? nTag : fTag,
+    bLabel: neighborOpens ? fTag : nTag,
+    aLine: neighborOpens ? nLine : fLine,
+    bLine: neighborOpens ? fLine : nLine,
+    urgent,
+    neighborId: nId,
+    neighborRoleLabel: nRoleTxt,
+    chatSummary: `さっき${relationLabel}の#${nId}（${nRoleTxt}）と「${fLine}／${nLine}」と話した`
   };
 }
 
 export class OverhearScheduler {
   constructor() {
     this.A_DURATION_MS = 6800;
+    this.SOLO_DURATION_MS = 5600;
+    this.DIRECT_DURATION_MS = 7200;
     this.B_DELAY_MS = 1500;
     this.CALM_MIN_MS = 18000;
     this.CALM_MAX_MS = 28000;
+    this.EVENT_MIN_MS = 12000;
+    this.EVENT_MAX_MS = 18000;
     this.URGENT_MIN_MS = 8000;
     this.URGENT_MAX_MS = 12000;
     this.SPEAKER_COOLDOWN_MS = 75000;
-    this.MAX_RECENT_KEYS = 14;
+    this.MAX_RECENT_KEYS = 16;
 
     this.active = null;
     this.nextEligibleAtMs = 0;
+    this.lastEmitEndMs = 0;
     this.recentSpeakers = new Map();
     this.recentKeys = [];
     this.lastTopic = 0;
+    this.lastTriggerId = '';
+    this.lastMode = '';
     this.variantSeq = 0;
+    this.prevSnap = null;
+    this.pendingTriggers = [];
   }
 
   _randRange(min, max) {
@@ -789,7 +1427,12 @@ export class OverhearScheduler {
     this.recentSpeakers.clear();
     this.recentKeys = [];
     this.lastTopic = 0;
-    // Brief calm lead-in after focusing so the user perceives nearby life naturally
+    this.lastTriggerId = '';
+    this.lastMode = '';
+    this.prevSnap = null;
+    this.pendingTriggers = [];
+    this.lastEmitEndMs = nowMs;
+    // Brief calm lead-in after focusing so the user perceives life naturally
     this.nextEligibleAtMs = nowMs + this._randRange(3500, 6200);
   }
 
@@ -806,6 +1449,287 @@ export class OverhearScheduler {
     const v = new Float32Array(wasm.memory.buffer, ptr, 4);
     if (v[0] > 0.5) return { fx: v[1], fy: v[2], wy: v[3] };
     return fallback;
+  }
+
+  _enqueueTrigger(nowMs, id, urgent = false) {
+    if (!SPONT_TRIGGER_MAP[id]) return;
+    if (this.pendingTriggers.some(item => item.id === id && nowMs - item.atMs < 15000)) return;
+    this.pendingTriggers.push({ id, urgent: Boolean(urgent || SPONT_TRIGGER_MAP[id].urgent), atMs: nowMs });
+    if (this.pendingTriggers.length > 12) this.pendingTriggers.shift();
+  }
+
+  _observeFocusDeltas(nowMs, fView, tView) {
+    if (!fView || fView[F.ACTIVE] < 0.5) return;
+    const snap = {
+      id: Math.floor(fView[F.ID] || 0),
+      evMask: Math.floor(fView[F.RECENT_EVENTS] || 0),
+      fx: Number(fView[F.FX] || 0),
+      fy: Number(fView[F.FY] || 0),
+      gut: Number(fView[F.GUT_TONE] || 0),
+      energy: Number(fView[F.ENERGY] || 0.7),
+      satiety: Number(fView[F.SATIETY] || 0.65),
+      health: Math.floor(fView[F.HEALTH_STATE] || 0),
+      goalKind: Math.floor(fView[F.GOAL_KIND] || 0),
+      hereTopo: Math.floor(fView[F.HERE_TOPO] || 0),
+      nearBridge: Math.floor(fView[F.NEAR_BRIDGE] || 0),
+      nearForest: Math.floor(fView[F.NEAR_FOREST] || 0),
+      nearWater: Math.floor(fView[F.NEAR_WATER] || 0),
+      nearMega: Math.floor(fView[F.NEAR_MEGA] || 0),
+      timeBucket: spontTimeBucket(fView[F.DAY_SECONDS] || 0),
+      season: Math.floor((tView && tView[T.SEASON]) || 1),
+      weather: Math.floor((tView && tView[T.WEATHER_KIND]) || 0),
+      inCat: Boolean(tView && tView[T.CAT_ACTIVE] > 0.5),
+      pop: Math.floor((tView && tView[T.POP]) || 0),
+      structs: Math.floor((tView && tView[T.STRUCTS]) || 0),
+      genHops: Math.floor(fView[F.GEN_HOPS] || 0),
+      gridSide: (fView[F.FX] || 0) >= 64 ? 1 : 0
+    };
+
+    const prev = this.prevSnap;
+    this.prevSnap = snap;
+    this.pendingTriggers = this.pendingTriggers.filter(item => nowMs - item.atMs <= 25000);
+
+    if (!prev || prev.id !== snap.id) {
+      if (snap.inCat) this._enqueueTrigger(nowMs, 'catastrophe_flee', true);
+      else if (snap.health === 2) this._enqueueTrigger(nowMs, 'fever_onset', true);
+      else if (snap.satiety < 0.30) this._enqueueTrigger(nowMs, 'hungry_now', false);
+      else if (snap.weather === 2 || snap.weather === 3) this._enqueueTrigger(nowMs, 'rain_storm_shelter', false);
+      else if (snap.weather === 4 || snap.weather === 1) this._enqueueTrigger(nowMs, 'snow_or_fog', false);
+      else if (snap.genHops > 0) this._enqueueTrigger(nowMs, 'lineage_memory', false);
+      else this._enqueueTrigger(nowMs, 'role_observation', false);
+      return;
+    }
+
+    const rising = snap.evMask & (~prev.evMask);
+    if (rising & EV.COLLAPSE_ESCAPE) this._enqueueTrigger(nowMs, 'catastrophe_flee', true);
+    if (rising & EV.BRIDGE_COLLAPSE) this._enqueueTrigger(nowMs, 'bridge_collapse_shock', true);
+    if (rising & EV.FEVER_ONSET) this._enqueueTrigger(nowMs, 'fever_onset', true);
+    if (rising & EV.RECOVERED_FEVER) this._enqueueTrigger(nowMs, 'recovered_fever', false);
+    if (rising & EV.SAW_SICK) this._enqueueTrigger(nowMs, 'saw_sick', false);
+    if (rising & EV.FELT_HUNGRY) this._enqueueTrigger(nowMs, 'hungry_now', false);
+    if (rising & EV.ATE_MEAL) this._enqueueTrigger(nowMs, 'ate_meal', false);
+    if (rising & EV.BUILT) this._enqueueTrigger(nowMs, 'built_stone', false);
+    if (rising & EV.CRAFTED_MASTERWORK) this._enqueueTrigger(nowMs, 'masterwork_craft', false);
+    if (rising & EV.FAILED_REPAIR) this._enqueueTrigger(nowMs, 'failed_repair', false);
+    if (rising & EV.HEARTH_REST) this._enqueueTrigger(nowMs, 'hearth_rest', false);
+    if (rising & EV.SCAR_HESITATE) this._enqueueTrigger(nowMs, 'scar_hesitate', false);
+    if (rising & EV.CROSSED_BRIDGE) this._enqueueTrigger(nowMs, 'bridge_crossing', false);
+    if (rising & EV.ENTERED_COURTYARD) this._enqueueTrigger(nowMs, 'entered_courtyard', false);
+    if (rising & EV.UNDER_MEGA) this._enqueueTrigger(nowMs, 'under_spire', false);
+    if (rising & EV.RAIN_SHELTER) this._enqueueTrigger(nowMs, 'rain_storm_shelter', false);
+    if (rising & EV.HEARD_RUMOR) this._enqueueTrigger(nowMs, 'heard_rumor', false);
+    if (rising & EV.MET_BOND) this._enqueueTrigger(nowMs, 'bond_warmth', false);
+    if (rising & EV.GUIDED_GATHERING) this._enqueueTrigger(nowMs, 'gathering_warmth', false);
+    if (rising & EV.ENCLOSURE_FRICTION) this._enqueueTrigger(nowMs, 'enclosure_friction', false);
+
+    if (snap.inCat && !prev.inCat) this._enqueueTrigger(nowMs, 'catastrophe_flee', true);
+    if (snap.energy < 0.36 && prev.energy >= 0.36) this._enqueueTrigger(nowMs, 'tired_stamina', false);
+    if (snap.gut > 0.30 && prev.gut <= 0.30) this._enqueueTrigger(nowMs, 'somatic_lift', false);
+    if (snap.gridSide !== prev.gridSide) this._enqueueTrigger(nowMs, 'bank_shift', false);
+    if (snap.goalKind !== 0 && snap.goalKind !== 4 && prev.goalKind === 0) this._enqueueTrigger(nowMs, 'journey_start', false);
+    if (snap.goalKind === 0 && prev.goalKind !== 0 && prev.goalKind !== 4) this._enqueueTrigger(nowMs, 'journey_arrive', false);
+    if (snap.hereTopo === 1 && prev.hereTopo !== 1) this._enqueueTrigger(nowMs, 'entered_courtyard', false);
+    if (snap.nearMega > 0 && prev.nearMega === 0) this._enqueueTrigger(nowMs, 'under_spire', false);
+    if ((snap.nearForest >= 2 && prev.nearForest < 2) || (snap.nearWater >= 2 && prev.nearWater < 2)) {
+      this._enqueueTrigger(nowMs, 'river_or_forest', false);
+    }
+    if (snap.timeBucket !== prev.timeBucket) {
+      if (snap.timeBucket === 0) this._enqueueTrigger(nowMs, 'dawn_morning', false);
+      else if (snap.timeBucket === 2) this._enqueueTrigger(nowMs, 'dusk_evening', false);
+      else if (snap.timeBucket === 3) this._enqueueTrigger(nowMs, 'deep_night', false);
+    }
+    if (snap.weather !== prev.weather) {
+      if (snap.weather === 0 && (prev.weather === 2 || prev.weather === 3 || prev.weather === 4)) {
+        this._enqueueTrigger(nowMs, 'weather_cleared', false);
+      } else if (snap.weather === 2 || snap.weather === 3) {
+        this._enqueueTrigger(nowMs, 'rain_storm_shelter', false);
+      } else if (snap.weather === 1 || snap.weather === 4) {
+        this._enqueueTrigger(nowMs, 'snow_or_fog', false);
+      }
+    }
+    if (snap.season !== prev.season) this._enqueueTrigger(nowMs, 'season_turn', false);
+    if (prev.pop > 0 && Math.abs(snap.pop - prev.pop) >= 24) this._enqueueTrigger(nowMs, 'city_shift_pop', false);
+    if (prev.structs > 0 && Math.abs(snap.structs - prev.structs) >= 28) this._enqueueTrigger(nowMs, 'city_shift_skyline', false);
+  }
+
+  _pickAmbientTrigger(fView, tView) {
+    const tb = spontTimeBucket((fView && fView[F.DAY_SECONDS]) || 0);
+    const cands = ['role_observation'];
+    if ((fView && fView[F.GUT_TONE] || 0) > 0.22) cands.push('somatic_lift');
+    if ((fView && fView[F.GEN_HOPS] || 0) > 0) cands.push('lineage_memory');
+    if ((fView && fView[F.NEAR_FOREST] || 0) >= 1 || (fView && fView[F.NEAR_WATER] || 0) >= 1) cands.push('river_or_forest');
+    if ((fView && fView[F.NEAR_BRIDGE] || 0) >= 1) cands.push('bridge_crossing');
+    if ((fView && fView[F.BOND_PARTNER_ID] || 0) > 0) cands.push('bond_warmth');
+    if (tb === 0) cands.push('dawn_morning');
+    else if (tb === 2) cands.push('dusk_evening');
+    else if (tb === 3) cands.push('deep_night');
+    if ((tView && tView[T.POP] || 0) > 0) cands.push('city_shift_pop');
+    if ((tView && tView[T.STRUCTS] || 0) > 0) cands.push('city_shift_skyline');
+    const filtered = cands.filter(id => id !== this.lastTriggerId);
+    const pickFrom = filtered.length ? filtered : cands;
+    return pickFrom[this.variantSeq % pickFrom.length];
+  }
+
+  _rememberKey(lineKey) {
+    if (!lineKey) return;
+    this.recentKeys.push(lineKey);
+    if (this.recentKeys.length > this.MAX_RECENT_KEYS) this.recentKeys.shift();
+  }
+
+  updateUnified(nowMs, opts = {}) {
+    const {
+      ohView = null,
+      fView = null,
+      tView = null,
+      autoSpeechEnabled = true,
+      overhearEnabled = true,
+      allowTrigger = false,
+      suppressUntilMs = 0,
+      wasm = null,
+      worldPtr = 0,
+      onEmit = null
+    } = opts;
+
+    if ((!autoSpeechEnabled && !overhearEnabled) || !allowTrigger) {
+      this.active = null;
+      return null;
+    }
+
+    if (fView && fView[F.ACTIVE] > 0.5) {
+      this._observeFocusDeltas(nowMs, fView, tView);
+    }
+
+    if (this.active) {
+      const elapsedMs = nowMs - this.active.startMs;
+      const dur = this.active.mode === 'solo'
+        ? this.SOLO_DURATION_MS
+        : this.active.mode === 'direct'
+        ? this.DIRECT_DURATION_MS
+        : this.A_DURATION_MS;
+      if (elapsedMs < dur) {
+        this.active.aPos = this._readPos(wasm, worldPtr, this.active.aId, this.active.aPos);
+        if (this.active.mode !== 'solo') {
+          this.active.bPos = this._readPos(wasm, worldPtr, this.active.bId, this.active.bPos);
+        }
+        const fadeOut = elapsedMs > dur - 900 ? Math.max(0, (dur - elapsedMs) / 900) : 1;
+        const alphaA = Math.min(1, elapsedMs / 320) * fadeOut;
+        const showB = this.active.mode !== 'solo' && elapsedMs >= this.B_DELAY_MS;
+        const alphaB = showB ? Math.min(1, (elapsedMs - this.B_DELAY_MS) / 320) * fadeOut : 0;
+        return { ...this.active, elapsedMs, alphaA, alphaB, showB };
+      }
+      const hadUrgent = Boolean(this.active.urgent);
+      const hasFresh = this.pendingTriggers.length > 0;
+      const minCd = hadUrgent ? this.URGENT_MIN_MS : hasFresh ? this.EVENT_MIN_MS : this.CALM_MIN_MS;
+      const maxCd = hadUrgent ? this.URGENT_MAX_MS : hasFresh ? this.EVENT_MAX_MS : this.CALM_MAX_MS;
+      this.lastEmitEndMs = nowMs;
+      this.nextEligibleAtMs = nowMs + this._randRange(minCd, maxCd);
+      this.active = null;
+      return null;
+    }
+
+    if (nowMs < suppressUntilMs) return null;
+
+    const urgentIdx = autoSpeechEnabled ? this.pendingTriggers.findIndex(item => item.urgent) : -1;
+    const canBreakCooldown = urgentIdx >= 0 && (nowMs - this.lastEmitEndMs >= this.URGENT_MIN_MS);
+    if (nowMs < this.nextEligibleAtMs && !canBreakCooldown) {
+      return null;
+    }
+
+    this._pruneSpeakers(nowMs);
+    const focusId = fView && fView[F.ACTIVE] > 0.5 ? Math.floor(fView[F.ID] || 0) : 0;
+    const ohValid = Boolean(ohView && ohView[OH.VALID] > 0.5);
+    const ohA = ohValid ? Math.floor(ohView[OH.A_ID] || 0) : 0;
+    const ohB = ohValid ? Math.floor(ohView[OH.B_ID] || 0) : 0;
+    const isFocusPair = ohValid && focusId > 0 && ohA !== ohB && (ohA === focusId || ohB === focusId);
+    const neighborId = isFocusPair ? (ohA === focusId ? ohB : ohA) : 0;
+    const neighborCooling = neighborId > 0 && this.recentSpeakers.has(neighborId);
+
+    let chosenMode = '';
+    if (autoSpeechEnabled && focusId > 0) {
+      if (urgentIdx >= 0) {
+        chosenMode = 'solo';
+      } else if (isFocusPair && !neighborCooling && (this.lastMode === 'solo' || (this.lastMode !== 'direct' && Math.random() < 0.55))) {
+        chosenMode = 'direct';
+      } else if (this.pendingTriggers.length > 0) {
+        chosenMode = 'solo';
+      } else if (overhearEnabled && ohValid && !isFocusPair && ohA !== ohB && this.lastMode === 'solo') {
+        chosenMode = 'overhear';
+      } else {
+        chosenMode = 'solo';
+      }
+    } else if (overhearEnabled && ohValid && !isFocusPair && ohA !== ohB) {
+      chosenMode = 'overhear';
+    } else {
+      return null;
+    }
+
+    const avoidSet = new Set(this.recentKeys);
+    this.variantSeq += 1;
+
+    if (chosenMode === 'solo') {
+      let tid = '';
+      if (urgentIdx >= 0) {
+        tid = this.pendingTriggers.splice(urgentIdx, 1)[0].id;
+      } else if (this.pendingTriggers.length > 0) {
+        let pickI = this.pendingTriggers.findIndex(item => item.id !== this.lastTriggerId);
+        if (pickI < 0) pickI = 0;
+        tid = this.pendingTriggers.splice(pickI, 1)[0].id;
+      } else {
+        tid = this._pickAmbientTrigger(fView, tView);
+      }
+      const solo = generateSpontaneousMonologue(tid, fView, tView, this.variantSeq, avoidSet);
+      this._rememberKey(solo.lineKey);
+      this.lastTriggerId = tid;
+      this.lastMode = 'solo';
+      this.active = {
+        ...solo,
+        startMs: nowMs,
+        aPos: { fx: fView[F.FX], fy: fView[F.FY], wy: fView[F.WORLD_Y] },
+        bPos: null
+      };
+      if (typeof onEmit === 'function') onEmit(this.active);
+      return { ...this.active, elapsedMs: 0, alphaA: 0.05, alphaB: 0, showB: false };
+    }
+
+    if (chosenMode === 'direct') {
+      const ex = generateDirectNeighborExchange(ohView, fView, tView, this.variantSeq, avoidSet);
+      this._rememberKey(ex.lineKey);
+      this.lastTopic = ex.topic;
+      this.lastMode = 'direct';
+      if (ex.neighborId) this.recentSpeakers.set(ex.neighborId, nowMs + this.SPEAKER_COOLDOWN_MS);
+      const aPos = ex.aId === ohA
+        ? { fx: ohView[OH.A_FX], fy: ohView[OH.A_FY], wy: ohView[OH.A_WY] }
+        : { fx: ohView[OH.B_FX], fy: ohView[OH.B_FY], wy: ohView[OH.B_WY] };
+      const bPos = ex.bId === ohB
+        ? { fx: ohView[OH.B_FX], fy: ohView[OH.B_FY], wy: ohView[OH.B_WY] }
+        : { fx: ohView[OH.A_FX], fy: ohView[OH.A_FY], wy: ohView[OH.A_WY] };
+      this.active = { ...ex, startMs: nowMs, aPos, bPos };
+      if (typeof onEmit === 'function') onEmit(this.active);
+      return { ...this.active, elapsedMs: 0, alphaA: 0.05, alphaB: 0, showB: false };
+    }
+
+    // Bystander overhear fallback
+    const topicNow = Math.max(1, Math.min(12, Math.floor(ohView[OH.TOPIC] || 9)));
+    const isUrgent = ohView[OH.URGENT] > 0.5;
+    if ((this.recentSpeakers.has(ohA) || this.recentSpeakers.has(ohB)) && !(isUrgent && nowMs - this.nextEligibleAtMs > 15000)) {
+      return null;
+    }
+    if (topicNow === this.lastTopic && !isUrgent && (nowMs - this.nextEligibleAtMs < 10000)) {
+      return null;
+    }
+    const ex = generateOverheardExchange(ohView, this.variantSeq, avoidSet);
+    this._rememberKey(ex.lineKey);
+    this.lastTopic = ex.topic;
+    this.lastMode = 'overhear';
+    this.recentSpeakers.set(ohA, nowMs + this.SPEAKER_COOLDOWN_MS);
+    this.recentSpeakers.set(ohB, nowMs + this.SPEAKER_COOLDOWN_MS);
+    this.active = {
+      ...ex,
+      startMs: nowMs,
+      aPos: { fx: ohView[OH.A_FX], fy: ohView[OH.A_FY], wy: ohView[OH.A_WY] },
+      bPos: { fx: ohView[OH.B_FX], fy: ohView[OH.B_FY], wy: ohView[OH.B_WY] }
+    };
+    return { ...this.active, elapsedMs: 0, alphaA: 0.05, alphaB: 0, showB: false };
   }
 
   update(nowMs, ohView, enabled, allowTrigger, wasm, worldPtr) {
@@ -833,7 +1757,6 @@ export class OverhearScheduler {
           showB
         };
       }
-      // Expired: schedule quiet real-time cooldown before next exchange
       const minCd = this.active.urgent ? this.URGENT_MIN_MS : this.CALM_MIN_MS;
       const maxCd = this.active.urgent ? this.URGENT_MAX_MS : this.CALM_MAX_MS;
       this.nextEligibleAtMs = nowMs + this._randRange(minCd, maxCd);
@@ -857,16 +1780,15 @@ export class OverhearScheduler {
     if (cooling && !(isUrgent && waitedPastOverride)) {
       return null;
     }
-    // Skip repeating the exact same topic back-to-back unless urgent or waited > 10s
     if (topicNow === this.lastTopic && !isUrgent && (nowMs - this.nextEligibleAtMs < 10000)) {
       return null;
     }
 
     this.variantSeq += 1;
     const ex = generateOverheardExchange(ohView, this.variantSeq, new Set(this.recentKeys));
-    this.recentKeys.push(ex.lineKey);
-    if (this.recentKeys.length > this.MAX_RECENT_KEYS) this.recentKeys.shift();
+    this._rememberKey(ex.lineKey);
     this.lastTopic = ex.topic;
+    this.lastMode = 'overhear';
     this.recentSpeakers.set(aId, nowMs + this.SPEAKER_COOLDOWN_MS);
     this.recentSpeakers.set(bId, nowMs + this.SPEAKER_COOLDOWN_MS);
     this.active = {

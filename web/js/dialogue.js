@@ -1,4 +1,4 @@
-import { T, F, EV, CAUSE_LABELS } from "./protocol.js?v=291";
+import { T, F, EV, CAUSE_LABELS } from "./protocol.js?v=292";
 import {
   escHtml,
   formatDayClock,
@@ -20,8 +20,8 @@ import {
   describeMealKind,
   describeSatiety,
   decodeRecentSensations
-} from "./describe.js?v=291";
-import { generateOfflineResidentReply } from "./voice.js?v=291";
+} from "./describe.js?v=292";
+import { generateOfflineResidentReply } from "./voice.js?v=292";
 
 const ALLOWED_MODELS = new Set(['gemini-4-hydrogen', 'gemini-3.8-flash', 'gemini-3.5-flash-lite']);
 
@@ -56,6 +56,8 @@ export class ResidentDialogueUZU {
     this.hasSpoken = false;
     this.pendingInheritanceNotice = false;
     this.lastVortexEvapSeen = false;
+    this.lastAutoSpeech = null;
+    this.lastUserInteractionMs = 0;
     this.lastSource = 'uzu-local-L3';
     this.apiKey = '';
     this.model = 'gemini-4-hydrogen';
@@ -91,7 +93,7 @@ export class ResidentDialogueUZU {
 
   exportState() {
     return {
-      messages: this.messages.slice(-40),
+      messages: this.messages.slice(-48),
       prevDelusion: this.prevDelusion,
       currentCitizenId: this.currentCitizenId,
       currentHops: this.currentHops,
@@ -101,13 +103,14 @@ export class ResidentDialogueUZU {
       lastSpokenDay: this.lastSpokenDay,
       lastSpokenSec: this.lastSpokenSec,
       hasSpoken: this.hasSpoken,
+      lastAutoSpeech: this.lastAutoSpeech,
       lastSource: this.lastSource
     };
   }
 
   importState(s) {
     if (!s || typeof s !== 'object') return;
-    this.messages = Array.isArray(s.messages) ? s.messages.slice(-40) : [];
+    this.messages = Array.isArray(s.messages) ? s.messages.slice(-48) : [];
     this.prevDelusion = String(s.prevDelusion || '');
     this.currentCitizenId = Number(s.currentCitizenId || 0);
     this.currentHops = Number(s.currentHops || 0);
@@ -117,6 +120,7 @@ export class ResidentDialogueUZU {
     this.lastSpokenDay = Number(s.lastSpokenDay || 0);
     this.lastSpokenSec = Number(s.lastSpokenSec || 0);
     this.hasSpoken = Boolean(s.hasSpoken);
+    this.lastAutoSpeech = s.lastAutoSpeech && typeof s.lastAutoSpeech === 'object' ? s.lastAutoSpeech : null;
     this.lastSource = String(s.lastSource || 'uzu-local-L3');
     this.updateEngineLabel();
     this.render();
@@ -132,6 +136,8 @@ export class ResidentDialogueUZU {
     this.hasSpoken = false;
     this.pendingInheritanceNotice = false;
     this.lastVortexEvapSeen = false;
+    this.lastAutoSpeech = null;
+    this.lastUserInteractionMs = 0;
     this.lastSpokenYear = Math.floor(t[T.YEAR]);
     this.lastSpokenDay = Math.floor(f[F.DAY_OF_YEAR] || 1);
     this.lastSpokenSec = f[F.DAY_SECONDS] || 0;
@@ -149,12 +155,58 @@ export class ResidentDialogueUZU {
     this.messages = [];
     this.prevDelusion = '';
     this.hasSpoken = false;
+    this.lastAutoSpeech = null;
+    this.lastUserInteractionMs = 0;
     this.render();
+  }
+
+  pushSpontaneous(bubble, f, t) {
+    if (!bubble || !f || f[F.ACTIVE] < 0.5) return;
+    const citizenId = Math.floor(f[F.ID] || 0);
+    const year = Math.floor((t && t[T.YEAR]) || 1);
+    const day = Math.floor(f[F.DAY_OF_YEAR] || 1);
+    const daySec = f[F.DAY_SECONDS] || 0;
+    const curSimDays = calcSimDays(year, day, daySec);
+    const clockMeta = `Y${String(year).padStart(3, '0')} ${formatDayClock(daySec)}`;
+    if (bubble.mode === 'solo') {
+      this.messages.push({
+        role: 'monologue',
+        topicLabel: bubble.topicLabel || '独り言',
+        text: bubble.aLine || '',
+        meta: clockMeta,
+        simDays: curSimDays,
+        citizenId
+      });
+    } else if (bubble.mode === 'direct') {
+      this.messages.push({
+        role: 'neighbor',
+        topicLabel: bubble.topicLabel || '会話',
+        relationLabel: bubble.relationLabel || '隣人',
+        aLabel: bubble.aLabel || '',
+        aLine: bubble.aLine || '',
+        bLabel: bubble.bLabel || '',
+        bLine: bubble.bLine || '',
+        focusSide: bubble.focusSide || 'A',
+        neighborId: bubble.neighborId || 0,
+        meta: clockMeta,
+        simDays: curSimDays,
+        citizenId
+      });
+    } else {
+      return;
+    }
+    if (this.messages.length > 56) this.messages.shift();
+    this.lastAutoSpeech = {
+      summary: String(bubble.chatSummary || '').slice(0, 180),
+      simDays: curSimDays,
+      citizenId
+    };
+    this.render(true);
   }
 
   pushSystem(text) {
     this.messages.push({ role: 'sys', text });
-    if (this.messages.length > 48) this.messages.shift();
+    if (this.messages.length > 56) this.messages.shift();
     this.render();
   }
 
@@ -346,7 +398,19 @@ export class ResidentDialogueUZU {
       following_id: f.length > F.FOLLOW_ID ? Math.floor(f[F.FOLLOW_ID]) : 0,
       follow_stance: f.length > F.FOLLOW_STANCE ? Math.floor(f[F.FOLLOW_STANCE]) : 0,
       open_gathering_eras: Math.floor(t[T.OPEN_GATHERING_ERAS] || 0),
-      closed_enclosure_eras: Math.floor(t[T.CLOSED_ENCLOSURE_ERAS] || 0)
+      closed_enclosure_eras: Math.floor(t[T.CLOSED_ENCLOSURE_ERAS] || 0),
+      recent_self_speech: (() => {
+        const curId = Math.floor(f[F.ID] || 0);
+        const curDays = calcSimDays(year, day, daySec);
+        if (
+          this.lastAutoSpeech &&
+          this.lastAutoSpeech.citizenId === curId &&
+          curDays - Number(this.lastAutoSpeech.simDays ?? 0) <= 3.0
+        ) {
+          return String(this.lastAutoSpeech.summary || '').slice(0, 180);
+        }
+        return '';
+      })()
     };
   }
 
@@ -358,6 +422,7 @@ export class ResidentDialogueUZU {
     const text = (userMessage || '').trim();
     if (!text || this.inFlight || f[F.ACTIVE] < 0.5) return false;
     this.inFlight = true;
+    this.lastUserInteractionMs = performance.now();
 
     const perception = this.buildPerception(f, t);
     const curSimDays = calcSimDays(perception.year, perception.day_of_year, f[F.DAY_SECONDS] || 0);
@@ -452,18 +517,20 @@ export class ResidentDialogueUZU {
       simDays: curSimDays,
       meta: `#${perception.citizen_id} (${Math.floor(perception.age_years)}歳・${describeAgeCohort(perception.age_years, perception.sex)}) · ${this.lastSource}`
     });
-    if (this.messages.length > 48) this.messages.shift();
+    if (this.messages.length > 56) this.messages.shift();
     this.updateEngineLabel();
     this.render();
 
     if (btn) { btn.disabled = false; btn.textContent = '送る'; }
     this.inFlight = false;
+    this.lastUserInteractionMs = performance.now();
     return true;
   }
 
-  render() {
+  render(passive = false) {
     const el = document.getElementById('chatLog');
     if (!el) return;
+    const nearBottom = (el.scrollHeight - el.scrollTop - el.clientHeight) < 52;
     el.innerHTML = this.messages.map(m => {
       if (m.role === 'memorial') {
         return `<div class="chat-memorial">
@@ -472,6 +539,24 @@ export class ResidentDialogueUZU {
         </div>`;
       }
       if (m.role === 'sys') return `<div class="chat-sys">${escHtml(m.text)}</div>`;
+      if (m.role === 'monologue') {
+        return `<div class="chat-msg monologue">
+          <div class="chat-msg-meta"><span>💭 独り言 · ${escHtml(m.topicLabel || '')}</span><span>${escHtml(m.meta || '')}</span></div>
+          <div>「${escHtml(m.text || '')}」</div>
+        </div>`;
+      }
+      if (m.role === 'neighbor') {
+        const jumpBtn = m.neighborId
+          ? `<button type="button" class="neighbor-jump-link" data-neighbor-id="${Math.floor(m.neighborId)}">#${Math.floor(m.neighborId)}へ</button>`
+          : '';
+        const clsA = m.focusSide !== 'B' ? 'chat-nb-line is-focus' : 'chat-nb-line';
+        const clsB = m.focusSide === 'B' ? 'chat-nb-line is-focus' : 'chat-nb-line';
+        return `<div class="chat-msg neighbor">
+          <div class="chat-msg-meta"><span>💬 隣人会話 · ${escHtml(m.topicLabel || '')}${m.relationLabel ? ` (${escHtml(m.relationLabel)})` : ''}</span><span>${jumpBtn} ${escHtml(m.meta || '')}</span></div>
+          <div class="${clsA}">${escHtml(m.aLabel || '')}:「${escHtml(m.aLine || '')}」</div>
+          <div class="${clsB}">${escHtml(m.bLabel || '')}:「${escHtml(m.bLine || '')}」</div>
+        </div>`;
+      }
       if (m.role === 'user') {
         return `<div class="chat-msg user"><div class="chat-msg-meta"><span>風の声（あなた）</span><span>${escHtml(m.meta || '')}</span></div><div>${escHtml(m.text)}</div></div>`;
       }
@@ -481,6 +566,8 @@ export class ResidentDialogueUZU {
         ${m.delusion ? `<div class="chat-delusion">胸の内の思い込み: 「${escHtml(m.delusion)}」</div>` : ''}
       </div>`;
     }).join('');
-    el.scrollTop = el.scrollHeight;
+    if (!passive || nearBottom) {
+      el.scrollTop = el.scrollHeight;
+    }
   }
 }

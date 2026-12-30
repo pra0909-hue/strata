@@ -1,6 +1,6 @@
-import { T, F } from "./protocol.js?v=291";
-import { mat4Perspective, mat4Ortho, mat4LookAt, mat4Mul, mat4Invert, vec4Transform } from "./math.js?v=291";
-import { getFocusSex, describeBondKind } from "./describe.js?v=291";
+import { T, F } from "./protocol.js?v=292";
+import { mat4Perspective, mat4Ortho, mat4LookAt, mat4Mul, mat4Invert, vec4Transform } from "./math.js?v=292";
+import { getFocusSex, describeBondKind } from "./describe.js?v=292";
 import {
   linkProgram,
   createTerrainGridIndices,
@@ -18,7 +18,7 @@ import {
   TREE_3D_VS, TREE_3D_FS,
   AGENT_3D_VS, AGENT_3D_FS,
   PARTICLE_VS, PARTICLE_FS
-} from "./shaders.js?v=291";
+} from "./shaders.js?v=292";
 
 const DRAMA_ICONS = ['', '💬', '⚠', '🔥', '⚒', '☂', '🌾'];
 const DRAMA_COLORS = ['', 'rgba(183,152,255,0.85)', 'rgba(248,113,113,0.9)', 'rgba(251,146,60,0.88)', 'rgba(124,196,181,0.85)', 'rgba(96,165,250,0.9)', 'rgba(251,191,36,0.90)'];
@@ -29,7 +29,7 @@ export class StrataRenderer {
     this.hudCanvas = hudCanvas;
     this.hudCtx = hudCanvas.getContext('2d');
     this.gl = glCanvas.getContext('webgl2', { antialias: true, alpha: false, powerPreference: 'high-performance' });
-    if (!this.gl) throw new Error('WebGL2 is required for STRATA v2.9.1 3D rendering.');
+    if (!this.gl) throw new Error('WebGL2 is required for STRATA v2.9.2 3D rendering.');
 
     this.gridN = gridN;
     this.cells = gridN * gridN;
@@ -1409,62 +1409,81 @@ export class StrataRenderer {
       }
     }
 
-    // Ephemeral overheard nearby resident conversation bubbles (no history stored)
+    // Ephemeral overhead speech bubbles: solo monologue, direct focus-neighbor dialogue, and bystander overhear
     const ohb = state.overheardBubble;
-    if (showDrama && ohb && ohb.aPos && ohb.bPos) {
+    if (showDrama && ohb && ohb.aPos) {
+      const mode = ohb.mode || 'overhear';
+      const drawBubble = (sx, sy, label, line, alpha, accent) => {
+        if (alpha <= 0.02 || !line) return;
+        ctx.save();
+        ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
+        ctx.font = '600 9px ui-monospace, sans-serif';
+        const lw = ctx.measureText(label).width;
+        ctx.font = '500 10.5px sans-serif';
+        const tw = ctx.measureText(line).width;
+        const bw = Math.max(88, Math.max(lw, tw) + 16);
+        const bh = 34;
+        const x = Math.max(12, Math.min(this.viewW - bw - 12, sx - bw * 0.5));
+        const y = Math.max(54, Math.min(this.viewH - bh - 56, sy - bh));
+        ctx.fillStyle = 'rgba(13, 19, 30, 0.90)';
+        ctx.strokeStyle = accent;
+        ctx.lineWidth = 1.25;
+        ctx.beginPath();
+        ctx.roundRect(x, y, bw, bh, 7);
+        ctx.fill();
+        ctx.stroke();
+        // Pointer triangle
+        const px = Math.max(x + 12, Math.min(x + bw - 12, sx));
+        ctx.beginPath();
+        ctx.moveTo(px - 5, y + bh);
+        ctx.lineTo(px + 5, y + bh);
+        ctx.lineTo(px, y + bh + 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.fillStyle = accent;
+        ctx.font = '600 9px ui-monospace, sans-serif';
+        ctx.fillText(label, x + 8, y + 12.5);
+        ctx.fillStyle = '#eef2f7';
+        ctx.font = '500 10.5px sans-serif';
+        ctx.fillText(line, x + 8, y + 26.5);
+        ctx.restore();
+      };
+
       const pA = this.projectWorldToScreen(cam, ohb.aPos.fx - this.gridN * 0.5, ohb.aPos.wy + 1.05, ohb.aPos.fy - this.gridN * 0.5);
-      const pB = this.projectWorldToScreen(cam, ohb.bPos.fx - this.gridN * 0.5, ohb.bPos.wy + 1.05, ohb.bPos.fy - this.gridN * 0.5);
-      if (pA || pB) {
-        let ax = pA ? pA[0] : (pB[0] - 80);
-        let ay = pA ? pA[1] - 30 : pB[1] - 68;
-        let bx = pB ? pB[0] : (pA[0] + 80);
-        let by = pB ? pB[1] - 30 : pA[1] + 6;
-        // Anti-overlap vertical separation when residents stand close together
-        if (Math.hypot(ax - bx, ay - by) < 120) {
-          ay -= 42;
-          by += 6;
+      if (mode === 'solo') {
+        if (pA) {
+          const accentSolo = ohb.urgent ? 'rgba(251, 146, 60, 0.92)' : 'rgba(240, 194, 110, 0.92)';
+          drawBubble(pA[0], pA[1] - 42, ohb.aLabel, ohb.aLine, ohb.alphaA, accentSolo);
         }
-        const drawBubble = (sx, sy, label, line, alpha, accent) => {
-          if (alpha <= 0.02 || !line) return;
-          ctx.save();
-          ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
-          ctx.font = '600 9px ui-monospace, sans-serif';
-          const lw = ctx.measureText(label).width;
-          ctx.font = '500 10.5px sans-serif';
-          const tw = ctx.measureText(line).width;
-          const bw = Math.max(88, Math.max(lw, tw) + 16);
-          const bh = 34;
-          const x = Math.max(12, Math.min(this.viewW - bw - 12, sx - bw * 0.5));
-          const y = Math.max(54, Math.min(this.viewH - bh - 56, sy - bh));
-          ctx.fillStyle = 'rgba(13, 19, 30, 0.90)';
-          ctx.strokeStyle = accent;
-          ctx.lineWidth = 1.15;
-          ctx.beginPath();
-          ctx.roundRect(x, y, bw, bh, 7);
-          ctx.fill();
-          ctx.stroke();
-          // Pointer triangle
-          const px = Math.max(x + 12, Math.min(x + bw - 12, sx));
-          ctx.beginPath();
-          ctx.moveTo(px - 5, y + bh);
-          ctx.lineTo(px + 5, y + bh);
-          ctx.lineTo(px, y + bh + 6);
-          ctx.closePath();
-          ctx.fill();
-          ctx.stroke();
-          ctx.fillStyle = accent;
-          ctx.font = '600 9px ui-monospace, sans-serif';
-          ctx.fillText(label, x + 8, y + 12.5);
-          ctx.fillStyle = '#eef2f7';
-          ctx.font = '500 10.5px sans-serif';
-          ctx.fillText(line, x + 8, y + 26.5);
-          ctx.restore();
-        };
-        const accentA = ohb.urgent ? 'rgba(251, 191, 36, 0.85)' : 'rgba(147, 197, 253, 0.80)';
-        const accentB = ohb.urgent ? 'rgba(253, 186, 116, 0.85)' : 'rgba(124, 196, 181, 0.80)';
-        drawBubble(ax, ay, ohb.aLabel, ohb.aLine, ohb.alphaA, accentA);
-        if (ohb.showB) {
-          drawBubble(bx, by, ohb.bLabel, ohb.bLine, ohb.alphaB, accentB);
+      } else if (ohb.bPos) {
+        const pB = this.projectWorldToScreen(cam, ohb.bPos.fx - this.gridN * 0.5, ohb.bPos.wy + 1.05, ohb.bPos.fy - this.gridN * 0.5);
+        if (pA || pB) {
+          const focusIsA = mode === 'direct' && ohb.focusSide !== 'B';
+          const focusIsB = mode === 'direct' && ohb.focusSide === 'B';
+          let ax = pA ? pA[0] : (pB[0] - 80);
+          let ay = pA ? pA[1] - (focusIsA ? 42 : 30) : pB[1] - 68;
+          let bx = pB ? pB[0] : (pA[0] + 80);
+          let by = pB ? pB[1] - (focusIsB ? 42 : 30) : pA[1] + 6;
+          if (Math.hypot(ax - bx, ay - by) < 120) {
+            if (focusIsB) {
+              ay -= 38;
+              by -= 2;
+            } else {
+              ay -= 42;
+              by += 6;
+            }
+          }
+          const accentA = mode === 'direct'
+            ? (focusIsA ? (ohb.urgent ? 'rgba(251, 146, 60, 0.92)' : 'rgba(240, 194, 110, 0.92)') : 'rgba(124, 196, 181, 0.88)')
+            : (ohb.urgent ? 'rgba(251, 191, 36, 0.85)' : 'rgba(147, 197, 253, 0.80)');
+          const accentB = mode === 'direct'
+            ? (focusIsB ? (ohb.urgent ? 'rgba(251, 146, 60, 0.92)' : 'rgba(240, 194, 110, 0.92)') : 'rgba(124, 196, 181, 0.88)')
+            : (ohb.urgent ? 'rgba(253, 186, 116, 0.85)' : 'rgba(124, 196, 181, 0.80)');
+          drawBubble(ax, ay, ohb.aLabel, ohb.aLine, ohb.alphaA, accentA);
+          if (ohb.showB) {
+            drawBubble(bx, by, ohb.bLabel, ohb.bLine, ohb.alphaB, accentB);
+          }
         }
       }
     }

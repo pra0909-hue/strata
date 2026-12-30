@@ -1,4 +1,4 @@
-import { T, F, M, ROLE_COUNT, ROSTER_STRIDE, OVERHEARD_LEN, MEMORIAL_STRIDE, R, OH } from "./protocol.js?v=291";
+import { T, F, M, ROLE_COUNT, ROSTER_STRIDE, OVERHEARD_LEN, MEMORIAL_STRIDE, R, OH } from "./protocol.js?v=292";
 import {
   escHtml,
   formatDayClock,
@@ -13,14 +13,14 @@ import {
   describePlace,
   describeMoodTag,
   describeMealKind
-} from "./describe.js?v=291";
-import { ROLE_META, OverhearScheduler } from "./voice.js?v=291";
-import { StrataVault, base64ToBytes } from "./vault.js?v=291";
-import { StrataArchiveTracker } from "./archive.js?v=291";
-import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=291";
-import { ResidentDialogueUZU } from "./dialogue.js?v=291";
-import { StrataSoundscape } from "./audio.js?v=291";
-import { StrataRenderer } from "./renderer.js?v=291";
+} from "./describe.js?v=292";
+import { ROLE_META, OverhearScheduler } from "./voice.js?v=292";
+import { StrataVault, base64ToBytes } from "./vault.js?v=292";
+import { StrataArchiveTracker } from "./archive.js?v=292";
+import { ArchaeologicalChronicleL3 } from "./chronicle.js?v=292";
+import { ResidentDialogueUZU } from "./dialogue.js?v=292";
+import { StrataSoundscape } from "./audio.js?v=292";
+import { StrataRenderer } from "./renderer.js?v=292";
 
 async function loadStrataWasm() {
   const inline = typeof window !== 'undefined' ? String(window.__STRATA_WASM_BASE64__ || '') : '';
@@ -28,7 +28,7 @@ async function loadStrataWasm() {
   if (inline && !inline.startsWith('__STRATA')) {
     bytes = base64ToBytes(inline);
   } else {
-    const resp = await fetch('./strata_core.wasm?v=291');
+    const resp = await fetch('./strata_core.wasm?v=292');
     if (!resp.ok) throw new Error(`strata_core.wasm HTTP ${resp.status}`);
     bytes = new Uint8Array(await resp.arrayBuffer());
   }
@@ -100,6 +100,7 @@ async function boot() {
   }
 
   const overhear = new OverhearScheduler();
+  let autoSpeechEnabled = true;
   let overhearEnabled = true;
   let lastTickerKey = '';
   const ROSTER_PAGE_SIZE = 80;
@@ -304,27 +305,40 @@ async function boot() {
     if (!el) return;
     let key = '';
     let text = '';
-    let isActive = false;
-    if (!overhearEnabled) {
+    let modeClass = '';
+    if (!autoSpeechEnabled && !overhearEnabled) {
       key = 'off';
-      text = '👂 立ち聞き: OFF';
+      text = '💭 自発発話・👂 立ち聞き: OFF';
     } else if (jumping || timeGear === 'year10s') {
       key = 'paused_fast';
-      text = '👂 立ち聞き: 高速進化中は一時休止（1× / 1日/分で再開）';
+      text = '💭 自発発話・立ち聞き: 高速進化中は一時休止（1× / 1日/分で再開）';
     } else if (canListen && ohb) {
-      key = `${ohb.aId}:${ohb.bId}:${ohb.startMs}:${ohb.showB ? 1 : 0}`;
-      text = ohb.showB
-        ? `👂 [${ohb.topicLabel}] ${ohb.aLabel}「${ohb.aLine}」 ⇄ ${ohb.bLabel}「${ohb.bLine}」`
-        : `👂 [${ohb.topicLabel}] ${ohb.aLabel}「${ohb.aLine}」`;
-      isActive = true;
+      const m = ohb.mode || 'overhear';
+      key = `${m}:${ohb.aId}:${ohb.bId}:${ohb.startMs}:${ohb.showB ? 1 : 0}`;
+      if (m === 'solo') {
+        text = `💭 [${ohb.topicLabel}] ${ohb.aLabel}「${ohb.aLine}」`;
+        modeClass = 'solo';
+      } else if (m === 'direct') {
+        text = ohb.showB
+          ? `💬 [${ohb.topicLabel}/${ohb.relationLabel}] ${ohb.aLabel}「${ohb.aLine}」 ⇄ ${ohb.bLabel}「${ohb.bLine}」`
+          : `💬 [${ohb.topicLabel}/${ohb.relationLabel}] ${ohb.aLabel}「${ohb.aLine}」`;
+        modeClass = 'direct';
+      } else {
+        text = ohb.showB
+          ? `👂 [${ohb.topicLabel}] ${ohb.aLabel}「${ohb.aLine}」 ⇄ ${ohb.bLabel}「${ohb.bLine}」`
+          : `👂 [${ohb.topicLabel}] ${ohb.aLabel}「${ohb.aLine}」`;
+        modeClass = 'active';
+      }
     } else {
       key = 'quiet';
-      text = '👂 周囲の路地は静か…';
+      text = autoSpeechEnabled ? '💭 静かに歩いている…（出来事・すれ違い待ち）' : '👂 周囲の路地は静か…';
     }
     if (key !== lastTickerKey) {
       lastTickerKey = key;
       el.textContent = text;
-      el.classList.toggle('active', isActive);
+      el.classList.toggle('active', modeClass === 'active');
+      el.classList.toggle('solo', modeClass === 'solo');
+      el.classList.toggle('direct', modeClass === 'direct');
     }
   }
 
@@ -833,6 +847,16 @@ async function boot() {
   document.getElementById('btnFocusNext').addEventListener('click', () => enterFocusMode(wasm.world_focus_pick_interesting(worldPtr)));
   document.getElementById('btnFocusClear').addEventListener('click', exitFocusMode);
 
+  const btnAutoSpeech = document.getElementById('btnAutoSpeechToggle');
+  if (btnAutoSpeech) {
+    btnAutoSpeech.addEventListener('click', () => {
+      autoSpeechEnabled = !autoSpeechEnabled;
+      btnAutoSpeech.classList.toggle('active', autoSpeechEnabled);
+      overhear.reset(performance.now());
+      lastTickerKey = '';
+      updateOverhearTicker(null, focusActive && !jumping && timeGear !== 'year10s');
+    });
+  }
   const btnOverhear = document.getElementById('btnOverhearToggle');
   if (btnOverhear) {
     btnOverhear.addEventListener('click', () => {
@@ -841,6 +865,15 @@ async function boot() {
       overhear.reset(performance.now());
       lastTickerKey = '';
       updateOverhearTicker(null, focusActive && !jumping && timeGear !== 'year10s');
+    });
+  }
+  const chatLogEl = document.getElementById('chatLog');
+  if (chatLogEl) {
+    chatLogEl.addEventListener('click', (ev) => {
+      const btn = ev.target && ev.target.closest ? ev.target.closest('.neighbor-jump-link') : null;
+      if (!btn) return;
+      const nid = Number(btn.dataset.neighborId || 0);
+      if (nid > 0) focusResidentById(nid);
     });
   }
   const bondJumpBtn = document.getElementById('focusBondMeta');
@@ -1314,7 +1347,7 @@ async function boot() {
       sHtml += `<div class="bar-row"><span class="bar-name">${srpNames[i]}</span><div class="bar-track"><div class="bar-fill" style="width:${pct}%;background:${srp[i]>=0?'#7cc4b5':'#e09160'};"></div></div><span class="bar-num">${srp[i]>=0?'+':''}${srp[i].toFixed(2)}</span></div>`;
     }
     document.getElementById('srpBars').innerHTML = sHtml;
-    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[T.GUARD_VERDICT])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[T.GUARD_BLOCKED])} · STRATA v2.9.1`;
+    document.getElementById('guardStats').textContent = `Markspace Guard: ${verdicts[Math.floor(t[T.GUARD_VERDICT])] || 'NORMAL'} · 遮断介入: ${Math.floor(t[T.GUARD_BLOCKED])} · STRATA v2.9.2`;
     if (selectedTile) updateInspector();
     const rosterPanel = document.getElementById('panelRoster');
     if (rosterPanel && rosterPanel.classList.contains('active')) {
@@ -1365,8 +1398,19 @@ async function boot() {
     const t = getTelemetry();
     const f = getFocus();
     const canListen = focusActive && !jumping && timeGear !== 'year10s';
-    const allowOverhear = canListen && overhearEnabled;
-    const overheardBubble = overhear.update(nowMs, getOverheard(), overhearEnabled, allowOverhear, wasm, worldPtr);
+    const allowTrigger = canListen && !residentChat.inFlight;
+    const overheardBubble = overhear.updateUnified(nowMs, {
+      ohView: getOverheard(),
+      fView: f,
+      tView: t,
+      autoSpeechEnabled,
+      overhearEnabled,
+      allowTrigger,
+      suppressUntilMs: (residentChat.lastUserInteractionMs || 0) + 8000,
+      wasm,
+      worldPtr,
+      onEmit: (b) => residentChat.pushSpontaneous(b, f, t)
+    });
     updateOverhearTicker(overheardBubble, canListen);
     renderer.updateCameraMatrices(cam, focusActive, f);
     renderer.render({ cam, lens, lightMode, sliceMax, focusActive, selectedTile, showDrama, overheardBubble }, t, f, nowMs, dtSec);

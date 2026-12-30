@@ -1,6 +1,6 @@
 # STRATA — Autonomous 128×128 Morphogenetic City
 
-**Zero-dependency Pure Rust/WASM (~270 KB) · Raw 10-Pass WebGL2 3D Diorama · Up to 2,048 Autonomous Citizens · MIT License · v2.9.1**
+**Zero-dependency Pure Rust/WASM (~270 KB) · Raw 10-Pass WebGL2 3D Diorama · Up to 2,048 Autonomous Citizens · MIT License · v2.9.2**
 
 > **▶ Live Demo:** [https://strata-city.kas33.workers.dev](https://strata-city.kas33.workers.dev)
 > *(Jump straight into a 15-year evolved city: [?seed=4201&y=15](https://strata-city.kas33.workers.dev/?seed=4201&y=15))*
@@ -34,13 +34,13 @@ STRATA is built on **Riverbed Theory (川底理論: L0–L3, UZU, SRP v6.0)**—
 
 ### Why This Release Is Intentionally Closed — and Where It Could Go Next
 
-This v2.9.1 release adds dynamic carrying-capacity demography and a natural 4-cohort age pyramid on top of v2.9.0's purposeful cross-bank journeys, living ~33-year urban boom/ebb cycles, 8-slot lineage memorial ring across `+10年` jumps, diverse overheard alley conversations, age-true child-safe voices, and updated free-tier Gemini models. **By design, the world here remains closed:** space (`128×128`), population ceiling (`2,048`), matter, action vocabulary, and generational craft retention are bounded, and lost masterworks fade rather than accumulating into a linear tech tree.
+This v2.9.2 release adds spontaneous focus-resident monologues (36 sensory/event triggers) and direct 2-turn neighbor conversations on top of v2.9.1's dynamic carrying-capacity demography and natural 4-cohort age pyramid, as well as v2.9.0's purposeful cross-bank journeys, living ~33-year urban boom/ebb cycles, 8-slot lineage memorial ring across `+10年` jumps, diverse overheard alley conversations, age-true child-safe voices, and updated free-tier Gemini models. **By design, the world here remains closed:** space (`128×128`), population ceiling (`2,048`), matter, action vocabulary, and generational craft retention are bounded, and lost masterworks fade rather than accumulating into a linear tech tree.
 
 That constraint is a deliberate choice to express **a timeless aspect of human nature**—beings pulled by bodily fluctuations and irreversible past strata, who gather in crisis, enclose what they fear losing, forget rare breakthroughs, rebuild over ruins, and narrate self-consistent reasons afterward.
 
 **At the same time, closing the loop is a choice, not a limit.** Because the non-verbal physics core (`crates/strata-core`) and the narrative layer (L3) are cleanly decoupled, this foundation holds real potential for **Open-Ended Evolution**: if you add a *cultural ratchet*—allowing L3 language, records, or surviving masterworks to feed back and permanently rewrite L1 skills, tools, or shared institutions across generations—this same engine could become a laboratory for open-ended civilizational evolution. That next horizon is wide open for anyone who wants to explore it.
 
-> **日本語メモ:** 本プロジェクトは v2.9.1 で環境収容力に連動した人口変動・自然な年齢構成・目的ある移動・約33年周期の都市興亡・家系の看取り記録・年齢相応の会話・無料枠 Gemini モデル更新まで整えています。意図的に「閉じた箱庭」にしているのは、川底理論が捉える「身体ノイズと不可逆な履歴に引きずられながら、集い・囲い込み・忘却・再建を繰り返す人間の本質」を純粋に表現するためです。一方で、この基盤に「世代を超えてルールや技法を累積させる回路（文化ラチェット）」を接続すれば、本当の意味での**開放系進化（Open-Ended Evolution）**を探る実験場へ広げることもできるはずです。ぜひその先の可能性にも自由に使ってみてください。
+> **日本語メモ:** 本プロジェクトは v2.9.2 でフォーカス住民の自発的な独り言（36トリガー）と隣人との直接会話、さらに v2.9.1 の環境収容力に連動した人口変動・自然な年齢構成・目的ある移動・約33年周期の都市興亡・家系の看取り記録・年齢相応の会話・無料枠 Gemini モデル更新まで整えています。意図的に「閉じた箱庭」にしているのは、川底理論が捉える「身体ノイズと不可逆な履歴に引きずられながら、集い・囲い込み・忘却・再建を繰り返す人間の本質」を純粋に表現するためです。一方で、この基盤に「世代を超えてルールや技法を累積させる回路（文化ラチェット）」を接続すれば、本当の意味での**開放系進化（Open-Ended Evolution）**を探る実験場へ広げることもできるはずです。ぜひその先の可能性にも自由に使ってみてください。
 
 ---
 
@@ -65,13 +65,14 @@ That constraint is a deliberate choice to express **a timeless aspect of human n
   - `js/protocol.js` / `js/voice.js` / `js/describe.js` / `js/dialogue.js` / `js/chronicle.js` / `js/archive.js`: Single-source-of-truth WASM indices, 11 emergent lived roles × 8 age/gender voices (child-grade vocabulary simplification for `<=14`), time-aware chat history (30 sim-day window so 1-year-later repeats stay natural), real-time `OverhearScheduler` (Topics `1..=12`, RAM-only deduplication), era chart with population/structures/spires/culture-σ curves, and zero-jargon L3 translation.
   - `js/audio.js` / `js/vault.js` / `js/main.js`: Procedural WebAudio ambient soundscape, 4-tab drawer (Dialogue with `.chat-memorial` lineage plaques, hover-paused Resident Roster, Archaeology, Archive/Vault), IndexedDB compressed autosave, `.strata` binary export/import, and cloud gallery sharing.
 - **Cloudflare Worker Edge APIs** (`worker/index.js`, `wrangler.jsonc`):
-  - `GET /api/health`: Service manifest (`v2.9.1`, `default_model: "gemini-4-hydrogen"`).
+  - `GET /api/health`: Service manifest (`v2.9.2`, `default_model: "gemini-4-hydrogen"`).
   - `POST /api/chronicle`: Ultra-low-frequency L3 archaeological excavation notes.
-  - `POST /api/chat`: UZU L3 focused resident dialogue (server Gemini, optional BYOK Gemini with `gemini-4-hydrogen` / `gemini-3.8-flash` / `gemini-3.5-flash-lite` and legacy `gemini-helium` migration, or deterministic offline fallback with jargon sanitization and child-safe simplification).
+  - `POST /api/chat`: UZU L3 focused resident dialogue (server Gemini, optional BYOK Gemini with `gemini-4-hydrogen` / `gemini-3.8-flash` / `gemini-3.5-flash-lite` and legacy `gemini-helium` migration, or deterministic offline fallback with jargon sanitization, child-safe simplification, and `recent_self_speech` continuity).
   - `GET/POST /api/worlds`, `GET/DELETE /api/worlds/:id`, `POST /api/worlds/:id/report`: KV-backed cloud shared worlds (90-day TTL, owner delete token, deduplicated moderation).
 
 ### Key Emergent Systems
 
+- **Spontaneous Focus Monologues & Direct Neighbor Dialogue (v2.9.2):** Focused residents autonomously murmur from **36 physical/sensory triggers** (body/food, work/craft, journey/terrain, time/season/weather, society/crisis, city/lineage) and hold **2-turn direct conversations** with passing family, partners, or neighbors (prioritized and normalized to slot A in Rust), displayed as 3D overhead bubbles and logged softly into the dialogue panel with a `#btnAutoSpeechToggle` switch, 1-tap `今の話は？` follow-up chip, and `recent_self_speech` context shared with both offline UZU and BYOK Gemini.
 - **Dynamic Carrying-Capacity Demography (v2.9.1):** Population fluctuates naturally beneath the `2,048` ceiling (`min_pop = max_pop/5`, capped at `380`) driven by shelter count, food health, granaries, ~33-year boom/ebb cycles, disasters, and epidemics; age-gated (`18–44`) logistic fertility and per-season birth caps restore a balanced 4-cohort age pyramid and multi-year recovery waves.
 - **Purposeful Travel, Living Urban Cycles & Lineage Memorials (v2.9.0):** Citizens pick 12–44 tile errands and cross-bank waypoints without oscillating on bridges; ~33-year boom/ebb cycles and per-cell `soil_fatigue` drive real decade-scale expansion and weathering; an 8-slot lineage memorial ring records every departed focused ancestor even across `+10年` jumps; overheard whispers cover Topics `1..=12` with deduplication; children (`<=14`) speak from a child's worldview with elementary kanji/hiragana; chat history ages out after 30 sim-days.
 - **Crisis-Driven Followership & Soft Scarcity Enclosure (v2.8.0):** Unnamed guides and territorial hoarders emerge during scarcity/winter/plague/disaster with hard hub caps (`pop/12`), immediate mortality dissolution, peacetime decay, soft `0.62×` / `1.12×` granary modifiers, overheard Topics `10–11`, and self-rationalizing L3 dialogue.

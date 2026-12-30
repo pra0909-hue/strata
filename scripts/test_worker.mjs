@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import worker from "../worker/index.js";
-import { T, F, R, OH, M, TELEMETRY_LEN, FOCUS_LEN, ROSTER_STRIDE, OVERHEARD_LEN, MEMORIAL_STRIDE, MAX_FOCUS_MEMORIALS } from "../web/js/protocol.js";
+import { T, F, EV, R, OH, M, TELEMETRY_LEN, FOCUS_LEN, ROSTER_STRIDE, OVERHEARD_LEN, MEMORIAL_STRIDE, MAX_FOCUS_MEMORIALS } from "../web/js/protocol.js";
+import { SPONTANEOUS_TRIGGER_META, generateSpontaneousMonologue, generateDirectNeighborExchange, OverhearScheduler } from "../web/js/voice.js";
 
 // Minimal in-memory Cloudflare KV mock
 class MockKV {
@@ -66,12 +67,12 @@ function makeReq(path, { method = "GET", headers = {}, body = null } = {}) {
 const VALID_SNAP_B64 = Buffer.from("STRATA01\x03\x00\x00\x00\x00\x00\x00\x00mockpayload", "binary").toString("base64");
 
 async function run() {
-  // 1. Health check v2.9.1
+  // 1. Health check v2.9.2
   {
     const res = await worker.fetch(makeReq("/api/health"), env, ctx);
     assert.equal(res.status, 200);
     const json = await res.json();
-    assert.equal(json.version, "2.9.1");
+    assert.equal(json.version, "2.9.2");
     assert.equal(json.default_model, "gemini-4-hydrogen");
     assert.equal(json.cloud_worlds, true);
     assert.ok(Array.isArray(json.features));
@@ -88,6 +89,7 @@ async function run() {
     assert.ok(json.features.includes("overheard_whispers"));
     assert.ok(json.features.includes("purposeful_travel_living_cycles_memorials"));
     assert.ok(json.features.includes("dynamic_carrying_capacity_demography"));
+    assert.ok(json.features.includes("spontaneous_focus_speech"));
   }
 
   // 2. Publish 2 worlds (different titles & weather)
@@ -842,7 +844,163 @@ async function run() {
     }
   }
 
-  console.log("Worker v2.9.1 contract tests PASSED (15/15 groups)");
+  // 16. v2.9.2 Spontaneous Focus Monologue (36 triggers), Direct Neighbor Dialogue & Continuity
+  {
+    assert.equal(SPONTANEOUS_TRIGGER_META.length, 36);
+    const forbiddenRe = /IQ|知能指数|ギフテッド|cog_potential|6シグマ|偏差値|異才の匠|暴君|救世主|カリスマ|支配度/;
+    const badJoinRe = /だぜけど|よけど|じゃけど|だよだ|だぜよ/;
+    const childBannedRe = /崩落|尖塔|備蓄|穀物|流行り病|精巧|往来|作柄|囲い込み|気配|遺構|継承|警戒|瓦礫|石畳|軒先/;
+    const profiles = [
+      [8, 0], [8, 1],
+      [22, 0], [22, 1],
+      [42, 0], [42, 1],
+      [68, 0], [68, 1]
+    ];
+
+    const tView = new Float64Array(TELEMETRY_LEN);
+    tView[T.YEAR] = 18;
+    tView[T.SEASON] = 3;
+    tView[T.POP] = 1420;
+    tView[T.STRUCTS] = 2800;
+    tView[T.WEATHER_KIND] = 2;
+
+    for (let ti = 0; ti < SPONTANEOUS_TRIGGER_META.length; ti++) {
+      const trig = SPONTANEOUS_TRIGGER_META[ti];
+      for (const [age, sex] of profiles) {
+        const fView = new Float64Array(FOCUS_LEN);
+        fView[F.ACTIVE] = 1;
+        fView[F.ID] = 500 + ti;
+        fView[F.AGE_YEARS] = age;
+        fView[F.SEX] = sex;
+        fView[F.ROLE_TAG] = (ti + age) % 11;
+        fView[F.GUT_TONE] = ti % 3 === 0 ? -0.35 : ti % 3 === 1 ? 0.40 : 0.05;
+        fView[F.ENERGY] = 0.68;
+        fView[F.SATIETY] = 0.55;
+        fView[F.BUILDS] = 7;
+        fView[F.GEN_HOPS] = 1;
+        fView[F.BOND_KIND] = 1;
+        fView[F.BOND_PARTNER_ID] = 321;
+        fView[F.LAST_MEAL_KIND] = (ti % 4) + 1;
+        const m = generateSpontaneousMonologue(trig.id, fView, tView, ti, null);
+        assert.equal(m.mode, "solo");
+        assert.equal(m.triggerId, trig.id);
+        assert.ok(m.aLine.length > 0 && m.aLine.length <= 32, `Line length out of range for ${trig.id}: ${m.aLine}`);
+        assert.ok(!forbiddenRe.test(m.aLine) && !forbiddenRe.test(m.chatSummary), `Forbidden term in ${trig.id}: ${m.aLine}`);
+        assert.ok(!badJoinRe.test(m.aLine), `Broken join in ${trig.id}: ${m.aLine}`);
+        if (age <= 14) {
+          assert.ok(!childBannedRe.test(m.aLine), `Child banned kanji in ${trig.id} (age=${age}, sex=${sex}): ${m.aLine}`);
+        }
+      }
+    }
+
+    // Direct neighbor exchange across all 12 topics, bond kinds 0..3, child/elder, focusSide alternation & dedup
+    const fChild = new Float64Array(FOCUS_LEN);
+    fChild[F.ACTIVE] = 1;
+    fChild[F.ID] = 700;
+    for (let topic = 1; topic <= 12; topic++) {
+      const oh = new Float64Array(OVERHEARD_LEN);
+      oh[OH.VALID] = 1;
+      oh[OH.TOPIC] = topic;
+      oh[OH.A_ID] = 700;
+      oh[OH.A_AGE] = topic % 2 === 0 ? 10 : 66;
+      oh[OH.A_SEX] = topic % 2;
+      oh[OH.A_ROLE] = topic % 11;
+      oh[OH.A_SATIETY] = 0.30;
+      oh[OH.B_ID] = 701;
+      oh[OH.B_AGE] = topic % 2 === 0 ? 36 : 22;
+      oh[OH.B_SEX] = (topic + 1) % 2;
+      oh[OH.B_ROLE] = (topic + 3) % 11;
+      oh[OH.B_SATIETY] = 0.80;
+      oh[OH.BOND_KIND] = topic % 4;
+      oh[OH.WEATHER] = topic % 5;
+      const d1 = generateDirectNeighborExchange(oh, fChild, tView, 0, null);
+      const d2 = generateDirectNeighborExchange(oh, fChild, tView, 1, new Set([d1.lineKey]));
+      assert.equal(d1.mode, "direct");
+      assert.equal(d1.focusSide, "A");
+      assert.equal(d2.focusSide, "B");
+      assert.ok(d1.aLine.length > 0 && d1.bLine.length > 0);
+      assert.ok(!forbiddenRe.test(d1.chatSummary) && !badJoinRe.test(d1.aLine) && !badJoinRe.test(d1.bLine));
+      if (oh[OH.A_AGE] <= 14) {
+        assert.ok(!childBannedRe.test(d1.aLine), `Child direct A banned kanji topic=${topic}: ${d1.aLine}`);
+        assert.ok(!childBannedRe.test(d2.bLine), `Child direct B banned kanji topic=${topic}: ${d2.bLine}`);
+      }
+    }
+
+    // OverhearScheduler.updateUnified: solo emission, suppression window, autoSpeechEnabled=false, direct emission
+    const sched = new OverhearScheduler();
+    sched.reset(1000);
+    const emitted = [];
+    const fSched = new Float64Array(FOCUS_LEN);
+    fSched[F.ACTIVE] = 1;
+    fSched[F.ID] = 888;
+    fSched[F.AGE_YEARS] = 28;
+    fSched[F.SEX] = 1;
+    fSched[F.FX] = 40;
+    fSched[F.FY] = 40;
+    fSched[F.WORLD_Y] = 2;
+    fSched[F.SATIETY] = 0.7;
+    fSched[F.ENERGY] = 0.8;
+    // Suppressed during user interaction window
+    assert.equal(sched.updateUnified(9000, {
+      ohView: null, fView: fSched, tView, autoSpeechEnabled: true, overhearEnabled: true,
+      allowTrigger: true, suppressUntilMs: 12000, onEmit: (b) => emitted.push(b)
+    }), null);
+    assert.equal(emitted.length, 0);
+    // Disabled autoSpeech emits nothing without ohView
+    assert.equal(sched.updateUnified(15000, {
+      ohView: null, fView: fSched, tView, autoSpeechEnabled: false, overhearEnabled: true,
+      allowTrigger: true, suppressUntilMs: 0, onEmit: (b) => emitted.push(b)
+    }), null);
+    // Emits solo monologue when eligible
+    const bSolo = sched.updateUnified(15500, {
+      ohView: null, fView: fSched, tView, autoSpeechEnabled: true, overhearEnabled: true,
+      allowTrigger: true, suppressUntilMs: 0, onEmit: (b) => emitted.push(b)
+    });
+    assert.ok(bSolo && bSolo.mode === "solo");
+    assert.equal(emitted.length, 1);
+    // Advance past solo expiry + cooldown with valid focus pair -> emits direct neighbor conversation
+    const ohDirect = new Float64Array(OVERHEARD_LEN);
+    ohDirect[OH.VALID] = 1;
+    ohDirect[OH.TOPIC] = 6;
+    ohDirect[OH.A_ID] = 888;
+    ohDirect[OH.A_AGE] = 28;
+    ohDirect[OH.A_SEX] = 1;
+    ohDirect[OH.B_ID] = 889;
+    ohDirect[OH.B_AGE] = 31;
+    ohDirect[OH.B_SEX] = 0;
+    ohDirect[OH.BOND_KIND] = 1;
+    // Expire active bubble
+    assert.equal(sched.updateUnified(25000, {
+      ohView: ohDirect, fView: fSched, tView, autoSpeechEnabled: true, overhearEnabled: true,
+      allowTrigger: true, suppressUntilMs: 0, onEmit: (b) => emitted.push(b)
+    }), null);
+    const bDirect = sched.updateUnified(60000, {
+      ohView: ohDirect, fView: fSched, tView, autoSpeechEnabled: true, overhearEnabled: true,
+      allowTrigger: true, suppressUntilMs: 0, onEmit: (b) => emitted.push(b)
+    });
+    assert.ok(bDirect && bDirect.mode === "direct");
+    assert.equal(emitted.length, 2);
+
+    // /api/chat continuity with recent_self_speech
+    const rChat = await worker.fetch(makeReq("/api/chat", {
+      method: "POST",
+      headers: { "CF-Connecting-IP": "198.51.101.240" },
+      body: {
+        user_message: "さっきの独り言、何だったの？",
+        perception: {
+          citizen_id: 888,
+          age_years: 28,
+          sex: "male",
+          recent_self_speech: "さっき「橋の上は川風が涼しいな」と独り言をつぶやいた（橋渡りの風）"
+        }
+      }
+    }), env, ctx);
+    assert.equal(rChat.status, 200);
+    const jChat = await rChat.json();
+    assert.ok(jChat.reply.includes("橋の上は川風が涼しいな"), `Expected reply to reference recent_self_speech: ${jChat.reply}`);
+  }
+
+  console.log("Worker v2.9.2 contract tests PASSED (16/16 groups)");
 }
 
 run().catch((err) => {

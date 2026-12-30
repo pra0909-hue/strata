@@ -1024,9 +1024,21 @@ impl StrataWorld {
                     }
                 }
 
+                let involves_focus = ia == focus_idx || ib == focus_idx;
+                let focus_bonus = if involves_focus {
+                    if bond_kind != 0 {
+                        1.65
+                    } else if pair_d <= 2 {
+                        1.05
+                    } else {
+                        0.45
+                    }
+                } else {
+                    0.0
+                };
                 let proximity = (4 - pair_d.min(3)) as f32 * 0.20;
                 let jitter = (pair_hash & 0xFFFF) as f32 / 65535.0;
-                let score = base_score + proximity + jitter * 2.1;
+                let score = base_score + proximity + focus_bonus + jitter * 2.1;
                 if best.map(|x| score > x.0).unwrap_or(true) {
                     best = Some((score, ia, ib, topic, urgent, bond_kind));
                 }
@@ -1034,6 +1046,7 @@ impl StrataWorld {
         }
 
         if let Some((_, ia, ib, topic, urgent, bond_kind)) = best {
+            let (ia, ib) = if ib == focus_idx { (ib, ia) } else { (ia, ib) };
             let a = &self.agents[ia];
             let b = &self.agents[ib];
             let agent_wy = |ag: &Agent| -> f64 {

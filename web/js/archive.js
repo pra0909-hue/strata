@@ -1,5 +1,5 @@
-import { T, F, CAUSE_LABELS } from "./protocol.js?v=291";
-import { escHtml, describeDialect, getFocusSex, describeSex, describeRole, describeMemorialPlace, describeHeirRelation } from "./describe.js?v=291";
+import { T, F, CAUSE_LABELS } from "./protocol.js?v=292";
+import { escHtml, describeDialect, getFocusSex, describeSex, describeRole, describeMemorialPlace, describeHeirRelation } from "./describe.js?v=292";
 
 export class StrataArchiveTracker {
   constructor() {

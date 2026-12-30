@@ -776,6 +776,26 @@ mod tests {
             assert!((1..=12).contains(&topic));
             assert_ne!(a_id, b_id);
         }
+
+        // Direct focus-neighbor pairing prioritizes bonded neighbor and normalizes focused resident to slot A
+        let focus_idx = w.agents.iter().position(|a| a.id == crowded).unwrap();
+        let (fx, fy) = (w.agents[focus_idx].x, w.agents[focus_idx].y);
+        let partner_idx = (0..w.agents.len()).find(|&i| i != focus_idx).unwrap();
+        let nx = if fx + 1 < w.n { fx + 1 } else { fx.saturating_sub(1) };
+        w.agents[partner_idx].x = nx;
+        w.agents[partner_idx].y = fy;
+        w.agents[partner_idx].bond_partner_id = crowded;
+        w.agents[partner_idx].bond_kind = 1;
+        w.agents[partner_idx].bond_strength = 0.85;
+        w.agents[focus_idx].bond_partner_id = w.agents[partner_idx].id;
+        w.agents[focus_idx].bond_kind = 1;
+        w.agents[focus_idx].bond_strength = 0.85;
+        w.sync_render_buffers();
+        assert_eq!(w.overheard_packed[0], 1.0);
+        assert_eq!(w.overheard_packed[3] as u32, crowded);
+        assert_ne!(w.overheard_packed[12] as u32, crowded);
+        assert!((1..=12).contains(&(w.overheard_packed[1] as u32)));
+
         assert!(w.matter_error < 1e-8);
     }
 
